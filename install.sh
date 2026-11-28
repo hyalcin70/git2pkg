@@ -95,16 +95,6 @@ fi
 cp -f -- "$SOURCE" "$TARGET"
 chmod +x -- "$TARGET"
 
-if [[ -f "$ASSET_ICON" ]]; then
-  mkdir -p -- "$ICON_DIR"
-  cp -f -- "$ASSET_ICON" "$ICON_FILE"
-  chmod 644 -- "$ICON_FILE"
-  say "Installed application icon: $ICON_FILE"
-  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -q -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-  fi
-fi
-
 MENU_CREATED="no"
 # Ein installiertes Paket bringt seinen eigenen Eintrag mit. Ein zusaetzlicher
 # Benutzereintrag wuerde ihn verdecken (gleicher Dateiname, XDG-Reihenfolge),
@@ -136,6 +126,17 @@ else
   read -r menu_answer
   menu_answer=${menu_answer:-Y}
   if is_yes "$menu_answer"; then
+    # Das Icon gehoert zum Benutzereintrag: ohne Eintrag braucht es niemand,
+    # und als Benutzerdatei wuerde es das Icon eines Pakets verdecken.
+    if [[ -f "$ASSET_ICON" ]]; then
+      mkdir -p -- "$ICON_DIR"
+      cp -f -- "$ASSET_ICON" "$ICON_FILE"
+      chmod 644 -- "$ICON_FILE"
+      say "Installed application icon: $ICON_FILE"
+      if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+      fi
+    fi
     mkdir -p -- "$DESKTOP_DIR"
     cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
