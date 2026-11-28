@@ -2319,6 +2319,28 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 forced_strategy = Some(next);
                 continue 'attempt;
             }
+            let kind = classify_failure(&last_output);
+            // Ein Projekt, das nur ein Bau-Skript mitbringt, erzeugt auf dem
+            // generischen Weg oft gar kein Paket. Dann ist das Skript des
+            // Projekts die naechste sinnvolle Stufe - nicht das Ende.
+            let empty_result = matches!(kind, FailureKind::EmptyPackage | FailureKind::NoArtifact);
+            if empty_result && repo_script.is_some() {
+                if let Some(next) =
+                    next_unvisited_strategy(effective_strategy, has_deps, &visited_strategies)
+                {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[strategy] '{}' produced no package - trying '{}'",
+                        effective_strategy.label(),
+                        next.label()
+                    )));
+                    config.skip_deps = next == BuildStrategy::SystemLibsOnly;
+                    strategy_attempt += 1;
+                    heal_round = 1;
+                    allowed_rounds = INITIAL_HEAL_ROUNDS;
+                    forced_strategy = Some(next);
+                    continue 'attempt;
+                }
+            }
             mark_failed_build(&work);
             if let Some(detail) = crate::core::resolver::first_cmake_error(&last_output) {
                 let _ = tx.send(BuildEvent::Log(format!(
@@ -2326,7 +2348,6 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     detail
                 )));
             }
-            let kind = classify_failure(&last_output);
             let _ = tx.send(BuildEvent::Log(format!(
                 "[failure] {} - {}",
                 kind.label(),
