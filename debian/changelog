@@ -1,3 +1,11 @@
+git2pkg (0.2.0~alpha.39) unstable; urgency=medium
+
+  * Choose a target release so packages match a specific distribution release.
+  * Only 64-bit targets are accepted.
+  * Stable log streaming (SIGPIPE) and no head pipelines in scripts.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 28 Nov 2026 17:55:00 +0100
+
 git2pkg (0.2.0~alpha.38) unstable; urgency=medium
 
   * Associate the window with the desktop entry so the task bar shows the
