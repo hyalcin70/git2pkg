@@ -146,7 +146,7 @@ Comment=Isolated package builds from Git repositories
 Exec="$TARGET"
 Icon=git2pkg
 Terminal=false
-Categories=Development;Utility;
+Categories=Development;
 EOF
     chmod 644 -- "$DESKTOP_FILE"
     # Alten Eintrag mit dem Paketnamen entfernen - er wuerde ein spaeter
