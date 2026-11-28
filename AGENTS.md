@@ -95,6 +95,14 @@ rules (or with empty install rules) stage their built ELF programs to
 `/usr/bin` and shared libraries to `/usr/lib` as a generic fallback; internal
 CMake probe binaries in `CMakeFiles/` are never treated as programs.
 
+A local superbuild (`deps/`, `third_party/`) installs into its own staging tree.
+Those paths are handed to the main project as `CMAKE_PREFIX_PATH`, and a
+`destdir` staging tree is additionally overlaid onto the container root, because
+the generated CMake package files reference absolute `/usr/local/...` paths.
+Without this the main project silently falls back to system libraries and then
+fails on its own `Find` module, while the correctly built library lies unused
+next to it.
+
 Autotools projects without a pre-generated `configure` run their own
 `./bootstrap` or `./autogen.sh` first (GNU projects fetch gnulib there), then
 `autoreconf -fi`. The rustup healing only applies to Cargo projects - learned
