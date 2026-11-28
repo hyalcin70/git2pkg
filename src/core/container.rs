@@ -964,6 +964,9 @@ pub struct BuildConfig {
     /// Optionales Container-Image eines bestimmten Ziel-Releases
     /// (z. B. `ubuntu:24.04` aus `--target=ubuntu:24.04`).
     pub target_image: Option<String>,
+    /// Projekt-eigenes CMake-Config-Paket, das auf fehlende Dateien verweist
+    /// und deshalb vor dem naechsten Versuch entfernt wird.
+    pub drop_cmake_config: Option<String>,
     pub distro: DistroInfo,
     pub engine: ContainerEngine,
     pub output_dir: PathBuf,
@@ -1999,7 +2002,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             && effective_strategy != BuildStrategy::DirectStagingFallback
             && !config.skip_deps
         {
-            script = with_deps_prebuild_flags(&script, &cmake_flags);
+            script = with_deps_prebuild_flags(
+                &script,
+                &cmake_flags,
+                config.drop_cmake_config.as_deref(),
+            );
         }
         let result = match run_container(&container, &work, &script, tx) {
             Ok(result) => result,
@@ -2194,6 +2201,21 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         }
         config.rustup_fix = cargo_project && mappings.build_fix("rustup_toolchain").is_some();
         config.newer_gxx |= mappings.build_fix("newer_gxx").is_some();
+
+        // Ein Projekt-Superbuild kann CMake-Dateien mitliefern, die auf Dateien
+        // einer anderen Plattform zeigen (etwa `.lib` unter Linux). CMake
+        // bricht dann ab, obwohl die Bibliothek vorhanden ist. Das unbrauchbare
+        // Paket wird einmal entfernt und der Versuch wiederholt.
+        if config.drop_cmake_config.is_none() {
+            if let Some(dir) = crate::core::resolver::staged_cmake_config_to_drop(&last_output) {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[heal] project CMake config points at missing files - dropping {} and retrying",
+                    dir
+                )));
+                config.drop_cmake_config = Some(dir);
+                continue;
+            }
+        }
 
         let missing = analyze_output(&last_output);
         if missing.is_empty() {
@@ -2657,20 +2679,26 @@ fn cmake_configure_flags(extra: &[String]) -> String {
 /// Abhängigkeiten. Das lokale Install-Prefix wird an das Hauptprojekt gereicht.
 #[cfg(test)]
 fn with_deps_prebuild(script: &str) -> String {
-    with_deps_prebuild_flags(script, &[])
+    with_deps_prebuild_flags(script, &[], None)
 }
 
-fn with_deps_prebuild_flags(script: &str, flags: &[String]) -> String {
+fn with_deps_prebuild_flags(script: &str, flags: &[String], drop_config: Option<&str>) -> String {
     let configure_flags = cmake_configure_flags(flags);
     let mut lines: Vec<String> = script.lines().map(str::to_string).collect();
     let anchor = lines
         .iter()
         .position(|line| line == "mkdir -p /work/out /work/dist");
     if let Some(index) = anchor {
+        let drop = match drop_config {
+            Some(dir) => format!(
+                "echo '[deps] dropping unusable project CMake config {dir}'; rm -rf {dir}; "
+            ),
+            None => String::new(),
+        };
         lines.insert(
             index + 1,
             format!(
-                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
+                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; {drop}if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
             ),
         );
     }
@@ -4173,6 +4201,7 @@ mod tests {
             rustup_fix: false,
             newer_gxx: false,
             target_image: None,
+            drop_cmake_config: None,
             skip_deps: false,
             include_dirs: Vec::new(),
             workspace: None,
@@ -5479,6 +5508,18 @@ mod tests {
     }
 
     #[test]
+    fn defektes_projekt_config_wird_vor_dem_naechsten_versuch_entfernt() {
+        let script = "#!/usr/bin/env bash\nmkdir -p /work/out /work/dist\necho ok\n";
+        let dir = "/work/deps-build/destdir/usr/local/lib/cmake/openssl";
+        let patched = with_deps_prebuild_flags(script, &[], Some(dir));
+        assert!(patched.contains(&format!("rm -rf {dir}")), "{patched}");
+        assert!(
+            patched.contains("dropping unusable project CMake config"),
+            "{patched}"
+        );
+    }
+
+    #[test]
     fn datenbank_sync_und_deps_vorbau() {
         assert_eq!(
             package_database_sync(&DistroFamily::Arch),
@@ -6152,6 +6193,7 @@ mod tests {
         let with_deps = with_deps_prebuild_flags(
             "#!/usr/bin/env bash\nmkdir -p /work/out /work/dist\n",
             &flags,
+            None,
         );
         assert!(with_deps.contains("-DENABLE_XYZ=OFF"));
         assert!(with_deps.contains("-DCMAKE_POLICY_VERSION_MINIMUM=3.5"));

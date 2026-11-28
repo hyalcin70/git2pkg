@@ -1848,6 +1848,44 @@ pub struct BuildFix {
 }
 
 /// Erkennt wiederkehrende Compiler-/CMake-Fehler und liefert den passenden Fix.
+/// Sucht in einer CMake-Fehlermeldung ein Projekt-Config-Paket, das auf eine
+/// nicht existierende Datei verweist (etwa ein Windows-`.lib` in einem
+/// Linux-Superbuild). Liefert das Verzeichnis `.../cmake/<Paket>`, das beim
+/// naechsten Versuch verworfen werden sollte.
+///
+/// Bewusst eng: nur Pfade unter `/work/`, nur der CMake-Import-Fehler und nur
+/// Config-Verzeichnisse. So kann kein Systempaket versehentlich getroffen werden.
+pub fn staged_cmake_config_to_drop(output: &str) -> Option<String> {
+    if !output.contains("but this file does not exist") {
+        return None;
+    }
+    for line in output.lines() {
+        let line = line.trim();
+        if !line.contains("/work/") || !line.contains("/cmake/") {
+            continue;
+        }
+        let start = line.find("/work/")?;
+        let rest = &line[start..];
+        let marker = "/cmake/";
+        let idx = rest.find(marker)?;
+        let after = &rest[idx + marker.len()..];
+        let name = after.split('/').next()?;
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_+-.".contains(c))
+        {
+            continue;
+        }
+        let dir = format!("{}{}{}", &rest[..idx], marker, name);
+        if dir.contains("..") {
+            continue;
+        }
+        return Some(dir);
+    }
+    None
+}
+
 pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     let lower = output.to_ascii_lowercase();
     let mut fixes = Vec::new();
@@ -2860,6 +2898,27 @@ mod tests {
         assert_eq!(raw_error.file, "libs/locale/CMakeLists.txt");
         assert_eq!(raw_error.line, 231);
         assert!(detect_source_group_error("Could NOT find PNG").is_none());
+    }
+
+    #[test]
+    fn unbrauchbares_projekt_config_wird_erkannt() {
+        let text = r#"CMake Error at /work/deps-build/destdir/usr/local/lib/cmake/openssl/openssl-targets.cmake:84 (message):
+  The imported target "OpenSSL::SSL" references the file
+     "/work/deps-build/destdir/usr/local/lib/libssl.lib"
+  but this file does not exist."#;
+        assert_eq!(
+            staged_cmake_config_to_drop(text).as_deref(),
+            Some("/work/deps-build/destdir/usr/local/lib/cmake/openssl")
+        );
+        // Systempfade und andere Fehler bleiben unangetastet.
+        assert_eq!(
+            staged_cmake_config_to_drop(
+                "/usr/lib/cmake/Foo/Foo.cmake:1
+but this file does not exist"
+            ),
+            None
+        );
+        assert_eq!(staged_cmake_config_to_drop("all good"), None);
     }
 
     #[test]
