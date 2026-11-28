@@ -1892,6 +1892,51 @@ pub fn staged_cmake_config_to_drop(output: &str) -> Option<String> {
     None
 }
 
+/// Sammelt CMake-Variablen, die eine Bibliotheksdatei erwarten, aus
+/// Meldungen der Form `Could NOT find GLEW (missing: GLEW_LIBRARIES)`.
+///
+/// Der Rueckgabewert enthaelt den Variablennamen (fuer `-D<Var>=<Pfad>` oder
+/// `CMAKE_LIBRARY_PATH`) und den Suchbegriff (`glew` -> `libglew*.so`).
+pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains("could not find") || !lower.contains("missing:") {
+            continue;
+        }
+        let Some(open) = line.find('(') else { continue };
+        let Some(close) = line.rfind(')') else {
+            continue;
+        };
+        if close <= open {
+            continue;
+        }
+        let missing = &line[open + 1..close];
+        for token in missing.split_whitespace() {
+            let token = token.trim_matches(|c: char| c == '(' || c == ')' || c == ',');
+            // Sowohl `X_LIBRARY` als auch `X_LIBRARIES` koennen gesetzt werden.
+            let Some(stem) = token
+                .strip_suffix("_LIBRARIES")
+                .or_else(|| token.strip_suffix("_LIBRARY"))
+            else {
+                continue;
+            };
+            if stem.is_empty()
+                || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || stem.len() > 40
+            {
+                continue;
+            }
+            let search = stem.to_ascii_lowercase();
+            let entry = (token.to_string(), search);
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
 pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     let lower = output.to_ascii_lowercase();
     let mut fixes = Vec::new();
@@ -2904,6 +2949,21 @@ mod tests {
         assert_eq!(raw_error.file, "libs/locale/CMakeLists.txt");
         assert_eq!(raw_error.line, 231);
         assert!(detect_source_group_error("Could NOT find PNG").is_none());
+    }
+
+    #[test]
+    fn fehlende_bibliotheksvariablen_werden_erkannt() {
+        let text = "-- Could NOT find GLEW (missing: GLEW_LIBRARIES) (found version \"2.2.0\")\n\
+-- Could NOT find WebKit (missing: WEBKIT_LIBRARY WEBKIT_INCLUDE_DIR)\n\
+-- Could NOT find Eigen3 (missing: EIGEN3_VERSION_OK)";
+        let vars = missing_library_vars(text);
+        assert_eq!(
+            vars,
+            vec![
+                ("GLEW_LIBRARIES".to_string(), "glew".to_string()),
+                ("WEBKIT_LIBRARY".to_string(), "webkit".to_string()),
+            ]
+        );
     }
 
     #[test]

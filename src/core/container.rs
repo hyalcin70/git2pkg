@@ -36,6 +36,10 @@ fn deps_fallback_needed(output: &str, skip_deps: bool) -> bool {
 }
 const MAX_ATTEMPTS: u8 = 4;
 const INITIAL_HEAL_ROUNDS: u8 = 5;
+/// Ein Projekt mit eigenem `deps/`-Superbuild wird von diesem getragen. Ein
+/// Wechsel auf reine Systembibliotheken ist dort meist der falsche Weg, also
+/// bekommt diese Strategie mehr Runden, bevor gewechselt wird.
+const SUPERBUILD_HEAL_ROUNDS: u8 = 10;
 /// Obergrenze der Heil-Runden je Strategie, sobald Abhaengigkeiten geloest
 /// werden. Ueber `GIT2PKG_MAX_HEAL_ROUNDS` anpassbar (1-200).
 fn max_heal_rounds() -> u8 {
@@ -846,19 +850,20 @@ fn remove_build_dir_recursively(work: &Path) -> Result<(), String> {
 
 /// Nach einer Paket Nachinstallation muessen alle `find_package()`-Ergebnisse
 /// verworfen werden, sonst haelt CMake den alten Misserfolg im Cache fest.
+/// Invalidiert die CMake-Konfiguration, damit frisch installierte Pakete beim
+/// naechsten Versuch erkannt werden.
+///
+/// Nur der Cache wird geloescht: er haelt die "nicht gefunden"-Ergebnisse.
+/// `CMakeFiles/` enthaelt dagegen die kompilierten Objekte - ein Loeschen
+/// wuerde bei jedem weiteren Versuch das gesamte Projekt neu bauen. Die
+/// Konfiguration der ExternalProjects wird separat ueber die Stempel
+/// zurueckgesetzt (`reset_dependency_configure_stamps`).
 fn reset_cmake_caches(work: &Path) -> usize {
     let mut removed = 0usize;
     for dir in ["build", "deps-build", "deps/build"] {
         let cache = work.join(dir).join("CMakeCache.txt");
         if cache.is_file() && fs::remove_file(&cache).is_ok() {
             removed += 1;
-        }
-        let files_dir = work.join(dir).join("CMakeFiles");
-        if files_dir.is_dir() {
-            make_tree_writable(&files_dir);
-            if fs::remove_dir_all(&files_dir).is_ok() {
-                removed += 1;
-            }
         }
     }
     removed
@@ -1980,6 +1985,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // Nur Stufe 1 baut lokale deps/ vor; alle späteren Stufen nutzen Systemlibs.
         let deps_first = has_deps && effective_strategy == BuildStrategy::Default;
         if deps_first {
+            allowed_rounds = allowed_rounds.max(SUPERBUILD_HEAL_ROUNDS.min(max_heal_rounds()));
             let _ = tx.send(BuildEvent::Log(
                 "[deps] 'deps/CMakeLists.txt' detected - building local dependencies first"
                     .to_string(),
@@ -2128,6 +2134,38 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             let outcome = package_result(config, &work, &identity, &last_output, tx)?;
             cleanup_successful_build(&work, tx);
             return Ok(outcome);
+        }
+
+        // CMake meldet fehlende Bibliotheksdateien oft, obwohl die Bibliothek
+        // installiert ist: das Find-Modul sucht an einer anderen Stelle. Dann
+        // wird die Datei gesucht und die Variable direkt gesetzt.
+        for (var, stem) in crate::core::resolver::missing_library_vars(&last_output) {
+            if cmake_flags
+                .iter()
+                .any(|flag| flag.starts_with(&format!("-D{var}=")))
+            {
+                continue;
+            }
+            let command = format!(
+                "find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 3 -name 'lib{}*.so*' -print -quit 2>/dev/null",
+                stem
+            );
+            let Some(path) = container
+                .exec(&command, tx)
+                .ok()
+                .and_then(|output| first_output_line(&output))
+            else {
+                continue;
+            };
+            if !path.starts_with('/') || !path.contains("/lib") {
+                continue;
+            }
+            let flag = format!("-D{var}={}", shell_quote(&path));
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[heal] {} reported missing - using {}",
+                var, path
+            )));
+            push_unique_string(&mut cmake_flags, flag);
         }
 
         // CMake nennt im Fehlertext oft alternative -D-Flags oder benoetigt
@@ -2456,7 +2494,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         let cleared_cmake = reset_cmake_caches(&work);
         if cleared_cmake > 0 {
             let _ = tx.send(BuildEvent::Log(
-                "[cmake] removed CMakeCache.txt and CMakeFiles after installing packages"
+                "[cmake] cleared CMakeCache.txt after installing packages (compiled objects are kept)"
                     .to_string(),
             ));
         }
