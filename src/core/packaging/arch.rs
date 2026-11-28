@@ -55,7 +55,7 @@ done"#.to_string(),
     // Direkte Paketierung: Quellen sind bereits gebaut und nach /work/out
     // gestagt. Ein .pkg.tar.zst mit .PKGINFO/.MTREE ist deterministisch und
     // braucht weder makepkg noch fakeroot.
-    let version = ctx.version.replace('-', "_");
+    let version = super::arch_version(ctx.version);
     lines.push("mkdir -p /work/pkg /work/dist".to_string());
     lines.push(format!(
         r#"installed_size=$(du -sb /work/out 2>/dev/null | cut -f1)

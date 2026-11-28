@@ -99,6 +99,55 @@ pub fn line_echo(text: &str) -> String {
     format!("echo '{}'", text.replace('\'', "'\\''"))
 }
 
+/// Kennzeichen, die eine Version unter die Endversion stellen muessen.
+const PRERELEASE_MARKERS: [&str; 4] = ["alpha", "beta", "rc", "pre"];
+
+/// Zerlegt eine Version an ihrem ersten Vorab-Kennzeichen:
+/// `0.2.0.alpha.39` wird zu `("0.2.0", "alpha.39")`.
+///
+/// Ohne diese Trennung gilt `0.2.0.alpha.39` bei `dpkg`, `rpm` und `pacman`
+/// als **neuer** als `0.2.0`, und ein spaeteres Release waere ein Downgrade.
+pub fn split_prerelease(version: &str) -> Option<(&str, &str)> {
+    let lower = version.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut cut: Option<usize> = None;
+    for marker in PRERELEASE_MARKERS {
+        let mut from = 0;
+        while let Some(index) = lower[from..].find(marker) {
+            let start = from + index;
+            let end = start + marker.len();
+            let ends_ok = end == bytes.len() || bytes[end] == b'.' || bytes[end].is_ascii_digit();
+            if start > 0 && bytes[start - 1] == b'.' && ends_ok {
+                cut = Some(cut.map_or(start, |current: usize| current.min(start)));
+                break;
+            }
+            from = end;
+        }
+    }
+    let start = cut?;
+    Some((&version[..start - 1], &version[start..]))
+}
+
+/// Paketversion fuer Debian und RPM: die Tilde sortiert Vorabversionen
+/// unterhalb der Endversion (`0.2.0~alpha.39 < 0.2.0`).
+pub fn tilde_version(version: &str) -> String {
+    match split_prerelease(version) {
+        Some((core, rest)) => format!("{core}~{rest}"),
+        None => version.to_string(),
+    }
+}
+
+/// Paketversion fuer Arch: das Kennzeichen haengt direkt an der Endversion
+/// (`0.2.0alpha.39`), weil `pacman` dort `alpha`/`beta`/`rc`/`pre` als
+/// vorab einordnet. Mit Punkt dazwischen gilt das Paket als neuer.
+pub fn arch_version(version: &str) -> String {
+    let text = match split_prerelease(version) {
+        Some((core, rest)) => format!("{core}{rest}"),
+        None => version.to_string(),
+    };
+    text.replace('-', "_")
+}
+
 /// Führt einen zusammengesetzten Shell-Schritt fail-fast aus. `set -e` allein
 /// beendet ein Skript bei einem Fehler innerhalb einer `&&`-Kette nicht;
 /// deshalb wird der Status der gesamten Kette explizit geprüft.
@@ -279,6 +328,26 @@ pub fn generate(ctx: &PackageContext<'_>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vorabversionen_sortieren_in_allen_formaten_unter_der_endversion() {
+        // Debian und RPM: `~` vor dem Kennzeichen.
+        assert_eq!(tilde_version("0.2.0.alpha.39"), "0.2.0~alpha.39");
+        assert_eq!(tilde_version("1.2.3.beta.4"), "1.2.3~beta.4");
+        assert_eq!(tilde_version("2.1.0.rc1"), "2.1.0~rc1");
+        assert_eq!(tilde_version("1.0.0"), "1.0.0");
+        // Arch: Kennzeichen direkt anhaengen, sonst gilt es als neuer.
+        assert_eq!(arch_version("0.2.0.alpha.39"), "0.2.0alpha.39");
+        assert_eq!(arch_version("2.1.0.rc1"), "2.1.0rc1");
+        assert_eq!(arch_version("1.0.0"), "1.0.0");
+        // Ein Name, der nur zufaellig mit einem Kennzeichen beginnt, bleibt.
+        assert_eq!(split_prerelease("1.0.0.rcs"), None);
+        assert_eq!(split_prerelease("1.0.0"), None);
+        assert_eq!(
+            split_prerelease("1.2.3.alpha.4"),
+            Some(("1.2.3", "alpha.4"))
+        );
+    }
 
     #[test]
     fn run_step_bricht_bei_fehler_in_und_kette_ab() {

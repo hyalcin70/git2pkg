@@ -3,6 +3,8 @@
 use super::{line_echo, metadata_line, PackageContext};
 
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
+    // RPM sortiert `~` ebenfalls vor der Endversion (rpm >= 4.10).
+    let package_version = super::tilde_version(ctx.version);
     let mut lines = vec![line_echo("[pkg] building RPM package")];
     // Liefert das Projekt eine eigene `.spec` mit, uebernimmt `rpmbuild` mit
     // diesem Rezept: Dateilisten, Abhaengigkeiten (AutoReqProv) und Doku kommen
@@ -38,7 +40,7 @@ fi"#,
     lines.push(format!(
         "cat > /root/rpmbuild/SPECS/{name}.spec <<'SPEC_EOF'\n%define debug_package %{{nil}}\nName: {name}\nVersion: {version}\nRelease: 1\nSummary: {description}\nLicense: {license}\nURL: {url}\nBuildArch: {arch}\nAutoReqProv: yes\n%description\n{description}\n%install\nmkdir -p %{{buildroot}}/usr/bin %{{buildroot}}/usr/lib %{{buildroot}}/usr/share\ncp -a /work/out/. %{{buildroot}}/\nstrip --strip-unneeded %{{buildroot}}/usr/bin/* 2>/dev/null || true\nfind %{{buildroot}} -name '*.la' -delete\n[ -x /usr/lib/rpm/brp-compress ] && /usr/lib/rpm/brp-compress || true\n(cd %{{buildroot}} && find . \\( -type f -o -type l \\) | sed 's|^\\.||') > /tmp/package-files.list\n%files -f /tmp/package-files.list\n%defattr(-,root,root,-)\nSPEC_EOF",
         name = ctx.name,
-        version = ctx.version,
+        version = package_version,
         description = metadata_line(ctx.description),
         license = metadata_line(ctx.license),
         url = metadata_line(ctx.url),

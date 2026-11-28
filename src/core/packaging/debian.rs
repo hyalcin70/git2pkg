@@ -2,36 +2,8 @@
 
 use super::{line_echo, metadata_line, PackageContext};
 
-/// Debian kennzeichnet Vorabversionen mit `~`, damit sie *unter* der
-/// Endversion einsortieren: `0.2.0~alpha.39 < 0.2.0`. Mit einem Punkt statt
-/// der Tilde gilt nach `dpkg --compare-versions` die Alpha als neuer, und ein
-/// spaeteres `0.2.0` waere fuer `apt` ein Downgrade.
-fn debian_version(version: &str) -> String {
-    const MARKERS: [&str; 4] = ["alpha", "beta", "rc", "pre"];
-    let lower = version.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let mut cut: Option<usize> = None;
-    for marker in MARKERS {
-        let mut from = 0;
-        while let Some(index) = lower[from..].find(marker) {
-            let start = from + index;
-            let end = start + marker.len();
-            let ends_ok = end == bytes.len() || bytes[end] == b'.' || bytes[end].is_ascii_digit();
-            if start > 0 && bytes[start - 1] == b'.' && ends_ok {
-                cut = Some(cut.map_or(start, |current: usize| current.min(start)));
-                break;
-            }
-            from = end;
-        }
-    }
-    match cut {
-        Some(start) => format!("{}~{}", &version[..start - 1], &version[start..]),
-        None => version.to_string(),
-    }
-}
-
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
-    let package_version = debian_version(ctx.version);
+    let package_version = super::tilde_version(ctx.version);
     let mut lines = vec![line_echo("[pkg] building Debian package")];
     // Bringt das Projekt seine eigene Debian-Paketierung mit, uebernimmt
     // `dpkg-buildpackage` mit *seinem* Rezept: Dateilayout, Abhaengigkeiten und
@@ -145,7 +117,11 @@ mod tests {
             ("1.0.0.rcs", "1.0.0.rcs"),
         ];
         for (input, expected) in cases {
-            assert_eq!(debian_version(input), expected, "Version: {input:?}");
+            assert_eq!(
+                super::super::tilde_version(input),
+                expected,
+                "Version: {input:?}"
+            );
         }
     }
 
