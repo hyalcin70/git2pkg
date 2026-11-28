@@ -96,7 +96,9 @@ rules (or with empty install rules) stage their built ELF programs to
 CMake probe binaries in `CMakeFiles/` are never treated as programs.
 
 For CMake projects the `-D` switches are also read from the project's own build
-scripts (any `*.sh` in the root that does not name another platform). Many
+scripts (any `*.sh` in the root that names neither another platform nor another
+distribution; container and CI helpers are ignored, and a switch that appears
+with different values in different branches is dropped rather than guessed). Many
 projects document their intended configuration only there; flags that set
 install paths, the build type or `DESTDIR` stay with git2pkg, and values that
 need shell variables are skipped.

@@ -167,7 +167,7 @@ pub fn find_build_script(root: &Path) -> Option<String> {
 /// Ausgeschlossen bleiben Flags, die Ziele oder Pfade setzen - die bestimmt
 /// git2pkg selbst (Installationsprefix, Build-Typ, Paketverzeichnis) - sowie
 /// Werte mit Shell-Variablen, die hier nicht aufgeloest werden koennen.
-pub fn build_script_cmake_flags(root: &Path) -> Vec<String> {
+pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     const BLOCKED_FLAGS: &[&str] = &[
         "CMAKE_INSTALL_PREFIX",
         "CMAKE_INSTALL_LIBDIR",
@@ -183,6 +183,28 @@ pub fn build_script_cmake_flags(root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
+    const FOREIGN: &[&str] = &[
+        "mac", "macos", "osx", "darwin", "windows", "win", "mingw", "msvc", "android", "ios",
+        "freebsd", "openbsd", "netbsd",
+    ];
+    const NOT_A_BUILD: &[&str] = &[
+        "docker",
+        "container",
+        "ci",
+        "test",
+        "tests",
+        "lint",
+        "format",
+        "fmt",
+        "clean",
+        "uninstall",
+        "doc",
+        "docs",
+        "example",
+        "examples",
+        "bench",
+        "benchmark",
+    ];
     let mut scripts: Vec<PathBuf> = entries
         .flatten()
         .filter_map(|entry| entry.path().is_file().then_some(entry.path()))
@@ -192,11 +214,53 @@ pub fn build_script_cmake_flags(root: &Path) -> Vec<String> {
                 .map(|ext| ext.eq_ignore_ascii_case("sh"))
                 .unwrap_or(false)
         })
+        .filter(|path| {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let tokens: Vec<&str> = stem
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|token| !token.is_empty())
+                .collect();
+            let blocked = tokens
+                .iter()
+                .any(|token| NOT_A_BUILD.contains(token) || token.starts_with("docker"));
+            let foreign = tokens.iter().any(|token| {
+                FOREIGN
+                    .iter()
+                    .any(|name| token == name || token.starts_with(name))
+            });
+            !blocked && !foreign
+        })
         .collect();
     scripts.sort();
 
-    let mut flags: Vec<String> = Vec::new();
+    // Ein Skript hat oft mehrere Zweige (Debug/Release, mit/ohne Testbau) und
+    // setzt denselben Schalter unterschiedlich. Widerspruechliche Namen werden
+    // deshalb komplett verworfen, statt einen Wert zu raten.
+    let mut values: Vec<(String, Vec<String>)> = Vec::new();
     for script in scripts {
+        // Ein Skript, das eine andere Distribution nennt, beschreibt deren
+        // Paketierung - nicht unsere Konfiguration.
+        let stem = script
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let families = [
+            ("arch", ["arch", "cachyos", "manjaro"]),
+            ("debian", ["debian", "ubuntu", "mint"]),
+            ("fedora", ["fedora", "rhel", "centos"]),
+            ("suse", ["suse", "opensuse", "sles"]),
+        ];
+        let names_other_family = families
+            .iter()
+            .any(|(key, tokens)| *key != family && tokens.iter().any(|token| stem.contains(token)));
+        if names_other_family {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&script) else {
             continue;
         };
@@ -227,13 +291,25 @@ pub fn build_script_cmake_flags(root: &Path) -> Vec<String> {
             {
                 continue;
             }
-            let flag = format!("-D{name}={value}");
-            if !flags.contains(&flag) {
-                flags.push(flag);
+            match values.iter_mut().find(|(known, _)| known == name) {
+                Some((_, seen)) => {
+                    if !seen.iter().any(|existing| existing == value) {
+                        seen.push(value.to_string());
+                    }
+                }
+                None => values.push((name.to_string(), vec![value.to_string()])),
             }
-            if flags.len() >= MAX_FLAGS {
-                return flags;
-            }
+        }
+    }
+
+    let mut flags: Vec<String> = Vec::new();
+    for (name, seen) in values {
+        if seen.len() != 1 {
+            continue;
+        }
+        flags.push(format!("-D{name}={}", seen[0]));
+        if flags.len() >= MAX_FLAGS {
+            break;
         }
     }
     flags
@@ -469,12 +545,20 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("README.txt"), "-DIGNORED=1").unwrap();
-        let flags = build_script_cmake_flags(&root);
+        let flags = build_script_cmake_flags(&root, "arch");
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DSTATIC=ON".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DCOUNT=2".to_string()), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("CMAKE_INSTALL_PREFIX")));
         assert!(!flags.iter().any(|f| f.contains("NOPE")));
+        // Widerspruechliche Zweige: der Schalter wird gar nicht uebernommen.
+        std::fs::write(
+            root.join("other.sh"),
+            "cmake -DTOGGLE=1\ncmake -DTOGGLE=0\n",
+        )
+        .unwrap();
+        let flags = build_script_cmake_flags(&root, "arch");
+        assert!(!flags.iter().any(|f| f.contains("TOGGLE")), "{flags:?}");
         let _ = std::fs::remove_dir_all(root);
     }
     use std::fs;
