@@ -98,6 +98,10 @@ pub fn build_path_warning_step() -> &'static str {
     case "$rp" in
       *"/work/"*) echo "[warn] $f keeps a build-tree RUNPATH ($rp) - the installed program may not start" >&2 ;;
     esac
+    if command -v ldd >/dev/null 2>&1; then
+      missing=$(ldd "$f" 2>/dev/null | grep 'not found' | head -n 3)
+      [ -n "$missing" ] && echo "[warn] $f cannot resolve: $(echo "$missing" | tr '\n' ' ')" >&2
+    fi
   done
 fi"#
 }
