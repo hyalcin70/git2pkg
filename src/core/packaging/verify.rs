@@ -142,18 +142,23 @@ fn listing_program_names(text: &str, kind: &str) -> Vec<String> {
 }
 
 /// Shell-Befehl, der die `.desktop`-Dateien aus einem Paket ausliest.
+///
+/// Pakete ohne Desktop-Eintrag sind der Normalfall. `tar` und `cpio` enden
+/// dann mit Exit-Code 2 ("nicht im Archiv enthalten"), was in den Build-Logs
+/// wie ein Fehler aussah, obwohl die Pruefung erfolgreich war. Deshalb endet
+/// jeder Befehl neutral.
 pub fn desktop_entry_command(kind: &str, path: &str) -> String {
     match kind {
         "pkg" => format!(
-            "tar --zstd -xOf '{0}' --wildcards 'usr/share/applications/*.desktop' 2>/dev/null || bsdtar -xOf '{0}' 'usr/share/applications/*.desktop' 2>/dev/null",
+            "tar --zstd -xOf '{0}' --wildcards 'usr/share/applications/*.desktop' 2>/dev/null || bsdtar -xOf '{0}' 'usr/share/applications/*.desktop' 2>/dev/null || true",
             path
         ),
         "deb" => format!(
-            "dpkg-deb --fsys-tarfile '{0}' 2>/dev/null | tar -xO --wildcards '*usr/share/applications/*.desktop' 2>/dev/null",
+            "dpkg-deb --fsys-tarfile '{0}' 2>/dev/null | tar -xO --wildcards '*usr/share/applications/*.desktop' 2>/dev/null || true",
             path
         ),
         "rpm" => format!(
-            "rpm2cpio '{0}' 2>/dev/null | cpio -i --to-stdout --quiet '*usr/share/applications/*.desktop' 2>/dev/null",
+            "rpm2cpio '{0}' 2>/dev/null | cpio -i --to-stdout --quiet '*usr/share/applications/*.desktop' 2>/dev/null || true",
             path
         ),
         _ => String::new(),
@@ -467,6 +472,8 @@ mod tests {
                 command.contains("usr/share/applications/*.desktop"),
                 "{kind}: {command}"
             );
+            // Ein Paket ohne Desktop-Eintrag darf keinen Fehlercode erzeugen.
+            assert!(command.ends_with("|| true"), "{kind}: {command}");
         }
     }
 }

@@ -112,7 +112,10 @@ actually exist.
 
 Generated scripts run with `set -e` and `set -o pipefail`; never end a pipeline
 with `head` (`find … | head -1` dies with SIGPIPE/141). Use `find … -print -quit`
-or `grep -m1`.
+or `grep -m1`. Probes that may legitimately find nothing - for example the
+`.desktop` files of a package that has none - end with `|| true`; `tar` and
+`cpio` otherwise exit 2 and the log shows a false `[err] exit code 2` even
+though the check passed.
 
 **Log language policy:** static UI text is localized in five languages
 (`src/gui/i18n.rs`), but live build logs are English technical diagnostics
