@@ -390,6 +390,9 @@ Additional practical rules:
   is present. A user-level file named `git2pkg.desktop` would shadow the packaged
   entry forever (XDG prefers `~/.local/share/applications`), so the launcher
   would keep starting a stale binary while the terminal runs the installed one.
+  The same shadowing happens with a leftover export from a container tool
+  (`Exec=/usr/bin/distrobox enter ...`); when a launcher starts an old build,
+  check `~/.local/share/applications/git2pkg*.desktop` first.
 - Arch packages use zstd level 19 to stay close to native package sizes.
 - Package content verification: a package that contains
   `usr/share/applications/*.desktop` must also contain the executable named by
