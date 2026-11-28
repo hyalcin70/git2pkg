@@ -1864,7 +1864,13 @@ pub fn staged_cmake_config_to_drop(output: &str) -> Option<String> {
         if !line.contains("/work/") || !line.contains("/cmake/") {
             continue;
         }
-        let start = line.find("/work/")?;
+        // Nur Staging-Baeume des Builds, niemals der Projektquelltext: ein
+        // eigener `Find*.cmake` unter /work/src/cmake/modules ist etwas anderes
+        // und darf nicht geloescht werden.
+        let start = ["/work/deps-build/", "/work/build/", "/work/install/"]
+            .iter()
+            .filter_map(|prefix| line.find(prefix))
+            .min()?;
         let rest = &line[start..];
         let marker = "/cmake/";
         let idx = rest.find(marker)?;
@@ -2919,6 +2925,13 @@ but this file does not exist"
             None
         );
         assert_eq!(staged_cmake_config_to_drop("all good"), None);
+        // Der Projektquelltext ist kein Staging und wird nie entfernt.
+        assert_eq!(
+            staged_cmake_config_to_drop(
+                "CMake Error at /work/src/cmake/modules/FindFoo.cmake:12 (message):\n  but this file does not exist"
+            ),
+            None
+        );
     }
 
     #[test]
