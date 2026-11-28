@@ -3874,12 +3874,28 @@ if printf '%s
     | grep -viE '^(-h|--help|-i|--interactive|--appimage|-u|--update|--upgrade|--gui)$' \
     | tr '\n' ' ' || true)
 fi
+# Das Skript soll in unser Staging installieren, nicht ins Container-System.
+export DESTDIR=/work/out
+export PREFIX=/usr
+export CMAKE_INSTALL_PREFIX=/usr
 if [ -n "$flags" ]; then
   bash "$script" $flags
 else
   bash "$script"
 fi
-find . -maxdepth 3 -type f -perm -u+x -exec cp {{}} /work/dist/ \;"#,
+# Hat das Skript einen Installationsbaum erzeugt, ist dieser der Paketinhalt.
+for base in $(find . -maxdepth 4 -type d \( -name destdir -o -name staging -o -name install \) -not -path '*/CMakeFiles/*' 2>/dev/null | sort); do
+  if [ -d "$base/usr" ]; then
+    echo "[build] adopting install tree $base/usr" >&2
+    mkdir -p /work/out/usr
+    cp -a "$base/usr/." /work/out/usr/ 2>/dev/null || true
+  fi
+done
+if [ -d /work/out/usr ] && [ -n "$(ls -A /work/out/usr 2>/dev/null)" ]; then
+  : # Inhalt steht bereit; kein Einsammeln einzelner Dateien noetig.
+else
+  find . -maxdepth 3 -type f -perm -u+x -exec cp {{}} /work/dist/ \;
+fi"#,
             name = script
         );
     }
@@ -6270,6 +6286,42 @@ mod tests {
         };
         assert!(!retry_state_changed(&before, &same));
         assert!(retry_state_changed(&before, &changed));
+    }
+
+    #[test]
+    fn repo_skript_installiert_in_das_staging() {
+        let step = build_step_text_with_flags(
+            &BuildSystem::CMake,
+            BuildStrategy::RepoScript,
+            Some("build_linux.sh"),
+            &[],
+        );
+        assert!(step.contains("export DESTDIR=/work/out"), "{step}");
+        assert!(step.contains("export PREFIX=/usr"), "{step}");
+        assert!(step.contains("adopting install tree"), "{step}");
+        assert!(step.contains("-name destdir"), "{step}");
+        // Ohne Installationsbaum bleibt das Einsammeln von Programmen.
+        assert!(step.contains("/work/dist/"), "{step}");
+    }
+
+    #[test]
+    fn repo_skript_schritt_ist_syntaktisch_gueltig() {
+        let step = build_step_text_with_flags(
+            &BuildSystem::CMake,
+            BuildStrategy::RepoScript,
+            Some("build_linux.sh"),
+            &[],
+        );
+        let path = std::env::temp_dir().join(format!("g2p-repo-{}.sh", std::process::id()));
+        std::fs::write(&path, format!("#!/usr/bin/env bash\n{step}\n")).unwrap();
+        let status = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&path)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(true);
+        let _ = std::fs::remove_file(&path);
+        assert!(status, "generated script is not valid bash:\n{step}");
     }
 
     #[test]

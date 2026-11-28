@@ -121,6 +121,13 @@ Autotools projects without a pre-generated `configure` run their own
 `autoreconf -fi`. The rustup healing only applies to Cargo projects - learned
 build fixes must never install a Rust toolchain for a C/C++ build.
 
+When the project's own build script runs (`RepoScript`), it is given
+`DESTDIR=/work/out`, `PREFIX=/usr` and `CMAKE_INSTALL_PREFIX=/usr` so that it
+installs into the staging tree. If it produced an install tree (`destdir`,
+`staging`, `install` with `usr/`), that tree becomes the package content;
+harvesting loose executables is only the fallback. A test runs the generated
+step through `bash -n`, because it is a heredoc-heavy snippet.
+
 Repositories that ship their own upstream bootstrap (`x.py` plus
 `src/bootstrap` in the repository root, for example the Rust compiler) are not
 normal Cargo projects: a plain `cargo build` fails on nightly features and a
