@@ -4792,7 +4792,7 @@ mod tests {
         png.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
         fs::write(repo.join("assets/app_icon.png"), png).unwrap();
         fs::write(
-            repo.join("assets/badges/hermes-agent.svg"),
+            repo.join("assets/badges/sample-badge.svg"),
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\"></svg>",
         )
         .unwrap();

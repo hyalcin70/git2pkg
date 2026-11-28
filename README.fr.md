@@ -294,6 +294,6 @@ et Noto Sans Mono dans `assets/` sont sous SIL Open Font License 1.1.
 
 ## Remerciements
 
-<a href="https://github.com/NousResearch/hermes-agent"><img src="assets/badges/hermes-agent.svg" alt="Hermes Agent" height="28"></a>
+<a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode avec DeepSeek V4.1 Flash 1017" height="28"></a>
 
-Un grand merci à [Hermes Agent](https://github.com/NousResearch/hermes-agent) de Nous Research, qui a servi d'outil de développement local lors de la création de `git2pkg` (tandis que `git2pkg` lui-même fonctionne de manière 100 % déterministe et sans aucune dépendance à l'IA).
+Un grand merci à [OpenCode](https://opencode.ai) avec le modèle **DeepSeek V4.1 Flash 1017**, qui a servi d'outil de développement local lors de la création de `git2pkg` (tandis que `git2pkg` lui-même fonctionne de manière 100 % déterministe et sans aucune dépendance à l'IA).

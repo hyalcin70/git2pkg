@@ -303,7 +303,8 @@ for them.
 - `assets/app_icon.png`
 - `assets/ui/creator_logo.png`
 - `assets/ui/made_for_linux.png`
-- `assets/badges/` — third-party badge assets (currently `hermes-agent.svg`)
+- `assets/badges/` — badge assets (currently `opencode-deepseek.svg`, built from the
+  official OpenCode mark and the DeepSeek wordmark)
 - `assets/default_mappings.json`
 - `assets/NotoSans-Regular.ttf`
 - `assets/NotoSansMono-Regular.ttf`
@@ -453,11 +454,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.39`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.40`)
 
-Current release: `v0.2.0-alpha.39`.
+Current release: `v0.2.0-alpha.40`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.39`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.40`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

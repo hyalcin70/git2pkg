@@ -285,6 +285,6 @@ License 1.1.
 
 ## Danksagung
 
-<a href="https://github.com/NousResearch/hermes-agent"><img src="assets/badges/hermes-agent.svg" alt="Hermes Agent" height="28"></a>
+<a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode mit DeepSeek V4.1 Flash 1017" height="28"></a>
 
-Ein herzliches Dankeschön an [Hermes Agent](https://github.com/NousResearch/hermes-agent) von Nous Research, der als lokales Entwicklungswerkzeug beim Aufbau von `git2pkg` geholfen hat (während `git2pkg` selbst zu 100 % deterministisch und völlig ohne KI-Abhängigkeiten läuft).
+Ein herzliches Dankeschön an [OpenCode](https://opencode.ai) mit dem Modell **DeepSeek V4.1 Flash 1017**, das als lokales Entwicklungswerkzeug beim Aufbau von `git2pkg` geholfen hat (während `git2pkg` selbst zu 100 % deterministisch und völlig ohne KI-Abhängigkeiten läuft).

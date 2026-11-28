@@ -283,6 +283,6 @@ Noto Sans Mono yazı tipi dosyaları SIL Open Font License 1.1 ile lisanslıdır
 
 ## Teşekkürler
 
-<a href="https://github.com/NousResearch/hermes-agent"><img src="assets/badges/hermes-agent.svg" alt="Hermes Agent" height="28"></a>
+<a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode ve DeepSeek V4.1 Flash 1017" height="28"></a>
 
-`git2pkg` geliştirilirken yerel bir geliştirme aracı olarak yardımcı olan Nous Research ekibinin [Hermes Agent](https://github.com/NousResearch/hermes-agent) projesine özel teşekkürler (`git2pkg` uygulamasının kendisi ise herhangi bir yapay zeka bağımlılığı olmadan %100 deterministik olarak çalışır).
+`git2pkg` geliştirilirken yerel bir geliştirme aracı olarak yardımcı olan [OpenCode](https://opencode.ai) ve **DeepSeek V4.1 Flash 1017** modeline özel teşekkürler (`git2pkg` uygulamasının kendisi ise herhangi bir yapay zeka bağımlılığı olmadan %100 deterministik olarak çalışır).

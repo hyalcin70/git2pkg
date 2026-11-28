@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.40) unstable; urgency=medium
+
+  * Prerelease versions sort below the final release in all three formats.
+  * A chosen target image decides the package family and the package manager.
+  * install.sh no longer shadows the menu entry of an installed package.
+  * Credits: OpenCode with DeepSeek V4.1 Flash 1017.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 28 Nov 2026 22:40:00 +0100
+
 git2pkg (0.2.0~alpha.39) unstable; urgency=medium
 
   * Choose a target release so packages match a specific distribution release.
