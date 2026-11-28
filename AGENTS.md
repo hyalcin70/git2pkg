@@ -164,6 +164,15 @@ shallow, so tags are fetched separately (`git fetch --tags --depth=1`); a tag
 directly at `HEAD` wins, otherwise the newest version tag is used (stable
 releases before alpha/beta/rc). Untagged checkouts fall back to `0.1.0`.
 
+A target can name a release explicitly: `--target=debian:13`,
+`--target=ubuntu:24.04`, `--target=fedora:45`, `--target=opensuse/leap:16.1`.
+The part before the colon decides the family (package manager, package format)
+and the whole string is used as the container image, so a package built on any
+host matches that release's ABI. The GUI offers the same choice as "Target
+release" next to the format dropdown and stores it in the settings. Without a
+tag the family default stays (`debian` = Debian stable). Unknown repositories
+are rejected instead of silently guessing an image.
+
 The container image follows the host distribution **and its version**: Debian 13
 builds in `debian:13`, Ubuntu 26.10 in `ubuntu:26.10`, Linux Mint in its upstream
 Ubuntu release (`/etc/upstream-release/lsb-release`), Fedora in `fedora:<version>`,
@@ -441,14 +450,6 @@ Current release: `v0.2.0-alpha.38`.
   addition to Git URLs. Read version and metadata from project manifests; do not
   assume Git tags, submodules or LFS. CLI first, GUI path picker later. No
   project names or special cases in code.
-- **Noted for later (target versions):** a build for a foreign distribution can
-  only match that distribution's ABI. The planned extension is an explicit
-  target release (`--target=ubuntu:24.04`, `--target=debian:13`), while the
-  default keeps following the host version. Per-release packages are the native
-  way; a single package for many glibc versions is not attempted (an ABI floor
-  via `cargo zigbuild` is only realistic for statically linked Rust binaries).
-  Never lower `Depends: libc6` cosmetically - that produces packages that
-  install and then crash.
 - **`v0.2.0-rc.1` → `v1.0.0`**: release candidate, then official support start.
 
 When updating this roadmap, keep the current version at the top accurate.

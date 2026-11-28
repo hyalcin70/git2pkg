@@ -105,7 +105,9 @@ per GUI nutzbar.
   über `makepkg`), `.deb` (Debian/Ubuntu via `dpkg-deb`), `.rpm`
   (Fedora/openSUSE via `rpmbuild`). Projekte mit eigenem `debian/` oder
   `*.spec` werden mit `dpkg-buildpackage`/`rpmbuild` nach deren Rezept
-  paketiert.
+  paketiert. Ein Ziel-Release lässt sich explizit wählen (`--target=debian:13`,
+  `--target=ubuntu:24.04`, `--target=fedora:45`); die GUI bietet dieselbe
+  Auswahl als „Ziel-Release".
 - Optionale vorgebaute Builder-Images (`packaging/builders/build.sh`) bringen
   die komplette Toolchain je Distribution und beschleunigen wiederholte Builds
   um ein Mehrfaches; ohne sie funktioniert alles wie bisher.

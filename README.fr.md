@@ -113,7 +113,9 @@ simple interface graphique.
   dépôt via `makepkg` s'il existe), `.deb` (Debian/Ubuntu), `.rpm`
   (Fedora/openSUSE). Les projets qui fournissent leur propre `debian/` ou
   `*.spec` sont empaquetés avec `dpkg-buildpackage`/`rpmbuild` selon cette
-  recette.
+  recette. La version cible peut être choisie (`--target=debian:13`,
+  `--target=ubuntu:24.04`, `--target=fedora:45`) ; l'interface propose le même
+  choix sous « Version cible ».
 - Images de compilation facultatives (`packaging/builders/build.sh`) : elles
   fournissent la chaîne d'outils complète par distribution et accélèrent
   nettement les compilations répétées ; sans elles, tout fonctionne comme

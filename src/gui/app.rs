@@ -62,6 +62,8 @@ pub struct Git2PkgApp {
     url: String,
     target: TargetFormat,
     target_distro: TargetDistro,
+    /// Optionales Ziel-Release, z. B. `ubuntu:24.04` (leer = Host-Version).
+    target_image: String,
     output_dir: PathBuf,
     output_dir_text: String,
     language: Language,
@@ -262,6 +264,7 @@ impl Git2PkgApp {
             url: String::new(),
             target: TargetFormat::NativePackage,
             target_distro: TargetDistro::Auto,
+            target_image: settings.target_image.clone().unwrap_or_default(),
             output_dir: output_dir.clone(),
             output_dir_text: output_dir.to_string_lossy().into_owned(),
             language,
@@ -400,6 +403,7 @@ impl Git2PkgApp {
             output_dir: Some(self.output_dir.clone()),
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
+            target_image: Some(self.target_image.clone()).filter(|value| !value.trim().is_empty()),
         }
         .save();
     }
@@ -522,6 +526,8 @@ impl Git2PkgApp {
             url,
             target: self.target.clone(),
             target_distro: self.target_distro,
+            target_image: crate::core::distro::parse_target(self.target_image.trim())
+                .and_then(|(_, image)| image),
             distro: self.distro.clone(),
             engine: self.engine.clone(),
             output_dir: self.output_dir.clone(),
@@ -1613,6 +1619,51 @@ impl eframe::App for Git2PkgApp {
                                     && is_foreign_target(self.target_distro, &self.distro.family)
                                 {
                                     self.cross_build_dialog = true;
+                                }
+                            });
+
+                            // Zeile 2b: bestimmtes Ziel-Release (nur .deb/.rpm sinnvoll).
+                            ui.horizontal_wrapped(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(label_area, ui.available_height()),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(texts.target_release());
+                                    },
+                                );
+                                let auto_label = texts.target_release_auto().to_string();
+                                let release_width = (input_width - label_area - 16.0).max(180.0);
+                                let previous = self.target_image.clone();
+                                let selected = if self.target_image.trim().is_empty() {
+                                    auto_label.clone()
+                                } else {
+                                    self.target_image.clone()
+                                };
+                                egui::ComboBox::from_id_salt("target-release")
+                                    .selected_text(selected)
+                                    .width(release_width)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut self.target_image,
+                                            String::new(),
+                                            auto_label,
+                                        );
+                                        for preset in [
+                                            "debian:13",
+                                            "ubuntu:24.04",
+                                            "ubuntu:26.10",
+                                            "fedora:45",
+                                            "opensuse/leap:16.1",
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.target_image,
+                                                preset.to_string(),
+                                                preset,
+                                            );
+                                        }
+                                    });
+                                if self.target_image != previous {
+                                    self.persist_settings();
                                 }
                             });
 

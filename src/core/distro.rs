@@ -22,6 +22,42 @@ pub enum TargetDistro {
     Suse,
 }
 
+/// Ergebnis von `--target=...`: Familie plus optionales Container-Image.
+///
+/// `debian:13` und `ubuntu:24.04` waehlen gezielt ein Release; ohne Tag bleibt
+/// es bei der Familienwahl (`latest`). Unbekannte Repositories werden
+/// abgelehnt, damit nie stillschweigend ein falsches Image gebaut wird.
+pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Some((TargetDistro::Auto, None));
+    }
+    let Some((repo, tag)) = value.rsplit_once(':') else {
+        return Some((TargetDistro::from_key(value), None));
+    };
+    if !valid_image_part(repo, "/") || !valid_image_part(tag, "") {
+        return None;
+    }
+    let family_repo = repo.rsplit('/').next().unwrap_or(repo).to_ascii_lowercase();
+    let distro = match family_repo.as_str() {
+        "debian" | "ubuntu" | "mint" | "linuxmint" => TargetDistro::Debian,
+        "fedora" => TargetDistro::Fedora,
+        "leap" | "tumbleweed" | "opensuse" | "suse" => TargetDistro::Suse,
+        "arch" | "archlinux" => TargetDistro::Arch,
+        _ => return None,
+    };
+    Some((distro, Some(format!("{}:{}", repo, tag))))
+}
+
+/// Erlaubte Zeichen eines Image-Repositorys bzw. Tags.
+fn valid_image_part(value: &str, extra: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 120
+        && value.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-' || extra.contains(ch)
+        })
+}
+
 impl TargetDistro {
     pub fn from_key(key: &str) -> Self {
         match key.to_ascii_lowercase().as_str() {
@@ -236,6 +272,49 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
             .map(|value| format!("opensuse/leap:{value}")),
         // Rolling: arch, cachyos, tumbleweed, endeavouros, ...
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::{parse_target, TargetDistro};
+
+    #[test]
+    fn ziel_mit_release_wird_erkannt() {
+        let (distro, image) = parse_target("ubuntu:24.04").expect("gueltig");
+        assert_eq!(distro, TargetDistro::Debian);
+        assert_eq!(image.as_deref(), Some("ubuntu:24.04"));
+
+        let (distro, image) = parse_target("debian:13").expect("gueltig");
+        assert_eq!(distro, TargetDistro::Debian);
+        assert_eq!(image.as_deref(), Some("debian:13"));
+
+        let (distro, image) = parse_target("fedora:45").expect("gueltig");
+        assert_eq!(distro, TargetDistro::Fedora);
+        assert_eq!(image.as_deref(), Some("fedora:45"));
+
+        let (distro, image) = parse_target("opensuse/leap:16.1").expect("gueltig");
+        assert_eq!(distro, TargetDistro::Suse);
+        assert_eq!(image.as_deref(), Some("opensuse/leap:16.1"));
+    }
+
+    #[test]
+    fn ziel_ohne_tag_bleibt_familienwahl() {
+        let (distro, image) = parse_target("debian").expect("gueltig");
+        assert_eq!(distro, TargetDistro::Debian);
+        assert_eq!(image, None);
+
+        let (distro, image) = parse_target("auto").expect("gueltig");
+        assert_eq!(distro, TargetDistro::Auto);
+        assert_eq!(image, None);
+    }
+
+    #[test]
+    fn unsinnige_ziele_werden_abgelehnt() {
+        assert!(parse_target("unbekannt:1").is_none());
+        assert!(parse_target("debian:1 3").is_none());
+        assert!(parse_target("debian:").is_none());
+        assert!(parse_target("../evil:1").is_none());
     }
 }
 

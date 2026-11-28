@@ -169,10 +169,7 @@ impl BuildContainer {
             workspace_mount(work),
             "-w".to_string(),
             "/work".to_string(),
-            choose_build_image(
-                config,
-                &config.target_distro.info(&config.distro).base_image,
-            ),
+            choose_build_image(config, &resolved_target_info(config).base_image),
             "sleep".to_string(),
             "infinity".to_string(),
         ];
@@ -254,7 +251,7 @@ fn ensure_package_database(
     if *synced {
         return Ok(());
     }
-    let target = config.target_distro.info(&config.distro);
+    let target = resolved_target_info(config);
     if let Some(command) = package_database_sync(&target.family) {
         let _ = container.exec(command, tx)?;
     }
@@ -581,7 +578,7 @@ fn builder_image_name(family: &DistroFamily) -> String {
 /// nicht durch ein familienweites Builder-Image ersetzt werden - dessen glibc
 /// waere die des `latest`-Images und damit zu neu fuer den Host.
 fn choose_build_image(config: &BuildConfig, base_image: &str) -> String {
-    let info = config.target_distro.info(&config.distro);
+    let info = resolved_target_info(config);
     let family_default =
         crate::core::distro::DistroInfo::for_family(info.family.clone()).base_image;
     if base_image != family_default {
@@ -600,6 +597,20 @@ fn choose_build_image(config: &BuildConfig, base_image: &str) -> String {
 /// Auf Hosts ohne SELinux ignoriert Docker das Suffix.
 fn workspace_mount(work: &Path) -> String {
     format!("{}:/work:z", work.display())
+}
+
+/// Ziel-Distribution inklusive eines explizit gewaehlten Release-Images.
+fn resolved_target_info(config: &BuildConfig) -> DistroInfo {
+    let mut info = config.target_distro.info(&config.distro);
+    if let Some(image) = config
+        .target_image
+        .as_deref()
+        .map(str::trim)
+        .filter(|image| !image.is_empty())
+    {
+        info.base_image = image.to_string();
+    }
+    info
 }
 
 fn local_image_exists(engine: &ContainerEngine, image: &str) -> bool {
@@ -940,6 +951,9 @@ pub struct BuildConfig {
     pub target: TargetFormat,
     /// Gewähltes Paketziel; `Auto` nutzt die erkannte Host-Distribution.
     pub target_distro: TargetDistro,
+    /// Optionales Container-Image eines bestimmten Ziel-Releases
+    /// (z. B. `ubuntu:24.04` aus `--target=ubuntu:24.04`).
+    pub target_image: Option<String>,
     pub distro: DistroInfo,
     pub engine: ContainerEngine,
     pub output_dir: PathBuf,
@@ -1545,7 +1559,7 @@ fn try_install(
     tx: &Sender<BuildEvent>,
     synced: &mut bool,
 ) -> bool {
-    let target = config.target_distro.info(&config.distro);
+    let target = resolved_target_info(config);
     let command = install_packages_command(&target.family, &[package.to_string()]);
     if command.is_empty() {
         return false;
@@ -1775,7 +1789,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         prepare_source_workspace(&config.url, &src, tx, &texts)?;
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
-    let family = family_key(&config.target_distro.info(&config.distro).family);
+    let family = family_key(&resolved_target_info(config).family);
 
     let mut repo_script = config
         .repo_script
@@ -2281,7 +2295,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 }
             }
             step(tx, texts.step_search(&dep.label()));
-            let target = config.target_distro.info(&config.distro);
+            let target = resolved_target_info(config);
             let family = family_key(&target.family);
             let manager = &target.package_manager;
 
@@ -3774,7 +3788,7 @@ fn build_script_with_flags(
     cmake_flags: &[String],
 ) -> String {
     let texts = Texts::new(config.language);
-    let target = config.target_distro.info(&config.distro);
+    let target = resolved_target_info(config);
     let mut cmake_flags: Vec<String> = cmake_flags.to_vec();
     push_unique_string(
         &mut cmake_flags,
@@ -4024,7 +4038,7 @@ fn install_command(config: &BuildConfig, artifacts: &[PathBuf]) -> String {
         .first()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "<artifact>".to_string());
-    let target = config.target_distro.info(&config.distro);
+    let target = resolved_target_info(config);
     match (&config.target, &target.family) {
         (TargetFormat::StandaloneBinary, _) => format!("install -m755 {} ~/.local/bin/", file),
         (_, DistroFamily::Arch) | (_, DistroFamily::Unknown) => {
@@ -4138,6 +4152,7 @@ mod tests {
             submodule_fix: false,
             rustup_fix: false,
             newer_gxx: false,
+            target_image: None,
             skip_deps: false,
             include_dirs: Vec::new(),
             workspace: None,

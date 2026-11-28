@@ -104,7 +104,9 @@ kullanılabiliyor.
 - Yerel paketler: `.pkg.tar.zst` (Arch; doğrudan üretilir, depoda varsa
   `PKGBUILD` ile `makepkg`), `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE).
   Kendi `debian/` veya `*.spec` dosyasını içeren projeler bu tarifle
-  `dpkg-buildpackage`/`rpmbuild` üzerinden paketlenir.
+  `dpkg-buildpackage`/`rpmbuild` üzerinden paketlenir. Hedef sürüm açıkça
+  seçilebilir (`--target=debian:13`, `--target=ubuntu:24.04`,
+  `--target=fedora:45`); arayüzde de "Hedef sürüm" olarak sunulur.
 - İsteğe bağlı hazır builder imajları (`packaging/builders/build.sh`) her
   dağıtım için tam araç zincirini sağlar ve tekrarlanan derlemeleri birkaç kat
   hızlandırır; onlar olmadan her şey eskisi gibi çalışır.

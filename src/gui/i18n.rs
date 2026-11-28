@@ -225,6 +225,26 @@ impl Texts {
     pub fn copy(&self) -> &'static str {
         self.get("Copy", "Kopieren", "Kopyala", "Copiar", "Copier")
     }
+    pub fn target_release(&self) -> &'static str {
+        self.get(
+            "Target release",
+            "Ziel-Release",
+            "Hedef sürüm",
+            "Versión objetivo",
+            "Version cible",
+        )
+    }
+
+    pub fn target_release_auto(&self) -> &'static str {
+        self.get(
+            "Automatic (host)",
+            "Automatisch (Host)",
+            "Otomatik (sistem)",
+            "Automático (host)",
+            "Automatique (hôte)",
+        )
+    }
+
     pub fn target_format(&self) -> &'static str {
         self.get(
             "Target format:",

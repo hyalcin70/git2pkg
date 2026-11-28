@@ -107,7 +107,10 @@ utilizable desde una interfaz gráfica sencilla.
 - Paquetes nativos: `.pkg.tar.zst` (Arch; generado directamente, `PKGBUILD` del
   repositorio mediante `makepkg` si existe), `.deb` (Debian/Ubuntu), `.rpm`
   (Fedora/openSUSE). Los proyectos que incluyen su propio `debian/` o `*.spec`
-  se empaquetan con `dpkg-buildpackage`/`rpmbuild` usando esa receta.
+  se empaquetan con `dpkg-buildpackage`/`rpmbuild` usando esa receta. La
+  versión objetivo puede elegirse (`--target=debian:13`,
+  `--target=ubuntu:24.04`, `--target=fedora:45`); la interfaz ofrece la misma
+  opción como «Versión objetivo».
 - Imágenes de compilación opcionales (`packaging/builders/build.sh`) aportan la
   cadena de herramientas completa de cada distribución y aceleran varias veces
   las compilaciones repetidas; sin ellas todo funciona como antes.

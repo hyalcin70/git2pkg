@@ -37,9 +37,21 @@ pub fn run_cli(url: &str) {
     let language = Language::detect();
     let texts = Texts::new(language);
 
-    let target_distro = std::env::args()
-        .find_map(|arg| arg.strip_prefix("--target=").map(TargetDistro::from_key))
-        .unwrap_or(TargetDistro::Auto);
+    // `--target=familie` oder `--target=familie:tag` (z. B. `ubuntu:24.04`).
+    let (target_distro, target_image) = match std::env::args()
+        .find_map(|arg| arg.strip_prefix("--target=").map(str::to_string))
+    {
+        Some(raw) => match crate::core::distro::parse_target(&raw) {
+            Some(parsed) => parsed,
+            None => {
+                eprintln!(
+                    "Unbekanntes Ziel '{raw}'. Erlaubt: auto, arch, debian, fedora, opensuse oder ein Image wie debian:13 / ubuntu:24.04."
+                );
+                std::process::exit(2);
+            }
+        },
+        None => (TargetDistro::Auto, None),
+    };
     let target = std::env::args()
         .find_map(|arg| arg.strip_prefix("--format=").map(TargetFormat::from_key))
         .unwrap_or_else(|| {
@@ -54,6 +66,7 @@ pub fn run_cli(url: &str) {
         url: url.to_string(),
         target,
         target_distro,
+        target_image,
         distro: detect_distro(),
         engine: detect_engine(),
         output_dir: default_output_dir(),

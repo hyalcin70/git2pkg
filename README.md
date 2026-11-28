@@ -99,6 +99,10 @@ simple GUI.
   via `makepkg` when present), `.deb` (Debian/Ubuntu, via `dpkg-deb`), `.rpm`
   (Fedora/openSUSE, via `rpmbuild`). Projects that ship their own `debian/` or
   `*.spec` are packaged with `dpkg-buildpackage`/`rpmbuild` using that recipe.
+  A release can be chosen explicitly (`--target=debian:13`,
+  `--target=ubuntu:24.04`, `--target=fedora:45`), so a package built on one
+  distribution matches the target release - the GUI offers the same choice as
+  "Target release".
 - Optional prebuilt builder images (`packaging/builders/build.sh`) carry the
   complete toolchain for each distribution and make repeated builds several
   times faster; without them everything works as before.
