@@ -138,6 +138,10 @@ and can be overridden with `GIT2PKG_BOOTSTRAP_STAGE`. The extra packages they
 need (curl, xz, zlib, OpenSSL) are installed only when those marker files
 actually exist.
 
+Parallelism is bound to memory (`g2p_jobs`): at most one compile job per 2 GB of
+RAM, never more than CPU cores. Sixteen parallel C++ compilations on an 8 GB
+machine end in the OOM killer, which looks like a compiler error in the log.
+
 Generated scripts run with `set -e` and `set -o pipefail`; never end a pipeline
 with `head` (`find … | head -1` dies with SIGPIPE/141). Use `find … -print -quit`
 or `grep -m1`. Probes that may legitimately find nothing - for example the

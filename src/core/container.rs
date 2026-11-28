@@ -3546,7 +3546,7 @@ fn project_install_step(system: &BuildSystem, name: &str) -> String {
             crate::core::packaging::cargo_install_step(name)
         ),
         BuildSystem::CMake => {
-            r#"cmake --build build -j$(nproc)
+            r#"cmake --build build -j"$(g2p_jobs)"
 if [ -f build/cmake_install.cmake ]; then DESTDIR="$pkgdir" cmake --install build; fi
 if [ -z "$(find "$pkgdir/usr" -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
   echo '[pkg] no install rules - staging built binaries' >&2
@@ -3601,7 +3601,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
     match system {
         BuildSystem::Cargo => crate::core::packaging::cargo_build_step(),
         BuildSystem::CMake => {
-            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON && cmake --build build -j$(nproc) && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {} \;"#
+            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Meson => {
@@ -3614,7 +3614,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
         }
         BuildSystem::Python => "python3 -m pip wheel --no-deps -w /work/dist .".to_string(),
         BuildSystem::Autotools => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; if [ ! -x ./configure ]; then if [ -x ./bootstrap ]; then ./bootstrap || exit 1; elif [ -x ./autogen.sh ]; then ./autogen.sh || exit 1; fi; fi; if [ -x ./configure ]; then ./configure --prefix=/usr --libdir="$libdir"; else autoreconf -fi && ./configure --prefix=/usr --libdir="$libdir"; fi && make -j$(nproc) && find . -maxdepth 3 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b "$1" | grep -q ELF && cp "$1" /work/dist/; else cp "$1" /work/dist/; fi' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; if [ ! -x ./configure ]; then if [ -x ./bootstrap ]; then ./bootstrap || exit 1; elif [ -x ./autogen.sh ]; then ./autogen.sh || exit 1; fi; fi; if [ -x ./configure ]; then ./configure --prefix=/usr --libdir="$libdir"; else autoreconf -fi && ./configure --prefix=/usr --libdir="$libdir"; fi && make -j"$(g2p_jobs)" && find . -maxdepth 3 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b "$1" | grep -q ELF && cp "$1" /work/dist/; else cp "$1" /work/dist/; fi' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Make => {
@@ -3630,7 +3630,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
 fn binary_build_step_with_flags(system: &BuildSystem, flags: &[String]) -> String {
     if *system == BuildSystem::CMake {
         return format!(
-            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j$(nproc) && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {{}} \;"#,
+            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {{}} \;"#,
             cmake_configure_flags(flags)
         );
     }
@@ -3869,7 +3869,7 @@ fn build_step_text_with_flags(
     if strategy == BuildStrategy::DirectStagingFallback {
         if *system == BuildSystem::CMake {
             return format!(
-                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j$(nproc) && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {{}} \;"#,
+                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {{}} \;"#,
                 cmake_configure_flags(flags)
             );
         }
@@ -3986,6 +3986,23 @@ fn build_script_with_flags(
         "mkdir -p /work/cargo-target /work/cargo-home /work/ccache".to_string(),
         echo_line(&texts.log_setup(&target.package_manager)),
         format!("export GIT2PKG_LIBDIR={}", target_libdir(&target.family)),
+        // Parallelitaet an den Speicher binden: viele C++-Uebersetzungen
+        // brauchen je 1-2 GB. Auf einem 8-GB-Rechner fuehren 16 Auftraege
+        // zum OOM-Kill, der wie ein Compilerfehler aussieht.
+        r#"g2p_jobs() {
+          local cpus mem jobs by_mem
+          cpus=$(nproc 2>/dev/null || echo 1)
+          mem=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+          jobs=$cpus
+          if [ "${mem:-0}" -ge 1024 ]; then
+            by_mem=$((mem / 2048))
+            [ "$by_mem" -lt 1 ] && by_mem=1
+            [ "$by_mem" -lt "$jobs" ] && jobs=$by_mem
+          fi
+          [ "$jobs" -lt 1 ] && jobs=1
+          echo "$jobs"
+        }"#
+        .to_string(),
     ];
     // Ein vorgebautes Builder-Image bringt die Toolchain schon mit; dann
     // entfaellt die Paketinstallation zu Beginn jedes Builds.
