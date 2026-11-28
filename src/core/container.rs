@@ -1997,9 +1997,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             ));
         }
         if system == BuildSystem::CMake {
-            let flags = project_flags.get_or_insert_with(|| {
-                crate::core::detector::build_script_cmake_flags(&src, family)
-            });
+            let flags = project_flags
+                .get_or_insert_with(|| crate::core::detector::project_cmake_flags(&src, family));
             if !flags.is_empty() {
                 let fresh: Vec<String> = flags
                     .iter()

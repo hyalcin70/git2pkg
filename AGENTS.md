@@ -101,7 +101,9 @@ distribution; container and CI helpers are ignored, and a switch that appears
 with different values in different branches is dropped rather than guessed). Many
 projects document their intended configuration only there; flags that set
 install paths, the build type or `DESTDIR` stay with git2pkg, and values that
-need shell variables are skipped.
+need shell variables are skipped. The same switches are also read from the
+project's CI files (`.github/workflows`, `.gitlab-ci.yml`); jobs whose
+`runs-on` names another platform are skipped, so only Linux intent is used.
 
 A local superbuild (`deps/`, `third_party/`) installs into its own staging tree.
 On a healing round only `CMakeCache.txt` is deleted there, never `CMakeFiles/`:

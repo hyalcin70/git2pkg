@@ -315,6 +315,104 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     flags
 }
 
+/// Sammelt `-D`-Schalter aus der CI-Konfiguration des Projekts.
+///
+/// Workflows enthalten oft den kanonischen Linux-Build. Es werden nur Zeilen
+/// gelesen, die keine fremde Plattform nennen; damit fallen macOS- und
+/// Windows-Jobs heraus, ohne die YAML-Struktur zu interpretieren.
+pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
+    const FOREIGN: &[&str] = &[
+        "macos", "windows", "msvc", "mingw", "darwin", "osx", "android", "ios",
+    ];
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in [".github/workflows", ".gitlab"] {
+        let path = root.join(dir);
+        if let Ok(entries) = std::fs::read_dir(&path) {
+            for entry in entries.flatten() {
+                let candidate = entry.path();
+                let name = candidate
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if name.ends_with(".yml") || name.ends_with(".yaml") {
+                    files.push(candidate);
+                }
+            }
+        }
+    }
+    for name in [".gitlab-ci.yml", ".gitlab-ci.yaml", "azure-pipelines.yml"] {
+        let candidate = root.join(name);
+        if candidate.is_file() {
+            files.push(candidate);
+        }
+    }
+    files.sort();
+
+    let mut flags: Vec<String> = Vec::new();
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        // `runs-on` bestimmt die Plattform eines Jobs. Fremde Jobs werden bis
+        // zum naechsten `runs-on` uebersprungen, statt jede Zeile einzeln zu
+        // pruefen - sonst rutschen Flags aus dem macOS-Job durch.
+        let mut skip_job = false;
+        for line in text.lines() {
+            let lower = line.to_ascii_lowercase();
+            if let Some(index) = lower.find("runs-on:") {
+                let runner = &lower[index + "runs-on:".len()..];
+                skip_job = FOREIGN.iter().any(|platform| runner.contains(platform));
+                continue;
+            }
+            if skip_job {
+                continue;
+            }
+            if FOREIGN.iter().any(|platform| lower.contains(platform)) {
+                continue;
+            }
+            for token in line.split_whitespace() {
+                let token = token.trim_matches(|c: char| {
+                    c == '"' || c == '\'' || c == ';' || c == ')' || c == '\\'
+                });
+                let Some(rest) = token.strip_prefix("-D") else {
+                    continue;
+                };
+                let Some((name, value)) = rest.split_once('=') else {
+                    continue;
+                };
+                if name.is_empty()
+                    || value.is_empty()
+                    || name.len() > 48
+                    || value.len() > 60
+                    || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    || !value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+                {
+                    continue;
+                }
+                let flag = format!("-D{name}={value}");
+                if !flags.contains(&flag) && flags.len() < 8 {
+                    flags.push(flag);
+                }
+            }
+        }
+    }
+    flags
+}
+
+/// Flags aus den Bau-Skripten und der CI zusammengefuehrt, ohne Doppelte.
+pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
+    let mut flags = build_script_cmake_flags(root, family);
+    for flag in ci_workflow_cmake_flags(root) {
+        if !flags.contains(&flag) && flags.len() < 10 {
+            flags.push(flag);
+        }
+    }
+    flags
+}
+
 pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
     const BLOCKED: &[&str] = &[
         "test",
@@ -533,6 +631,28 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cmake_flags_aus_der_ci() {
+        let root = std::env::temp_dir().join(format!("g2p-ci-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        std::fs::write(
+            root.join(".github/workflows/linux.yml"),
+            "jobs:\n  linux:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmake -S . -B build -DUSE_GTK=3 -DSHARED=ON\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(".github/workflows/mac.yml"),
+            "jobs:\n  mac:\n    runs-on: macos-latest\n    steps:\n      - run: cmake -DMAC_ONLY=1\n",
+        )
+        .unwrap();
+        let flags = ci_workflow_cmake_flags(&root);
+        assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
+        assert!(flags.contains(&"-DSHARED=ON".to_string()), "{flags:?}");
+        assert!(!flags.iter().any(|f| f.contains("MAC_ONLY")), "{flags:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn cmake_flags_aus_bau_skripten() {
