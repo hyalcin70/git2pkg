@@ -1663,6 +1663,14 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     });
                                 if self.target_image != previous {
+                                    // Das Release bestimmt auch die Familie: sonst
+                                    // zeigt das Zielfeld weiter "Host", waehrend
+                                    // intern bereits fuer Ubuntu gebaut wird.
+                                    if let Some((distro, _)) =
+                                        crate::core::distro::parse_target(self.target_image.trim())
+                                    {
+                                        self.target_distro = distro;
+                                    }
                                     self.persist_settings();
                                 }
                             });

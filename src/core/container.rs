@@ -600,6 +600,11 @@ fn workspace_mount(work: &Path) -> String {
 }
 
 /// Ziel-Distribution inklusive eines explizit gewaehlten Release-Images.
+///
+/// Das Image bestimmt auch die Familie: wer `ubuntu:24.04` waehlt, will
+/// `.deb` und `apt`, auch wenn der Host Arch ist. Ohne diese Ableitung
+/// entstuende aus Gastfamilie und Image eine unmoegliche Kombination
+/// (etwa `pacman` in einem Ubuntu-Container).
 fn resolved_target_info(config: &BuildConfig) -> DistroInfo {
     let mut info = config.target_distro.info(&config.distro);
     if let Some(image) = config
@@ -608,6 +613,11 @@ fn resolved_target_info(config: &BuildConfig) -> DistroInfo {
         .map(str::trim)
         .filter(|image| !image.is_empty())
     {
+        if let Some((distro, _)) = crate::core::distro::parse_target(image) {
+            if distro != TargetDistro::Auto {
+                info = distro.info(&config.distro);
+            }
+        }
         info.base_image = image.to_string();
     }
     info
@@ -4159,6 +4169,23 @@ mod tests {
             cancel_flag: Arc::new(AtomicBool::new(false)),
             container_id: Arc::new(Mutex::new(None)),
         }
+    }
+
+    #[test]
+    fn ziel_image_bestimmt_die_paketfamilie() {
+        // Host Arch, aber ein Ubuntu-Release gewaehlt: apt und .deb, nicht pacman.
+        let mut build = config(DistroFamily::Arch, TargetFormat::NativePackage);
+        build.target_image = Some("ubuntu:24.04".to_string());
+        let info = resolved_target_info(&build);
+        assert_eq!(info.family, DistroFamily::Debian);
+        assert_eq!(info.base_image, "ubuntu:24.04");
+
+        // Eigenes Image ohne bekannten Namen: gewaehlte Familie bleibt.
+        let mut build = config(DistroFamily::Arch, TargetFormat::NativePackage);
+        build.target_image = Some("registry.example.invalid/app-builder:7".to_string());
+        let info = resolved_target_info(&build);
+        assert_eq!(info.family, DistroFamily::Arch);
+        assert_eq!(info.base_image, "registry.example.invalid/app-builder:7");
     }
 
     #[test]
