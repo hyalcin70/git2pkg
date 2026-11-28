@@ -2193,6 +2193,38 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             push_unique_string(&mut cmake_flags, flag);
         }
 
+        // Fehlt nur das Include-Verzeichnis, reicht ein passendes Verzeichnis
+        // unter /usr/include (etwa /usr/include/webkitgtk-4.1).
+        for (var, stem) in crate::core::resolver::missing_include_vars(&last_output) {
+            if cmake_flags
+                .iter()
+                .any(|flag| flag.starts_with(&format!("-D{var}=")))
+            {
+                continue;
+            }
+            // Flachste Fundstelle zuerst: /usr/include/webkitgtk-4.1 ist die
+            // Include-Wurzel, /usr/include/webkitgtk-4.1/webkit nur ein Teil.
+            let command = format!(
+                "for d in $(find /usr/include /usr/local/include -maxdepth 2 -type d -iname '*{stem}*' 2>/dev/null | awk -F/ '{{print NF\" \"$0}}' | sort -n | cut -d' ' -f2-); do if [ -n \"$(find \"$d\" -maxdepth 2 -name '*.h' -print -quit 2>/dev/null)\" ]; then echo \"$d\"; break; fi; done",
+            );
+            let Some(path) = container
+                .exec(&command, tx)
+                .ok()
+                .and_then(|output| first_output_line(&output))
+            else {
+                continue;
+            };
+            if !path.starts_with('/') || !path.contains("/include") {
+                continue;
+            }
+            let flag = format!("-D{var}={}", shell_quote(&path));
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[heal] {} reported missing - using {}",
+                var, path
+            )));
+            push_unique_string(&mut cmake_flags, flag);
+        }
+
         // CMake nennt im Fehlertext oft alternative -D-Flags oder benoetigt
         // Policy-/Eigen-Kompatibilitaetsflags. Das gilt nur fuer den naechsten
         // Versuch derselben Strategie, nie fuer spaetere Laeufe.

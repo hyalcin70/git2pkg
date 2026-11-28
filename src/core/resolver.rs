@@ -1965,6 +1965,47 @@ pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
     found
 }
 
+/// Wie [`missing_library_vars`], aber fuer Include-Verzeichnisse.
+///
+/// CMake meldet oft beides getrennt (`WEBKIT_LIBRARY`, `WEBKIT_INCLUDE_DIR`).
+/// Nur die Bibliothek zu setzen reicht dann nicht.
+pub fn missing_include_vars(output: &str) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains("could not find") || !lower.contains("missing:") {
+            continue;
+        }
+        let Some(open) = line.find('(') else { continue };
+        let Some(close) = line.rfind(')') else {
+            continue;
+        };
+        if close <= open {
+            continue;
+        }
+        for token in line[open + 1..close].split_whitespace() {
+            let token = token.trim_matches(|c: char| c == '(' || c == ')' || c == ',');
+            let Some(stem) = token
+                .strip_suffix("_INCLUDE_DIRS")
+                .or_else(|| token.strip_suffix("_INCLUDE_DIR"))
+            else {
+                continue;
+            };
+            if stem.is_empty()
+                || stem.len() > 40
+                || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                continue;
+            }
+            let entry = (token.to_string(), stem.to_ascii_lowercase());
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
 pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     let lower = output.to_ascii_lowercase();
     let mut fixes = Vec::new();
@@ -3000,6 +3041,22 @@ mod tests {
             vec![
                 ("GLEW_LIBRARIES".to_string(), "glew".to_string()),
                 ("WEBKIT_LIBRARY".to_string(), "webkit".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn fehlende_include_variablen_werden_erkannt() {
+        let text = "-- Could NOT find WEBKIT (missing: WEBKIT_LIBRARY WEBKIT_INCLUDE_DIR)\n\
+-- Could NOT find LIBNOTIFY (missing: LIBNOTIFY_INCLUDE_DIRS)";
+        assert_eq!(
+            missing_include_vars(text),
+            vec![
+                ("WEBKIT_INCLUDE_DIR".to_string(), "webkit".to_string()),
+                (
+                    "LIBNOTIFY_INCLUDE_DIRS".to_string(),
+                    "libnotify".to_string()
+                ),
             ]
         );
     }
