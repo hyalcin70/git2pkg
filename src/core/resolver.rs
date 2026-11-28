@@ -434,6 +434,34 @@ fn is_toolchain_too_old(output: &str) -> bool {
         || lower.contains("unsupported rust version")
 }
 
+/// Erste Zeile einer CMake-Fehlermeldung samt Kernaussage.
+///
+/// Wenn keine Paketinstallation mehr hilft, ist genau diese Zeile die Ursache;
+/// sie gehoert in die Zusammenfassung statt eines nichtssagenden "unknown".
+pub fn first_cmake_error(output: &str) -> Option<String> {
+    let mut lines = output.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if !line.starts_with("CMake Error") {
+            continue;
+        }
+        let mut text = line.to_string();
+        // Die naechsten nichtleeren Zeilen nennen den eigentlichen Grund.
+        for _ in 0..3 {
+            let Some(next) = lines.next() else { break };
+            if next.is_empty() || next.starts_with("Call Stack") {
+                break;
+            }
+            text.push(' ');
+            text.push_str(next);
+            if text.len() > 300 {
+                break;
+            }
+        }
+        return Some(text);
+    }
+    None
+}
+
 pub fn classify_failure(output: &str) -> FailureKind {
     // Marker aus dem generierten Paketskript haben Vorrang: sie beschreiben
     // den Zustand exakt, waehrend Textmuster nur Indizien sind.
@@ -2949,6 +2977,16 @@ mod tests {
         assert_eq!(raw_error.file, "libs/locale/CMakeLists.txt");
         assert_eq!(raw_error.line, 231);
         assert!(detect_source_group_error("Could NOT find PNG").is_none());
+    }
+
+    #[test]
+    fn erste_cmake_fehlerzeile_wird_zusammengefasst() {
+        let text = "irgendwas\nCMake Error at /work/src/CMakeLists.txt:544 (message):\n  Could NOT find OpenSSL\nCall Stack (most recent call first):\n  x";
+        let line = first_cmake_error(text).unwrap();
+        assert!(line.contains("CMake Error at"));
+        assert!(line.contains("Could NOT find OpenSSL"));
+        assert!(!line.contains("Call Stack"));
+        assert_eq!(first_cmake_error("all good"), None);
     }
 
     #[test]

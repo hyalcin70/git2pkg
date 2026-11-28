@@ -2320,6 +2320,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 continue 'attempt;
             }
             mark_failed_build(&work);
+            if let Some(detail) = crate::core::resolver::first_cmake_error(&last_output) {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[failure] CMake configure error: {}",
+                    detail
+                )));
+            }
             let kind = classify_failure(&last_output);
             let _ = tx.send(BuildEvent::Log(format!(
                 "[failure] {} - {}",
