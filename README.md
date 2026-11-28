@@ -146,7 +146,10 @@ From the repository root, run `./install.sh`. It builds the release binary and
 then asks **where** to put it: the project folder (default), `~/Applications`,
 the Desktop, or a custom path. A start-menu entry is offered afterwards.
 Use `./uninstall.sh` to remove the binary and the menu entry again — it reads
-the installed path from the `.desktop` file.
+the installed path from the `.desktop` file. The user-level entry is named
+`git2pkg (local build)`: if git2pkg is already installed from a package, the
+script keeps the packaged entry in charge and creates no second one, so the
+launcher always starts the installed version.
 
 ## Native packages
 

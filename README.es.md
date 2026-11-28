@@ -154,7 +154,10 @@ Desde la raíz del repositorio, ejecute `./install.sh`. El script compila el
 binario de release y pregunta **dónde** colocarlo: la carpeta del proyecto
 (predeterminado), `~/Applications`, el escritorio o una ruta personalizada.
 Después ofrece crear una entrada en el menú de aplicaciones. `./uninstall.sh`
-elimina el binario y la entrada leyendo la ruta del archivo `.desktop`.
+elimina el binario y la entrada leyendo la ruta del archivo `.desktop`. La
+entrada del usuario se llama `git2pkg (compilación local)`: si git2pkg ya está
+instalado desde un paquete, su entrada sigue siendo la válida y no se crea una
+segunda, de modo que el lanzador siempre abre la versión instalada.
 
 ## Paquetes nativos
 

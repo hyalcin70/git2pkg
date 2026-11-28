@@ -151,7 +151,9 @@ Proje kökünde `./install.sh` komutunu çalıştırın. Release ikilisini derle
 **nereye** kopyalanacağını sorar: proje klasörü (varsayılan), `~/Applications`,
 masaüstü veya özel bir yol. Ardından başlat menüsü girişi önerilir.
 `./uninstall.sh` ikiliyi ve menü girişini kaldırır; yolu `.desktop` dosyasından
-okur.
+okur. Kullanıcı girişinin adı `git2pkg (yerel derleme)` olur: git2pkg zaten bir
+paketle kuruluysa paketin girişi geçerli kalır ve ikinci bir giriş oluşturulmaz;
+böylece başlatıcı her zaman kurulu sürümü açar.
 
 ## Yerel paketler
 

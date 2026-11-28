@@ -153,7 +153,9 @@ und fragt dann **wohin** sie kopiert werden soll: in den Projektordner
 (Standard), nach `~/Applications`, auf den Desktop oder in einen eigenen Pfad.
 Anschließend wird ein Startmenü-Eintrag angeboten. Mit `./uninstall.sh` werden
 Binary und Menüeintrag wieder entfernt – der Pfad wird aus der `.desktop`-Datei
-gelesen.
+gelesen. Der Benutzereintrag heißt `git2pkg (lokaler Build)`: Ist git2pkg bereits
+aus einem Paket installiert, bleibt dessen Eintrag zuständig und es wird kein
+zweiter angelegt – der Starter startet damit immer die installierte Version.
 
 ## Native Pakete
 

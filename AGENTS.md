@@ -385,6 +385,11 @@ Additional practical rules:
   manifests (`Cargo.toml`, `pyproject.toml`, CMake, nfpm) and desktop files;
   `README*`, `LICENSE*`, `NOTICE*` and `THIRD-PARTY*` are staged. Never use the
   builder's own GPL license as a project fallback.
+- `install.sh` writes the user-level entry as `git2pkg-local.desktop`
+  ("git2pkg (local build)") and creates no entry at all when a packaged binary
+  is present. A user-level file named `git2pkg.desktop` would shadow the packaged
+  entry forever (XDG prefers `~/.local/share/applications`), so the launcher
+  would keep starting a stale binary while the terminal runs the installed one.
 - Arch packages use zstd level 19 to stay close to native package sizes.
 - Package content verification: a package that contains
   `usr/share/applications/*.desktop` must also contain the executable named by

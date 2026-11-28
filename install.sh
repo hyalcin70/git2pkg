@@ -7,7 +7,12 @@ BOLD=$'\033[1m'
 RESET=$'\033[0m'
 SOURCE="target/release/git2pkg"
 DESKTOP_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$DESKTOP_DIR/git2pkg.desktop"
+# Eigener Dateiname: ein Benutzereintrag namens `git2pkg.desktop` wuerde den
+# Eintrag aus einem installierten Paket dauerhaft verdecken (XDG bevorzugt
+# ~/.local/share/applications), und der Starter wuerde fuer immer die alte
+# Kopie starten.
+DESKTOP_FILE="$DESKTOP_DIR/git2pkg-local.desktop"
+LEGACY_DESKTOP_FILE="$DESKTOP_DIR/git2pkg.desktop"
 ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
 ICON_FILE="$ICON_DIR/git2pkg.png"
 ASSET_ICON="assets/app_icon.png"
@@ -101,15 +106,41 @@ if [[ -f "$ASSET_ICON" ]]; then
 fi
 
 MENU_CREATED="no"
-printf "Would you like to add an entry to the applications menu as well? [Y/n] "
-read -r menu_answer
-menu_answer=${menu_answer:-Y}
-if is_yes "$menu_answer"; then
-  mkdir -p -- "$DESKTOP_DIR"
-  cat > "$DESKTOP_FILE" <<EOF
+# Ein installiertes Paket bringt seinen eigenen Eintrag mit. Ein zusaetzlicher
+# Benutzereintrag wuerde ihn verdecken (gleicher Dateiname, XDG-Reihenfolge),
+# deshalb wird dann keiner angelegt.
+SYSTEM_BINARY=""
+for candidate in /usr/bin/git2pkg /usr/local/bin/git2pkg "$(command -v git2pkg 2>/dev/null || true)"; do
+  if [[ -n "$candidate" && -x "$candidate" && "$candidate" != "$TARGET" ]]; then
+    SYSTEM_BINARY="$candidate"
+    break
+  fi
+done
+
+if [[ -n "$SYSTEM_BINARY" ]]; then
+  say ""
+  say "git2pkg is already installed as a package: $SYSTEM_BINARY"
+  say "Its start-menu entry stays in charge; no user-level entry is created."
+  for stale in "$DESKTOP_FILE" "$LEGACY_DESKTOP_FILE"; do
+    if [[ -f "$stale" ]]; then
+      rm -f -- "$stale"
+      say "Removed the older user-level entry: $stale"
+    fi
+  done
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
+  fi
+  MENU_CREATED="skipped"
+else
+  printf "Would you like to add an entry to the applications menu as well? [Y/n] "
+  read -r menu_answer
+  menu_answer=${menu_answer:-Y}
+  if is_yes "$menu_answer"; then
+    mkdir -p -- "$DESKTOP_DIR"
+    cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=git2pkg
+Name=git2pkg (local build)
 GenericName=Package Builder
 Comment=Isolated package builds from Git repositories
 Exec="$TARGET"
@@ -117,11 +148,18 @@ Icon=git2pkg
 Terminal=false
 Categories=Development;Utility;
 EOF
-  chmod 644 -- "$DESKTOP_FILE"
-  if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
+    chmod 644 -- "$DESKTOP_FILE"
+    # Alten Eintrag mit dem Paketnamen entfernen - er wuerde ein spaeter
+    # installiertes Paket verdecken.
+    if [[ -f "$LEGACY_DESKTOP_FILE" ]]; then
+      rm -f -- "$LEGACY_DESKTOP_FILE"
+      say "Replaced the previous menu entry: $LEGACY_DESKTOP_FILE"
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
+    fi
+    MENU_CREATED="yes"
   fi
-  MENU_CREATED="yes"
 fi
 
 say ""

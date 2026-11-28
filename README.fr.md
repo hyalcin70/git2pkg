@@ -161,7 +161,10 @@ Lancez l'interface avec `cargo run --release`, ou la CLI avec
 release puis demande **où** le placer : le dossier du projet (par défaut),
 `~/Applications`, le bureau ou un chemin personnalisé. Une entrée dans le menu
 d'applications est ensuite proposée. `./uninstall.sh` retire le binaire et
-l'entrée en lisant le chemin dans le fichier `.desktop`.
+l'entrée en lisant le chemin dans le fichier `.desktop`. L'entrée utilisateur
+s'appelle `git2pkg (compilation locale)` : si git2pkg est déjà installé depuis un
+paquet, son entrée reste prioritaire et aucune seconde n'est créée, si bien que
+le lanceur démarre toujours la version installée.
 
 ## Paquets natifs
 
