@@ -96,6 +96,9 @@ rules (or with empty install rules) stage their built ELF programs to
 CMake probe binaries in `CMakeFiles/` are never treated as programs.
 
 A local superbuild (`deps/`, `third_party/`) installs into its own staging tree.
+On a healing round only `CMakeCache.txt` is deleted there, never `CMakeFiles/`:
+the cache holds "not found" results, while `CMakeFiles/` holds the compiled
+objects, so deleting it would rebuild every dependency from scratch.
 Those paths are handed to the main project as `CMAKE_PREFIX_PATH`, and a
 `destdir` staging tree is additionally overlaid onto the container root, because
 the generated CMake package files reference absolute `/usr/local/...` paths.

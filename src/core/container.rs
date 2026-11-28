@@ -2670,7 +2670,7 @@ fn with_deps_prebuild_flags(script: &str, flags: &[String]) -> String {
         lines.insert(
             index + 1,
             format!(
-                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; rm -rf /work/deps-build/CMakeFiles; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
+                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
             ),
         );
     }
@@ -5492,7 +5492,10 @@ mod tests {
         assert!(!patched.contains("export CMAKE_PREFIX_PATH=/work/deps-install"));
         assert!(patched.contains("-DCMAKE_INSTALL_PREFIX=/work/deps-install"));
         assert!(patched.contains("rm -f /work/deps-build/CMakeCache.txt"));
-        assert!(patched.contains("rm -rf /work/deps-build/CMakeFiles"));
+        // Der Cache muss weg (sonst bleiben "nicht gefunden"-Ergebnisse
+        // stehen), die Objektdateien aber nicht: sonst kompiliert jede
+        // Heilungsrunde alle Abhaengigkeiten neu.
+        assert!(!patched.contains("rm -rf /work/deps-build/CMakeFiles"));
         assert!(!patched.contains("rm -rf /work/deps-build;"));
         assert!(patched.contains("downloaded sources are kept"));
         assert!(patched.contains("resolver takes over"));
