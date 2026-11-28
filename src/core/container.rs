@@ -1915,6 +1915,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Ebenso die C++-Compiler-Heilung.
     let mut gxx_healed = false;
     let mut allowed_rounds: u8 = INITIAL_HEAL_ROUNDS;
+    // Flags aus dem projekt-eigenen Bau-Skript werden einmal gelesen.
+    let mut project_flags: Option<Vec<String>> = None;
     'attempt: loop {
         if config.cancel_flag.load(Ordering::Relaxed) {
             return Err(abort_running_build(&container, config, tx));
@@ -1990,6 +1992,26 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 "[deps] 'deps/CMakeLists.txt' detected - building local dependencies first"
                     .to_string(),
             ));
+        }
+        if system == BuildSystem::CMake {
+            let flags = project_flags
+                .get_or_insert_with(|| crate::core::detector::build_script_cmake_flags(&src));
+            if !flags.is_empty() {
+                let fresh: Vec<String> = flags
+                    .iter()
+                    .filter(|flag| !cmake_flags.contains(flag))
+                    .cloned()
+                    .collect();
+                if !fresh.is_empty() {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[cmake] flags from the project's own build script: {}",
+                        fresh.join(" ")
+                    )));
+                    for flag in fresh {
+                        push_unique_string(&mut cmake_flags, flag);
+                    }
+                }
+            }
         }
         for flag in cmake_option_flags(&src, effective_strategy) {
             push_unique_string(&mut cmake_flags, flag);

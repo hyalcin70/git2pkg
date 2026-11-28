@@ -95,6 +95,12 @@ rules (or with empty install rules) stage their built ELF programs to
 `/usr/bin` and shared libraries to `/usr/lib` as a generic fallback; internal
 CMake probe binaries in `CMakeFiles/` are never treated as programs.
 
+For CMake projects the `-D` switches are also read from the project's own build
+scripts (any `*.sh` in the root that does not name another platform). Many
+projects document their intended configuration only there; flags that set
+install paths, the build type or `DESTDIR` stay with git2pkg, and values that
+need shell variables are skipped.
+
 A local superbuild (`deps/`, `third_party/`) installs into its own staging tree.
 On a healing round only `CMakeCache.txt` is deleted there, never `CMakeFiles/`:
 the cache holds "not found" results, while `CMakeFiles/` holds the compiled

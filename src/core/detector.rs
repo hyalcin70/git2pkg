@@ -1,7 +1,7 @@
 //! Deterministische Erkennung des Build-Systems anhand von Marker-Dateien.
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildSystem {
@@ -157,6 +157,88 @@ pub fn find_build_script(root: &Path) -> Option<String> {
 /// Wie `find_build_script`, bevorzugt aber Skripte für die Ziel-
 /// Distributionsfamilie (`arch`, `debian`, `fedora`, `suse`) und ignoriert
 /// Skripte für fremde Betriebssysteme. Reine Namensheuristik.
+/// Liest die CMake-Flags aus den Bau-Skripten des Projekts.
+///
+/// Viele Projekte dokumentieren ihre Absicht nur dort (`-DUSE_GTK=3`,
+/// `-DSTATIC=1`). Diese Schalter sind Teil des Projekts, kein Sonderfall:
+/// Sie werden aus jedem plausiblen Bau-Skript gesammelt, nicht aus einer
+/// Liste im Code.
+///
+/// Ausgeschlossen bleiben Flags, die Ziele oder Pfade setzen - die bestimmt
+/// git2pkg selbst (Installationsprefix, Build-Typ, Paketverzeichnis) - sowie
+/// Werte mit Shell-Variablen, die hier nicht aufgeloest werden koennen.
+pub fn build_script_cmake_flags(root: &Path) -> Vec<String> {
+    const BLOCKED_FLAGS: &[&str] = &[
+        "CMAKE_INSTALL_PREFIX",
+        "CMAKE_INSTALL_LIBDIR",
+        "CMAKE_INSTALL_BINDIR",
+        "CMAKE_BUILD_TYPE",
+        "CMAKE_PREFIX_PATH",
+        "CMAKE_C_COMPILER",
+        "CMAKE_CXX_COMPILER",
+        "DESTDIR",
+    ];
+    const MAX_FLAGS: usize = 8;
+
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut scripts: Vec<PathBuf> = entries
+        .flatten()
+        .filter_map(|entry| entry.path().is_file().then_some(entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("sh"))
+                .unwrap_or(false)
+        })
+        .collect();
+    scripts.sort();
+
+    let mut flags: Vec<String> = Vec::new();
+    for script in scripts {
+        let Ok(text) = std::fs::read_to_string(&script) else {
+            continue;
+        };
+        for token in text.split_whitespace() {
+            let token = token
+                .trim_matches(|c: char| c == '"' || c == '\'' || c == '\\' || c == ';' || c == ')');
+            let Some(rest) = token.strip_prefix("-D") else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once('=') else {
+                continue;
+            };
+            if name.is_empty()
+                || name.len() > 48
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || BLOCKED_FLAGS.contains(&name)
+            {
+                continue;
+            }
+            let value = value.trim_matches(|c: char| c == '"' || c == '\'');
+            if value.is_empty()
+                || value.len() > 60
+                || value.contains('$')
+                || value.contains('/')
+                || !value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+            {
+                continue;
+            }
+            let flag = format!("-D{name}={value}");
+            if !flags.contains(&flag) {
+                flags.push(flag);
+            }
+            if flags.len() >= MAX_FLAGS {
+                return flags;
+            }
+        }
+    }
+    flags
+}
+
 pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
     const BLOCKED: &[&str] = &[
         "test",
@@ -375,6 +457,26 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cmake_flags_aus_bau_skripten() {
+        let root = std::env::temp_dir().join(format!("g2p-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("build_linux.sh"),
+            "cmake -S . -B build -DUSE_GTK=3 -DSTATIC=ON \\\n  -DCMAKE_INSTALL_PREFIX=/usr -DVALUE=\"${NOPE}\" -DCOUNT=2\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("README.txt"), "-DIGNORED=1").unwrap();
+        let flags = build_script_cmake_flags(&root);
+        assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
+        assert!(flags.contains(&"-DSTATIC=ON".to_string()), "{flags:?}");
+        assert!(flags.contains(&"-DCOUNT=2".to_string()), "{flags:?}");
+        assert!(!flags.iter().any(|f| f.contains("CMAKE_INSTALL_PREFIX")));
+        assert!(!flags.iter().any(|f| f.contains("NOPE")));
+        let _ = std::fs::remove_dir_all(root);
+    }
     use std::fs;
 
     fn temp_root(name: &str, files: &[&str]) -> std::path::PathBuf {
