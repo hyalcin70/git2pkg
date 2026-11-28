@@ -2702,21 +2702,35 @@ fn has_local_dependencies(src: &Path) -> bool {
 /// scheitert an seinem eigenen Find-Modul, obwohl die richtige Bibliothek
 /// fertig gebaut daneben liegt.
 fn cmake_prefix_flag_function() -> String {
-    r#"g2p_cmake_prefix_flag() {
+    r#"g2p_cmake_prefix_add() {
+  local dir="$1"
+  [ -d "$dir" ] || return 0
+  case ";$out;" in *";$dir;"*) return 0 ;; esac
+  if [ -z "$out" ]; then
+    out="-DCMAKE_PREFIX_PATH=$dir"
+  else
+    out="$out;$dir"
+  fi
+}
+
+g2p_cmake_prefix_flag() {
   local out=""
-  local dir
-  for dir in /work/deps-install /work/src/deps-install /work/install /work/src/install \
-             /work/deps-build/destdir/usr/local /work/deps-build/destdir/usr \
-             /work/src/deps-build/destdir/usr/local /work/src/deps-build/destdir/usr \
-             /work/build/destdir/usr/local /work/build/destdir/usr; do
-    [ -d "$dir" ] || continue
-    case ";$out;" in *";$dir;"*) continue ;; esac
-    if [ -z "$out" ]; then
-      out="-DCMAKE_PREFIX_PATH=$dir"
-    else
-      out="$out;$dir"
-    fi
+  local base
+  local sub
+  # Klassische Installationsprefixe eines Superbuilds.
+  for base in /work/deps-install /work/src/deps-install /work/install /work/src/install; do
+    g2p_cmake_prefix_add "$base"
   done
+  # Staging-Baeume werden gefunden, nicht aufgezaehlt: Projekte legen sie unter
+  # beliebigen Namen an (destdir, staging, install) und haengen usr/usr/local an.
+  while IFS= read -r base; do
+    [ -n "$base" ] || continue
+    for sub in /usr/local /usr; do
+      g2p_cmake_prefix_add "$base$sub"
+    done
+  done <<G2P_PREFIX_EOF
+$(find /work -maxdepth 5 -type d \( -name destdir -o -name staging -o -name install \) -not -path '*/CMakeFiles/*' -print 2>/dev/null | sort)
+G2P_PREFIX_EOF
   printf '%s' "$out"
 }
 "#
@@ -5114,11 +5128,10 @@ mod tests {
         assert!(script.contains("[ -d \"$dir\" ]"), "{script}");
         // Superbuilds installieren nach DESTDIR/usr/local; ohne diesen Pfad
         // faellt das Hauptprojekt auf Systembibliotheken zurueck.
-        assert!(
-            script.contains("/work/deps-build/destdir/usr/local"),
-            "{script}"
-        );
-        assert!(script.contains("/work/build/destdir/usr"), "{script}");
+        // Staging-Baeume werden gefunden statt aufgezaehlt.
+        assert!(script.contains("find /work -maxdepth 5"), "{script}");
+        assert!(script.contains("-name destdir"), "{script}");
+        assert!(script.contains("g2p_cmake_prefix_add"), "{script}");
 
         // Ein Superbuild mit DESTDIR meint damit die Container-Wurzel; nur so
         // loesen die erzeugten CMake-Dateien ihre absoluten Pfade auf.

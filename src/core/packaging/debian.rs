@@ -53,6 +53,10 @@ fi"#
         "cd /work/src && pkgdir=/work/out && {} && {}",
         ctx.install_step, ctx.asset_step
     )));
+    lines.push(format!(
+        "pkgdir=/work/out; {}",
+        super::build_path_warning_step()
+    ));
     lines.push("mkdir -p /work/deb/DEBIAN /work/debian".to_string());
     lines.push(format!(
         "cat > /work/debian/control <<CONTROL_EOF\nSource: {name}\nPackage: {name}\nVersion: {version}\nSection: utils\nPriority: optional\nArchitecture: {arch}\nMaintainer: git2pkg <noreply@example.invalid>\nHomepage: {url}\nDescription: {description}\nCONTROL_EOF",

@@ -34,6 +34,10 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         "cd /work/src && pkgdir=/work/out && {} && {}",
         ctx.install_step, ctx.asset_step
     )));
+    lines.push(format!(
+        "pkgdir=/work/out; {}",
+        super::build_path_warning_step()
+    ));
     lines.push(
         r#"depends=()
 # Nur direkte Abhaengigkeiten (DT_NEEDED) auffuehren: `ldd` liefert auch

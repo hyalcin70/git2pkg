@@ -84,6 +84,24 @@ pub fn strip_binaries_step() -> &'static str {
     "strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
 }
 
+/// Weist auf Bibliothekspfade aus dem Build-Verzeichnis hin.
+///
+/// Superbuilds haengen ihren Binaries oft einen RUNPATH in den Build-Baum an
+/// (`/work/deps-install/lib`). Das Paket entsteht dann fehlerfrei, startet auf
+/// einem fremden Rechner aber nicht, weil der Pfad dort nicht existiert. Der
+/// Hinweis hilft, die Ursache zu erkennen, ohne den Build abzubrechen.
+pub fn build_path_warning_step() -> &'static str {
+    r#"if command -v readelf >/dev/null 2>&1; then
+  for f in $(find "$pkgdir" -type f -perm -u+x 2>/dev/null); do
+    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | head -n 1)
+    [ -n "$rp" ] || continue
+    case "$rp" in
+      *"/work/"*) echo "[warn] $f keeps a build-tree RUNPATH ($rp) - the installed program may not start" >&2 ;;
+    esac
+  done
+fi"#
+}
+
 /// Sanitized metadata for package manifests. Removes characters that would be
 /// interpreted by shells, RPM macros or heredocs.
 pub fn metadata_line(value: &str) -> String {
@@ -347,6 +365,16 @@ mod tests {
             split_prerelease("1.2.3.alpha.4"),
             Some(("1.2.3", "alpha.4"))
         );
+    }
+
+    #[test]
+    fn build_pfade_in_binaries_werden_gemeldet() {
+        let step = build_path_warning_step();
+        assert!(step.contains("readelf -d"), "{step}");
+        assert!(step.contains("/work/"), "{step}");
+        assert!(step.contains("[warn]"), "{step}");
+        // Nur melden, nie abbrechen.
+        assert!(!step.contains("exit 1"), "{step}");
     }
 
     #[test]
