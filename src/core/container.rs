@@ -323,12 +323,15 @@ fn next_unvisited_strategy(
     has_deps: bool,
     visited: &HashSet<&'static str>,
 ) -> Option<BuildStrategy> {
+    // Ein Projekt mit eigenem deps/-Superbuild ist auf diesen Bau ausgelegt;
+    // "nur Systembibliotheken" widerspricht seiner Bauweise und scheitert dort
+    // fast immer. Es bleibt deshalb die letzte Ausweichstufe.
     let order: &[BuildStrategy] = if has_deps {
         &[
             BuildStrategy::Default,
-            BuildStrategy::SystemLibsOnly,
             BuildStrategy::RepoScript,
             BuildStrategy::DirectStagingFallback,
+            BuildStrategy::SystemLibsOnly,
         ]
     } else {
         &[
@@ -5271,9 +5274,10 @@ mod tests {
     fn strategien_werden_nicht_wiederholt() {
         let mut visited: HashSet<&'static str> = HashSet::new();
         visited.insert(BuildStrategy::Default.key());
-        visited.insert(BuildStrategy::SystemLibsOnly.key());
+        // Mit eigenem deps/-Superbuild ist "nur Systembibliotheken" die letzte
+        // Ausweichstufe, nicht die erste.
         assert_eq!(
-            next_unvisited_strategy(BuildStrategy::SystemLibsOnly, true, &visited),
+            next_unvisited_strategy(BuildStrategy::Default, true, &visited),
             Some(BuildStrategy::RepoScript)
         );
         visited.insert(BuildStrategy::RepoScript.key());
@@ -5284,8 +5288,14 @@ mod tests {
         visited.insert(BuildStrategy::DirectStagingFallback.key());
         assert_eq!(
             next_unvisited_strategy(BuildStrategy::DirectStagingFallback, true, &visited),
+            Some(BuildStrategy::SystemLibsOnly)
+        );
+        visited.insert(BuildStrategy::SystemLibsOnly.key());
+        assert_eq!(
+            next_unvisited_strategy(BuildStrategy::SystemLibsOnly, true, &visited),
             None
         );
+
         let empty: HashSet<&'static str> = HashSet::new();
         assert_eq!(
             next_unvisited_strategy(BuildStrategy::Default, false, &empty),
