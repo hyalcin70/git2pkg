@@ -166,6 +166,12 @@ generated spec when the native run fails. Project versions are read from Cargo, 
 shallow, so tags are fetched separately (`git fetch --tags --depth=1`); a tag
 directly at `HEAD` wins, otherwise the newest version tag is used (stable
 releases before alpha/beta/rc). Untagged checkouts fall back to `0.1.0`.
+Prerelease versions must sort *below* the final release in every package
+format, otherwise the later final version counts as a downgrade: Debian and
+RPM use the tilde (`0.2.0~alpha.39`), Arch appends the marker without a
+separator (`0.2.0alpha.39`), because `pacman` rates `0.2.0.alpha.39` as newer
+than `0.2.0`. The shared helpers `split_prerelease`/`tilde_version`/
+`arch_version` in `src/core/packaging/mod.rs` handle this.
 
 A target can name a release explicitly: `--target=debian:13`,
 `--target=ubuntu:24.04`, `--target=fedora:45`, `--target=opensuse/leap:16.1`.
@@ -439,7 +445,7 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.38`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.39`)
 
 Current release: `v0.2.0-alpha.39`.
 
@@ -447,7 +453,9 @@ Current release: `v0.2.0-alpha.39`.
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —
-  Debian/Ubuntu, Fedora, openSUSE, plus a Podman check.
+  Debian/Ubuntu, Fedora, openSUSE. The Podman path is verified: a `.deb` for
+  Ubuntu 26.10 was built with rootless Podman 5.8.6 and installed there
+  (`libc6 (>= 2.39)`), and the GUI built itself with Podman as well.
 - **Deferred until `v0.2.0-beta.1` (do not implement during alpha):** support
   source archives (`.tar.gz`, `.tar.xz`, `.zip`) and local source directories in
   addition to Git URLs. Read version and metadata from project manifests; do not
