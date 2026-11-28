@@ -2612,12 +2612,22 @@ fn has_local_dependencies(src: &Path) -> bool {
 /// Shell-Funktion, die nur existierende lokale Superbuild-Prefixe als
 /// `CMAKE_PREFIX_PATH` übergibt. Wird erst zur Laufzeit im Container
 /// ausgewertet, damit ein nicht existierender Pfad nie in CMake landet.
+///
+/// Superbuilds (etwa ein mitgeliefertes `deps/`) installieren ihre Ergebnisse
+/// oft nach `DESTDIR/usr/local` statt in `--prefix`. Wird dieser Staging-Pfad
+/// nicht uebergeben, findet das Hauptprojekt nur die Systembibliotheken - und
+/// scheitert an seinem eigenen Find-Modul, obwohl die richtige Bibliothek
+/// fertig gebaut daneben liegt.
 fn cmake_prefix_flag_function() -> String {
     r#"g2p_cmake_prefix_flag() {
   local out=""
   local dir
-  for dir in /work/deps-install /work/src/deps-install /work/install /work/src/install; do
+  for dir in /work/deps-install /work/src/deps-install /work/install /work/src/install \
+             /work/deps-build/destdir/usr/local /work/deps-build/destdir/usr \
+             /work/src/deps-build/destdir/usr/local /work/src/deps-build/destdir/usr \
+             /work/build/destdir/usr/local /work/build/destdir/usr; do
     [ -d "$dir" ] || continue
+    case ";$out;" in *";$dir;"*) continue ;; esac
     if [ -z "$out" ]; then
       out="-DCMAKE_PREFIX_PATH=$dir"
     else
@@ -2660,7 +2670,7 @@ fn with_deps_prebuild_flags(script: &str, flags: &[String]) -> String {
         lines.insert(
             index + 1,
             format!(
-                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; rm -rf /work/deps-build/CMakeFiles; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done"
+                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; rm -rf /work/deps-build/CMakeFiles; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
             ),
         );
     }
@@ -5012,6 +5022,22 @@ mod tests {
         );
         assert!(script.contains("g2p_cmake_prefix_flag"), "{script}");
         assert!(script.contains("[ -d \"$dir\" ]"), "{script}");
+        // Superbuilds installieren nach DESTDIR/usr/local; ohne diesen Pfad
+        // faellt das Hauptprojekt auf Systembibliotheken zurueck.
+        assert!(
+            script.contains("/work/deps-build/destdir/usr/local"),
+            "{script}"
+        );
+        assert!(script.contains("/work/build/destdir/usr"), "{script}");
+
+        // Ein Superbuild mit DESTDIR meint damit die Container-Wurzel; nur so
+        // loesen die erzeugten CMake-Dateien ihre absoluten Pfade auf.
+        let deps = with_deps_prebuild(&script);
+        assert!(deps.contains("overlaying staged dependencies"), "{deps}");
+        assert!(
+            deps.contains("cp -a /work/deps-build/destdir/. /"),
+            "{deps}"
+        );
         assert!(
             !script.contains("-DCMAKE_PREFIX_PATH=/work/deps-install"),
             "{script}"
