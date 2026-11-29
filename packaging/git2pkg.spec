@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.43}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.44}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.44-1
+- Scope CMake config mode to the affected module (_DIR only).
+- Fix Freetype::Freetype when the superbuild config defines lower-case targets.
+- Keep ldd/readelf warnings from aborting under pipefail.
+- Deduplicate Debian optional dependencies and skip -dev/-devel candidates.
+
 * Sun Nov 29 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.43-1
 - Replace @DATE@ in AppStream data and warn about leftover placeholders.
 - Mark untagged builds with a commit suffix instead of claiming the release.

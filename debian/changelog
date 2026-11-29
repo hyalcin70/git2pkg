@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.44) unstable; urgency=medium
+
+  * Scope CMake config mode to the affected module (_DIR only).
+  * Fix Freetype::Freetype when the superbuild config defines lower-case targets.
+  * Keep ldd/readelf warnings from aborting under pipefail.
+  * Deduplicate Debian optional dependencies and skip -dev/-devel candidates.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 30 Nov 2026 00:20:00 +0100
+
 git2pkg (0.2.0~alpha.43) unstable; urgency=medium
 
   * Replace @DATE@ in AppStream data and warn about leftover placeholders.
