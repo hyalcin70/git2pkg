@@ -44,6 +44,7 @@ fi"#
         "pkgdir=/work/out; {}",
         super::build_path_warning_step()
     ));
+    lines.push(super::dlopen_optional_step().to_string());
     lines.push("mkdir -p /work/deb/DEBIAN /work/debian".to_string());
     lines.push(format!(
         "cat > /work/debian/control <<CONTROL_EOF\nSource: {name}\nPackage: {name}\nVersion: {version}\nSection: utils\nPriority: optional\nArchitecture: {arch}\nMaintainer: git2pkg <noreply@example.invalid>\nHomepage: {url}\nDescription: {description}\nCONTROL_EOF",
@@ -71,10 +72,28 @@ for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib/* -ty
     esac
   done
   IFS=$old_ifs
-done"#.to_string(),
+done
+# Icons unter hicolor/ brauchen das Icon-Theme-Paket.
+if [ -d /work/out/usr/share/icons/hicolor ]; then
+  case ",$depends," in
+    *",hicolor-icon-theme,"*) ;;
+    *) depends="${depends:+$depends, }hicolor-icon-theme" ;;
+  esac
+fi
+# dlopen-Kandidaten sind Vorschlaege, keine harten Abhaengigkeiten.
+recommends=""
+if [ -s /work/g2p_optional_deps ]; then
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    # Versionierte Abhaengigkeiten wie `libc6 (>= 2.34)` ebenfalls erkennen.
+    case ",$depends," in *",$pkg,"*|*",$pkg ("*) continue ;; esac
+    case ",$recommends," in *",$pkg,"*) continue ;; esac
+    recommends="${recommends:+$recommends, }$pkg"
+  done < /work/g2p_optional_deps
+fi"#.to_string(),
     );
     lines.push(format!(
-        "{{ echo 'Package: {name}'; echo 'Version: {version}'; echo 'Section: utils'; echo 'Priority: optional'; echo 'Architecture: {arch}'; if [ -n \"$depends\" ]; then echo \"Depends: $depends\"; fi; echo 'Maintainer: git2pkg <noreply@example.invalid>'; echo 'Homepage: {url}'; echo 'Description: {description}'; }} > /work/deb/DEBIAN/control",
+        "{{ echo 'Package: {name}'; echo 'Version: {version}'; echo 'Section: utils'; echo 'Priority: optional'; echo 'Architecture: {arch}'; if [ -n \"$depends\" ]; then echo \"Depends: $depends\"; fi; if [ -n \"$recommends\" ]; then echo \"Recommends: $recommends\"; fi; echo 'Maintainer: git2pkg <noreply@example.invalid>'; echo 'Homepage: {url}'; echo 'Description: {description}'; }} > /work/deb/DEBIAN/control",
         name = ctx.name,
         version = package_version,
         arch = ctx.arch.deb(),
@@ -203,6 +222,9 @@ mod tests {
         assert!(script.contains("dpkg-shlibdeps -O"));
         assert!(script.contains("if [ -n \"$depends\" ]"));
         assert!(script.contains("Depends: $depends"));
+        assert!(script.contains("hicolor-icon-theme"), "{script}");
+        assert!(script.contains("Recommends: $recommends"), "{script}");
+        assert!(script.contains("g2p_optional_deps"), "{script}");
         assert!(script.contains("Architecture: amd64"));
         assert!(script.contains("--strip-unneeded"));
     }

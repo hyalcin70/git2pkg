@@ -38,6 +38,7 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         "pkgdir=/work/out; {}",
         super::build_path_warning_step()
     ));
+    lines.push(super::dlopen_optional_step().to_string());
     lines.push(
         r#"depends=()
 # Nur direkte Abhaengigkeiten (DT_NEEDED) auffuehren: `ldd` liefert auch
@@ -53,11 +54,25 @@ for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib64 -ty
     [ -n "$package" ] && depends+=("$package")
   done
 done
+# Icons unter hicolor/ brauchen das Icon-Theme-Paket; ohne es fehlt die
+# Standardgroesse im Desktop-Menue.
+if [ -d /work/out/usr/share/icons/hicolor ]; then
+  depends+=("hicolor-icon-theme")
+fi
 mapfile -t depends < <(printf '%s\n' "${depends[@]}" | sort -u)
 dep_line=""
 for package in "${depends[@]}"; do
   dep_line="$dep_line $package"
-done"#.to_string(),
+done
+# dlopen-Kandidaten nur vorschlagen, nie als harte Abhaengigkeit.
+opt_line=""
+if [ -s /work/g2p_optional_deps ]; then
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] || continue
+    case " $dep_line " in *" $pkg "*) continue ;; esac
+    opt_line="$opt_line $pkg"
+  done < /work/g2p_optional_deps
+fi"#.to_string(),
     );
     // Direkte Paketierung: Quellen sind bereits gebaut und nach /work/out
     // gestagt. Ein .pkg.tar.zst mit .PKGINFO/.MTREE ist deterministisch und
@@ -86,6 +101,7 @@ arch = {arch}
 license = {license}
 PKGINFO_EOF
 for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
+for opt in $opt_line; do echo "optdepends = $opt" >> /work/out/.PKGINFO; done
 # Konfigurationsdateien als `backup` markieren (Arch-Gegenstueck zu conffiles).
 if [ -d /work/out/etc ]; then
   for conf in $(cd /work/out && find etc -type f 2>/dev/null); do
@@ -171,6 +187,9 @@ mod tests {
         assert!(script.contains("ls -A | grep -vxE"), "{script}");
         assert!(script.contains("$entries"), "{script}");
         assert!(script.contains("zstd:compression-level=19"));
+        assert!(script.contains("hicolor-icon-theme"), "{script}");
+        assert!(script.contains("optdepends = $opt"), "{script}");
+        assert!(script.contains("g2p_optional_deps"), "{script}");
         assert!(script.contains("pkgver = 1.0.0_beta.1-1"));
         assert!(!script.contains("makepkg -s --noconfirm"));
     }

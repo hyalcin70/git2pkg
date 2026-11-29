@@ -148,6 +148,35 @@ fn script_tokens(stem: &str) -> Vec<String> {
     tokens
 }
 
+/// Zerlegt einen Dateinamen in Wörter. Neben Trennzeichen zaehlt auch
+/// CamelCase: `BuildMac.sh` besteht aus `build` und `mac`. Ohne diese Trennung
+/// galt das Skript als ein Wort und der Plattformfilter griff nicht.
+fn script_stem_tokens(stem: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower = false;
+    for c in stem.chars() {
+        if !c.is_ascii_alphanumeric() {
+            if !current.is_empty() {
+                tokens.push(current.to_ascii_lowercase());
+                current.clear();
+            }
+            previous_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && previous_lower && !current.is_empty() {
+            tokens.push(current.to_ascii_lowercase());
+            current.clear();
+        }
+        current.push(c);
+        previous_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+    }
+    if !current.is_empty() {
+        tokens.push(current.to_ascii_lowercase());
+    }
+    tokens
+}
+
 /// Sucht ein Shell-Skript im Wurzelverzeichnis, das nach Bauen oder
 /// Konfigurieren klingt. Bewusst ohne feste Projekt- oder Dateinamen.
 pub fn find_build_script(root: &Path) -> Option<String> {
@@ -218,15 +247,11 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
             let stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let tokens: Vec<&str> = stem
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .filter(|token| !token.is_empty())
-                .collect();
+                .unwrap_or_default();
+            let tokens = script_stem_tokens(stem);
             let blocked = tokens
                 .iter()
-                .any(|token| NOT_A_BUILD.contains(token) || token.starts_with("docker"));
+                .any(|token| NOT_A_BUILD.contains(&token.as_str()) || token.starts_with("docker"));
             let foreign = tokens.iter().any(|token| {
                 FOREIGN
                     .iter()
@@ -244,7 +269,7 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     for script in scripts {
         // Ein Skript, das eine andere Distribution nennt, beschreibt deren
         // Paketierung - nicht unsere Konfiguration.
-        let stem = script
+        let stem_lc = script
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or_default()
@@ -255,9 +280,9 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
             ("fedora", ["fedora", "rhel", "centos"]),
             ("suse", ["suse", "opensuse", "sles"]),
         ];
-        let names_other_family = families
-            .iter()
-            .any(|(key, tokens)| *key != family && tokens.iter().any(|token| stem.contains(token)));
+        let names_other_family = families.iter().any(|(key, tokens)| {
+            *key != family && tokens.iter().any(|token| stem_lc.contains(token))
+        });
         if names_other_family {
             continue;
         }
@@ -841,6 +866,21 @@ mod tests {
         .unwrap();
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(!flags.iter().any(|f| f.contains("TOGGLE")), "{flags:?}");
+        // CamelCase-Plattformnamen muessen wie getrennte Woerter wirken:
+        // `BuildMac.sh` beschreibt macOS und darf Linux-Flags nicht liefern.
+        std::fs::write(
+            root.join("BuildMac.sh"),
+            "cmake -S . -B build -DMAC_ONLY=1\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("BuildWindows.sh"),
+            "cmake -S . -B build -DWIN_ONLY=1\n",
+        )
+        .unwrap();
+        let flags = build_script_cmake_flags(&root, "arch");
+        assert!(!flags.iter().any(|f| f.contains("MAC_ONLY")), "{flags:?}");
+        assert!(!flags.iter().any(|f| f.contains("WIN_ONLY")), "{flags:?}");
         let _ = std::fs::remove_dir_all(root);
     }
     use std::fs;

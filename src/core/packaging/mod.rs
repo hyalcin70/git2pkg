@@ -84,6 +84,97 @@ pub fn strip_binaries_step() -> &'static str {
     "strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
 }
 
+/// Sucht nach Bibliotheken, die nur per `dlopen` geladen werden. Das ist eine
+/// Heuristik: `readelf` sieht sie nicht. Deshalb werden Treffer ausschliesslich
+/// als **optionale** Abhaengigkeit vorgeschlagen, nie als `Depends`.
+///
+/// Die Liste landet in `/work/g2p_optional_deps` (ausserhalb des Staging-Baums)
+/// und wird von den Backends gelesen.
+pub fn dlopen_optional_step() -> &'static str {
+    r#"# Nur vollstaendige Sonames aus ELF-Dateien. Ein Treffer in einer
+# Dokumentation oder einem Skript darf keine Abhaengigkeit erzeugen.
+: > /work/g2p_optional_deps
+if command -v strings >/dev/null 2>&1; then
+  raw=/work/g2p_strings
+  : > "$raw"
+  for dir in /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib64 /work/out/usr/libexec; do
+    [ -d "$dir" ] || continue
+    find "$dir" -type f -print0 2>/dev/null | while IFS= read -r -d '' file; do
+      magic=$(head -c 4 "$file" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+      [ "$magic" = "7f454c46" ] || continue
+      strings -a -n 6 "$file" 2>/dev/null || true
+    done
+  done > "$raw"
+  candidates=$(grep -E '^lib[A-Za-z0-9._+-]+\.so(\.[0-9]+)*$' "$raw" 2>/dev/null | sort -u | awk 'NR <= 40' || true)
+  manager=""
+  if command -v pacman >/dev/null 2>&1; then manager=pacman
+  elif command -v apt-get >/dev/null 2>&1; then manager=apt
+  elif command -v dnf >/dev/null 2>&1; then manager=dnf
+  elif command -v zypper >/dev/null 2>&1; then manager=zypper
+  fi
+  # zypper bietet keine verlaessliche Datei-zu-Paket-Abfrage; dort bleibt es
+  # bei den harten Abhaengigkeiten.
+  if [ -n "$manager" ] && [ "$manager" != zypper ]; then
+    if [ "$manager" = pacman ]; then
+      pacman -Fq libc.so.6 >/dev/null 2>&1 || pacman -Fy --noconfirm >/dev/null 2>&1 || true
+    fi
+    for soname in $candidates; do
+      pkg=""
+      case "$manager" in
+        pacman)
+          owners=$(pacman -Fq "$soname" 2>/dev/null || true)
+          # `multilib` liefert dieselbe Soname als 32-Bit-Paket und steht in
+          # der Ausgabe oft zuerst. Fuer die unterstuetzten 64-Bit-Ziele ist
+          # das falsch.
+          pkg=$(printf '%s\n' "$owners" | awk '!/^multilib\// && !/\/lib32-/ && NF && !found { print; found = 1 }')
+          pkg=${pkg##*/}
+          case "$pkg" in lib32-*) pkg="" ;; esac
+          ;;
+        apt)
+          owners=$(dpkg -S "*/$soname" 2>/dev/null || true)
+          pkg=$(printf '%s\n' "$owners" | awk 'NF && !found { print; found = 1 }')
+          pkg=${pkg%%:*}
+          if [ -z "$pkg" ] && command -v apt-file >/dev/null 2>&1; then
+            owners=$(apt-file search "$soname" 2>/dev/null || true)
+            # Mehrere Pakete koennen denselben Dateinamen enthalten (z. B. eine
+            # Kompatibilitaetsschicht unter einem Unterordner). Der kuerzeste
+            # Pfad ist die kanonische Bibliothek der Distribution.
+            best=""
+            best_depth=99
+            while IFS= read -r line; do
+              case "$line" in
+                */"$soname") ;;
+                *) continue ;;
+              esac
+              path=${line#*: }
+              depth=$(printf '%s\n' "$path" | awk -F/ '{ print NF }')
+              if [ "${depth:-99}" -lt "$best_depth" ]; then
+                best=${line%%:*}
+                best_depth=$depth
+              fi
+            done <<< "$owners"
+            pkg=$best
+          fi
+          ;;
+        dnf)
+          arch=$(uname -m)
+          pkg=$(dnf -q repoquery --whatprovides "*/$soname" --qf '%{name}|%{arch}\n' 2>/dev/null | awk -F'|' -v a="$arch" '$2 == a && !found { print $1; found = 1 }' || true)
+          ;;
+      esac
+      case "$pkg" in
+        ""|*[!A-Za-z0-9._+-]*) continue ;;
+      esac
+      printf '%s\n' "$pkg" >> /work/g2p_optional_deps
+    done
+    sort -u -o /work/g2p_optional_deps /work/g2p_optional_deps 2>/dev/null || true
+  fi
+  rm -f "$raw"
+fi
+if [ -s /work/g2p_optional_deps ]; then
+  echo "[pkg] dlopen candidates: $(tr '\n' ' ' < /work/g2p_optional_deps)" >&2
+fi"#
+}
+
 /// Weist auf Bibliothekspfade aus dem Build-Verzeichnis hin.
 ///
 /// Superbuilds haengen ihren Binaries oft einen RUNPATH in den Build-Baum an
@@ -93,13 +184,13 @@ pub fn strip_binaries_step() -> &'static str {
 pub fn build_path_warning_step() -> &'static str {
     r#"if command -v readelf >/dev/null 2>&1; then
   for f in $(find "$pkgdir" -type f -perm -u+x 2>/dev/null); do
-    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | head -n 1)
+    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | awk 'NR == 1')
     [ -n "$rp" ] || continue
     case "$rp" in
       *"/work/"*) echo "[warn] $f keeps a build-tree RUNPATH ($rp) - the installed program may not start" >&2 ;;
     esac
     if command -v ldd >/dev/null 2>&1; then
-      missing=$(ldd "$f" 2>/dev/null | grep 'not found' | head -n 3)
+      missing=$(ldd "$f" 2>/dev/null | grep 'not found' | awk 'NR <= 3')
       [ -n "$missing" ] && echo "[warn] $f cannot resolve: $(echo "$missing" | tr '\n' ' ')" >&2
     fi
   done

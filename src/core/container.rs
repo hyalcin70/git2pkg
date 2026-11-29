@@ -1979,13 +1979,33 @@ fn try_install(
     if ensure_package_database(config, container, tx, synced).is_err() {
         return false;
     }
-    match container.exec(&command, tx) {
-        Ok(output) if output.success => true,
-        // Paketmanager-Hooks (z. B. `ConditionNeedsUpdate` unter Arch oder
-        // ldconfig unter Debian) koennen den Exit-Code verfaelschen. Wenn das
-        // Paket danach installiert ist, gilt die Installation als Erfolg.
-        _ => package_is_installed(container, &target.package_manager, package, tx),
+    let first = container.exec(&command, tx);
+    if let Ok(output) = &first {
+        if output.success {
+            return true;
+        }
+        // Ein veralteter Paketindex liefert 404 fuer eine Datei, die im
+        // Repository laengst ersetzt wurde. Ein voller Refresh (`-Syy`)
+        // holt die aktuellen Pakete; danach lohnt ein zweiter Versuch.
+        if target.family == DistroFamily::Arch
+            && (output.text.contains("failed to retrieve") || output.text.contains("404"))
+        {
+            let _ = tx.send(BuildEvent::Log(
+                "[pkg] package index is stale (404) - forcing a full refresh and retrying"
+                    .to_string(),
+            ));
+            let _ = container.exec("pacman -Syy --noconfirm", tx);
+            if let Ok(retry) = container.exec(&command, tx) {
+                if retry.success {
+                    return true;
+                }
+            }
+        }
     }
+    // Paketmanager-Hooks (z. B. `ConditionNeedsUpdate` unter Arch oder
+    // ldconfig unter Debian) koennen den Exit-Code verfaelschen. Wenn das
+    // Paket danach installiert ist, gilt die Installation als Erfolg.
+    package_is_installed(container, &target.package_manager, package, tx)
 }
 
 /// Erkennt den Paketmanager im Container (das Image folgt der Zielfamilie).
@@ -3437,7 +3457,7 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
             "pacman -Syu --noconfirm --needed -- base-devel git pkgconf python python-pip cmake meson ninja"
         }
         DistroFamily::Debian => {
-            "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev apt-file; apt-file update -qq || echo '[pkg] apt-file database unavailable - continuing without it' >&2"
+            "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev apt-file; apt-file update >/dev/null 2>&1 || echo '[pkg] apt-file database unavailable - continuing without it' >&2"
         }
         DistroFamily::Fedora => {
             // `@development-tools` bringt in neueren Fedora-Versionen keinen

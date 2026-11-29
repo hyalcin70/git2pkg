@@ -46,6 +46,7 @@ fi"#,
         "pkgdir=/work/out; {}",
         super::build_path_warning_step()
     ));
+    lines.push(super::dlopen_optional_step().to_string());
     lines.push("mkdir -p /root/rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}".to_string());
     lines.push(format!(
         "cat > /root/rpmbuild/SPECS/{name}.spec <<'SPEC_EOF'\n%define debug_package %{{nil}}\nName: {name}\nVersion: {version}\nRelease: 1\nSummary: {description}\nLicense: {license}\nURL: {url}\nBuildArch: {arch}\nAutoReqProv: yes\n%description\n{description}\n%install\nmkdir -p %{{buildroot}}/usr/bin %{{buildroot}}/usr/lib %{{buildroot}}/usr/share\ncp -a /work/out/. %{{buildroot}}/\nstrip --strip-unneeded %{{buildroot}}/usr/bin/* 2>/dev/null || true\nfind %{{buildroot}} -name '*.la' -delete\n[ -x /usr/lib/rpm/brp-compress ] && /usr/lib/rpm/brp-compress || true\n(cd %{{buildroot}} && find . \\( -type f -o -type l \\) | sed 's|^\\.||' | sed 's|^/etc/|%config(noreplace) /etc/|') > /tmp/package-files.list\n%files -f /tmp/package-files.list\n%defattr(-,root,root,-)\nSPEC_EOF",
@@ -55,6 +56,26 @@ fi"#,
         license = metadata_line(ctx.license),
         url = metadata_line(ctx.url),
         arch = ctx.arch.rpm(),
+    ));
+    // Icons unter hicolor/ brauchen das Icon-Theme-Paket; dlopen-Treffer
+    // werden nur empfohlen. Der Spec wird nach dem Staging erzeugt, die
+    // Verzeichnispruefung ist also aktuell.
+    lines.push(format!(
+        r#": > /tmp/g2p-extra
+if [ -d /work/out/usr/share/icons/hicolor ]; then echo 'Requires: hicolor-icon-theme' >> /tmp/g2p-extra; fi
+# Schwache Abhaengigkeiten gibt es erst ab RPM 4.12. Aeltere Ziele bauen
+# weiter, ohne den Vorschlag zu uebernehmen.
+if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" {{ found = 1 }} END {{ exit(found ? 0 : 1) }}'; then
+  if [ -s /work/g2p_optional_deps ]; then
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] || continue
+      case "$pkg" in *[!A-Za-z0-9._+-]*) continue ;; esac
+      echo "Recommends: $pkg" >> /tmp/g2p-extra
+    done < /work/g2p_optional_deps
+  fi
+fi
+sed -i '/^AutoReqProv: yes$/r /tmp/g2p-extra' /root/rpmbuild/SPECS/{}.spec"#,
+        ctx.name
     ));
     lines.push(format!(
         "QA_RPATHS=0x0001 rpmbuild -bb --clean --define \"_topdir /root/rpmbuild\" /root/rpmbuild/SPECS/{}.spec",
@@ -136,6 +157,9 @@ mod tests {
             assert!(script.contains("> /tmp/package-files.list"));
             // /etc-Dateien bleiben bei Upgrades erhalten.
             assert!(script.contains("%config(noreplace)"), "{script}");
+            assert!(script.contains("hicolor-icon-theme"), "{script}");
+            assert!(script.contains("Recommends: $pkg"), "{script}");
+            assert!(script.contains("g2p_optional_deps"), "{script}");
         }
     }
 

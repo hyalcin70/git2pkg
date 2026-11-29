@@ -1739,6 +1739,25 @@ fn looks_like_path(token: &str) -> bool {
 }
 
 pub fn probe_commands(package_manager: &str, dep: &MissingDep) -> Vec<String> {
+    // Ein Werkzeug hat einen festen Pfad. Eine unverankerte Suche nach
+    // `bin/<name>` findet auch `/usr/lib/llvm20/bin/<name>` und installiert
+    // dann das falsche Paket; der exakte Pfad `/usr/bin/<name>` trifft nur das
+    // Paket, das das Werkzeug wirklich in den PATH legt.
+    if let MissingDep::Tool(tool) = dep {
+        if safe_tool_name(tool).is_none() {
+            return Vec::new();
+        }
+        let name = tool.to_ascii_lowercase();
+        return match package_manager {
+            "pacman" => vec![format!("pacman -F 'usr/bin/{name}'")],
+            "apt" => vec![format!("apt-file search 'usr/bin/{name}'")],
+            "dnf" => vec![format!("dnf provides '/usr/bin/{name}'")],
+            "zypper" => vec![format!(
+                "zypper search --provides --match-exact '/usr/bin/{name}'"
+            )],
+            _ => Vec::new(),
+        };
+    }
     let mut files: Vec<(String, bool)> = Vec::new();
     match dep {
         MissingDep::CMakeModule(module) => {
@@ -1763,11 +1782,7 @@ pub fn probe_commands(package_manager: &str, dep: &MissingDep) -> Vec<String> {
             ));
         }
         MissingDep::PkgConfig(pkg) => files.push((format!("{}.pc", pkg.to_lowercase()), false)),
-        MissingDep::Tool(tool) => {
-            let name = tool.to_lowercase();
-            files.push((format!("bin/{}", name), true));
-            files.push((format!("usr/bin/{}", name), true));
-        }
+        MissingDep::Tool(_) => {}
         MissingDep::Library(lib) => {
             let name = lib.trim_start_matches("lib").to_lowercase();
             files.push((format!("lib{}.so", name), false));
@@ -3343,11 +3358,13 @@ but this file does not exist"
         assert!(shell.contains(&MissingDep::Tool("cargo".to_string())));
         let tool = MissingDep::Tool("nasm".to_string());
         assert_eq!(tool.search_term(), "nasm");
-        assert!(probe_commands("pacman", &tool).contains(&"pacman -Fx '/bin/nasm'".to_string()));
-        assert!(probe_commands("apt", &tool).contains(&"apt-file search '/bin/nasm'".to_string()));
-        assert!(probe_commands("dnf", &tool).contains(&"dnf provides '*/bin/nasm'".to_string()));
+        assert!(probe_commands("pacman", &tool).contains(&"pacman -F 'usr/bin/nasm'".to_string()));
+        assert!(
+            probe_commands("apt", &tool).contains(&"apt-file search 'usr/bin/nasm'".to_string())
+        );
+        assert!(probe_commands("dnf", &tool).contains(&"dnf provides '/usr/bin/nasm'".to_string()));
         assert!(probe_commands("zypper", &tool)
-            .contains(&"zypper search --provides --match-exact 'bin/nasm'".to_string()));
+            .contains(&"zypper search --provides --match-exact '/usr/bin/nasm'".to_string()));
     }
 
     #[test]

@@ -169,6 +169,16 @@ wrong statement, not a fallback). A failed build also reads
 at `Error 1` without the actual cause. The headless CLI writes the complete run
 to `builds/<id>/build.log` before the workspace is cleaned up.
 
+**Runtime dependencies:** a package that stages files under
+`usr/share/icons/hicolor/` depends on `hicolor-icon-theme`. Libraries that a
+program only loads with `dlopen` are found by scanning the staged ELF files for
+complete sonames; they are resolved through the target's package database and
+emitted only as optional dependencies (`optdepends`, `Recommends`), never as
+hard `Depends` - a heuristic must not make a package uninstallable. `zypper`
+has no reliable file-to-package lookup, so the scan stays with the hard
+dependencies there. In Debian containers `apt-file update` must run without
+`-qq`: the quiet form leaves an empty cache and every later lookup fails.
+
 **Log language policy:** static UI text is localized in five languages
 (`src/gui/i18n.rs`), but live build logs are English technical diagnostics
 (`[learn]`, `[warn]`, `[strategy]`, `[retry]`, `[cmake]`, ...). Do not add new
