@@ -3594,7 +3594,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
 }
 
 /// Paketinstallationsschritt mit dem echten Projektnamen.
-fn project_install_step(system: &BuildSystem, name: &str) -> String {
+fn project_install_step(system: &BuildSystem, name: &str, repo_script: bool) -> String {
     let step = match system {
         BuildSystem::Cargo => format!(
             "{}{}",
@@ -3632,6 +3632,16 @@ fi"#
         }
         BuildSystem::Qmake => "make INSTALL_ROOT=\"$pkgdir\" install".to_string(),
         BuildSystem::Unknown => "true".to_string(),
+    };
+    // Hat das Projekt-Skript bereits in das Staging installiert, entfaellt nur
+    // der Install-Aufruf selbst - Aufraeumen und Strippen laufen weiter.
+    let step = if repo_script {
+        format!(
+            "if [ -f /work/.g2p_repo_staged ]; then echo '[pkg] install step skipped - the project build script staged the files'; else {}; fi",
+            step
+        )
+    } else {
+        step
     };
     format!(
         "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}",
@@ -3952,6 +3962,7 @@ if printf '%s
     | tr '\n' ' ' || true)
 fi
 # Das Skript soll in unser Staging installieren, nicht ins Container-System.
+rm -f /work/.g2p_repo_staged
 export DESTDIR=/work/out
 export PREFIX=/usr
 export CMAKE_INSTALL_PREFIX=/usr
@@ -3969,7 +3980,7 @@ for base in $(find . -maxdepth 4 -type d \( -name destdir -o -name staging -o -n
   fi
 done
 if [ -d /work/out/usr ] && [ -n "$(ls -A /work/out/usr 2>/dev/null)" ]; then
-  : # Inhalt steht bereit; kein Einsammeln einzelner Dateien noetig.
+  touch /work/.g2p_repo_staged
 else
   find . -maxdepth 3 -type f -perm -u+x -exec cp {{}} /work/dist/ \;
 fi"#,
@@ -4146,7 +4157,11 @@ fn build_script_with_flags(
 
     lines.push(cmake_prefix_flag_function());
     let build_step = build_step_text_with_flags(system, strategy, repo_script, &cmake_flags);
-    let install_step = project_install_step(system, &identity.name);
+    let install_step = project_install_step(
+        system,
+        &identity.name,
+        strategy == BuildStrategy::RepoScript,
+    );
     let asset_step = asset_staging_step(&identity.name);
     let pkg_ctx = crate::core::packaging::PackageContext {
         name: &identity.name,
@@ -4418,6 +4433,16 @@ mod tests {
         let info = resolved_target_info(&build);
         assert_eq!(info.family, DistroFamily::Arch);
         assert_eq!(info.base_image, "registry.example.invalid/app-builder:7");
+    }
+
+    #[test]
+    fn install_schritt_entfaellt_nach_projekt_skript_aber_strip_bleibt() {
+        let step = project_install_step(&BuildSystem::CMake, "example-app", true);
+        assert!(step.contains("/work/.g2p_repo_staged"), "{step}");
+        assert!(step.contains("install step skipped"), "{step}");
+        // Aufraeumen und Strippen laufen weiterhin.
+        assert!(step.contains("strip --strip-unneeded"), "{step}");
+        assert!(step.contains("usr/include"), "{step}");
     }
 
     #[test]
@@ -4794,7 +4819,7 @@ mod tests {
 
     #[test]
     fn anwendungspakete_verlieren_entwicklungsdateien() {
-        let step = project_install_step(&BuildSystem::CMake, "example-app");
+        let step = project_install_step(&BuildSystem::CMake, "example-app", false);
         assert!(step.contains("rm -rf \"$pkgdir/usr/include\""));
         assert!(step.contains("-name '*.a' -type f -delete"));
         assert!(step.contains("-name '*.pc' -type f -delete"));
@@ -5126,14 +5151,14 @@ mod tests {
         let step = binary_build_step(&BuildSystem::Go);
         assert!(step.contains("go list -f"), "{step}");
         assert!(step.contains("/work/dist/$name"), "{step}");
-        let install = project_install_step(&BuildSystem::Go, "example-app");
+        let install = project_install_step(&BuildSystem::Go, "example-app", false);
         assert!(install.contains("for binary in /work/dist/*"), "{install}");
     }
 
     #[test]
     fn make_und_autotools_haben_binary_fallback() {
         for system in [BuildSystem::Make, BuildSystem::Autotools] {
-            let install = project_install_step(&system, "example-app");
+            let install = project_install_step(&system, "example-app", false);
             assert!(install.contains("staging built binaries"), "{install}");
         }
     }
@@ -5141,7 +5166,7 @@ mod tests {
     #[test]
     fn cmake_und_meson_stagen_binaries_ohne_install_regeln() {
         for system in [BuildSystem::CMake, BuildSystem::Meson] {
-            let install = project_install_step(&system, "example-app");
+            let install = project_install_step(&system, "example-app", false);
             assert!(install.contains("no install rules"), "{install}");
             assert!(install.contains("pkgdir/usr/bin"), "{install}");
         }
@@ -6004,7 +6029,7 @@ mod tests {
             BuildSystem::Make,
             BuildSystem::Qmake,
         ] {
-            let step = project_install_step(&system, "app");
+            let step = project_install_step(&system, "app", false);
             assert!(
                 step.contains("mkdir -p \"$pkgdir/usr/bin\""),
                 "Install-Schritt für {system:?} legt usr/bin nicht an"
