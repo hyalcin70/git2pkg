@@ -287,4 +287,4 @@ License 1.1.
 
 <a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode mit DeepSeek V4.1 Flash 1017" height="28"></a>
 
-Ein herzliches Dankeschön an [OpenCode](https://opencode.ai) mit dem Modell **DeepSeek V4.1 Flash 1017**, das als lokales Entwicklungswerkzeug beim Aufbau von `git2pkg` geholfen hat.
+Ein herzliches Dankeschön an [OpenCode](https://opencode.ai) mit dem Modell **DeepSeek V4.1 Flash 1017**, das als lokales Entwicklungswerkzeug beim Aufbau von `git2pkg` geholfen hat (während `git2pkg` selbst zu 100 % deterministisch und völlig ohne KI-Abhängigkeiten läuft).
