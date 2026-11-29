@@ -77,6 +77,11 @@ done"#.to_string(),
         "pkgdir=/work/deb && strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
             .to_string(),
     );
+    // Konfigurationsdateien unter /etc gehoeren in `conffiles`, damit dpkg sie
+    // bei einem Upgrade nicht ueberschreibt.
+    lines.push(
+        r#"if [ -d /work/deb/etc ]; then (cd /work/deb && find etc -type f | sed 's|^|/|') > /work/deb/DEBIAN/conffiles; fi"#.to_string(),
+    );
     lines.push(format!(
         "fakeroot dpkg-deb --build /work/deb /work/dist/{}_{}_{}.deb",
         ctx.name,
@@ -139,6 +144,7 @@ mod tests {
         );
         assert!(!script.contains("example-app_0.2.0.alpha.39_amd64.deb"));
         assert!(script.contains("Version: 0.2.0~alpha.39"));
+        assert!(script.contains("DEBIAN/conffiles"), "{script}");
     }
 
     #[test]
