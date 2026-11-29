@@ -2372,6 +2372,10 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let pkg_re = Regex::new(r"No package '([^']+)' found").unwrap();
     // CMake's FindPkgConfig: "None of the required 'fftw3' found".
     let pkg_required_re = Regex::new(r"None of the required '([^']+)' found").unwrap();
+    // Eigene Meldungen der Projekte: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0
+    // was found." Genannt werden dort pkg-config-Namen; ein Paket heisst auf
+    // vielen Distributionen genauso.
+    let pkg_name_token_re = Regex::new(r"[A-Za-z][A-Za-z0-9+_.]*-[0-9]+(?:\.[0-9]+)*").unwrap();
     let pkg2_re = Regex::new(r"Package '([^']+)'[^\n]*not found").unwrap();
     let cmake_find_re = Regex::new(r"(?i)Could\s+NOT\s+find\s+([A-Za-z0-9_+\-]+)").unwrap();
     let cmake_config_re = Regex::new(
@@ -2457,6 +2461,22 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         for caps in pkg_required_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
+        }
+        // "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found." - die
+        // Verneinung steht am Satzanfang, nicht vor "found".
+        let not_found_line = {
+            let lower_line = trimmed.to_ascii_lowercase();
+            lower_line.contains("was not found")
+                || (lower_line.contains("was found")
+                    && (lower_line.contains("neither") || lower_line.contains(" nor ")))
+        };
+        if not_found_line {
+            for found in pkg_name_token_re.find_iter(trimmed) {
+                let name = found.as_str().trim_end_matches(".pc");
+                if name.len() >= 3 {
+                    push_unique(&mut deps, MissingDep::PkgConfig(name.to_string()));
+                }
+            }
         }
         for caps in pkg2_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
@@ -3149,6 +3169,21 @@ but this file does not exist"
         assert_eq!(
             staged_cmake_config_to_drop(wrapped).as_deref(),
             Some("/work/build/lib/cmake/Thing")
+        );
+    }
+
+    #[test]
+    fn pkg_config_namen_aus_projektmeldungen() {
+        let deps = analyze_output(
+            "CMake Error at src/slic3r/CMakeLists.txt:992 (message):\n  Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found.\n",
+        );
+        assert!(
+            deps.contains(&MissingDep::PkgConfig("webkit2gtk-4.1".to_string())),
+            "{deps:?}"
+        );
+        assert!(
+            deps.contains(&MissingDep::PkgConfig("webkit2gtk-4.0".to_string())),
+            "{deps:?}"
         );
     }
 
