@@ -306,17 +306,23 @@ pub fn verify_built_packages(
             .unwrap_or_default();
         let missing_desktop_binary =
             compiled && desktop_binary_missing(&output.text, kind, &desktop_text);
-        let plausible = if compiled {
-            program_files > 0 && !missing_desktop_binary
-        } else {
-            files > 0 && (!has_size || bytes >= 256 || files >= 2)
-        };
+        // Ein enthaltenes Programm ist der staerkste Beleg fuer ein
+        // gueltiges Paket - unabhaengig von seiner Groesse. Die Groessen-
+        // heuristik greift nur, wenn keine Programmdatei erkannt wird.
+        let plausible = !missing_desktop_binary
+            && if program_files > 0 {
+                true
+            } else if compiled {
+                false
+            } else {
+                files > 0 && (!has_size || bytes >= 256 || files >= 2)
+            };
         if plausible {
             produced_program |= program_files > 0;
         } else if missing_desktop_binary {
             desktop_without_binary = true;
             invalid.push(path.to_string());
-        } else if compiled && program_files == 0 && files > 0 {
+        } else if program_files == 0 && files > 0 {
             // Kann ein Teilpaket sein (Daten, Doku, Entwicklungsdateien). Erst
             // nach der Schleife entscheiden: nur wenn kein einziges Paket dieses
             // Laufs ein Programm enthaelt, ist es ein Fehler.
@@ -394,6 +400,31 @@ mod exec_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programmdateien_werden_in_allen_formaten_erkannt() {
+        // RPM listet absolute Pfade, .deb und Arch listen mit fuehrendem "./".
+        assert_eq!(
+            listing_program_files("/usr/bin/example-app\n/usr/share/doc/x\n", "rpm"),
+            1
+        );
+        assert_eq!(
+            listing_program_files(
+                "-rwxr-xr-x root/root 1234 ./usr/bin/example-app\n-rw-r--r-- root/root 10 ./usr/share/doc/x\n",
+                "deb"
+            ),
+            1
+        );
+        assert_eq!(
+            listing_program_files("-rwxr-xr-x 0 0 10 usr/bin/tool\n", "pkg"),
+            1
+        );
+        // Ein reines Datenpaket hat kein Programm.
+        assert_eq!(
+            listing_program_files("/usr/share/sample/data.txt\n", "rpm"),
+            0
+        );
+    }
 
     #[test]
     fn rpm_size_abfrage_ist_enthalten() {
