@@ -2422,6 +2422,30 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
                 continue;
             }
+            // Ein Find-Modul kann scheitern, obwohl das Paket installiert ist und
+            // eine CMake-Config mitbringt (typisch fuer wxWidgets). Dann ist der
+            // Config-Modus die Loesung - nicht die naechste Paketinstallation.
+            if let MissingDep::CMakeModule(module) = dep {
+                if !cmake_flags
+                    .iter()
+                    .any(|flag| flag.contains("CMAKE_FIND_PACKAGE_PREFER_CONFIG"))
+                {
+                    let flags = finder_broken_flags(&container, module, tx);
+                    if flags.iter().any(|flag| flag.contains("_DIR=")) {
+                        for flag in flags {
+                            push_unique_string(&mut cmake_flags, flag);
+                        }
+                        round_progress = true;
+                        resolved_deps
+                            .remove(&dependency_id(&MissingDep::CMakeModule(module.clone())));
+                        let _ = tx.send(BuildEvent::Log(format!(
+                            "[cmake] '{}' fails in module mode, but an installed config exists - using config mode",
+                            module
+                        )));
+                        continue;
+                    }
+                }
+            }
             // Fehlt ein Header, obwohl das Paket installiert ist, liegt er oft
             // in einem Unterordner von /usr/include. Diesen Pfad ergänzen.
             if let MissingDep::Header(header) = dep {
