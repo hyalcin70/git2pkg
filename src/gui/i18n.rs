@@ -327,6 +327,28 @@ impl Texts {
         )
     }
 
+    /// Dauerhafter Hinweis in der Eingabemaske, wenn das Ziel eine fremde
+    /// Distribution ist. Erscheint vor dem Bau, nicht erst danach.
+    pub fn cross_build_notice(&self, distro: &str) -> String {
+        match self.lang {
+            Language::En => format!(
+                "Cross build: this creates a package for {distro}. It cannot be installed on this system."
+            ),
+            Language::De => format!(
+                "Cross-Build: Es entsteht ein Paket für {distro}. Auf diesem System lässt es sich nicht installieren."
+            ),
+            Language::Tr => format!(
+                "Çapraz derleme: {distro} için paket oluşturulur. Bu sistemde kurulamaz."
+            ),
+            Language::Es => format!(
+                "Compilación cruzada: se crea un paquete para {distro}. No se puede instalar en este sistema."
+            ),
+            Language::Fr => format!(
+                "Compilation croisée : le paquet est destiné à {distro}. Il ne peut pas être installé sur ce système."
+            ),
+        }
+    }
+
     pub fn cross_build_hint(&self, distro: &str) -> String {
         match self.lang {
             Language::En => format!("The package for {distro} is ready in the output folder. It cannot be installed on this system."),
@@ -1282,6 +1304,21 @@ mod tests {
             Texts::new(Language::Fr).build_start(),
             "Lancer la compilation"
         );
+    }
+
+    #[test]
+    fn cross_build_notice_ist_in_fuenf_sprachen_vorhanden() {
+        for lang in [
+            Language::En,
+            Language::De,
+            Language::Tr,
+            Language::Es,
+            Language::Fr,
+        ] {
+            let text = Texts::new(lang).cross_build_notice("Debian / Ubuntu / Linux Mint");
+            assert!(!text.trim().is_empty());
+            assert!(text.contains("Debian"));
+        }
     }
 
     #[test]

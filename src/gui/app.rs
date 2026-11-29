@@ -155,6 +155,21 @@ fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(16, 14))
 }
 
+/// Effektive Zielfamilie: ein gewaehltes Release (`ubuntu:24.04`) bestimmt sie,
+/// auch wenn das Format-Dropdown noch auf "Automatisch" steht.
+fn effective_target_family(
+    target: TargetDistro,
+    target_image: &str,
+    host: &DistroFamily,
+) -> DistroFamily {
+    if let Some((distro, _)) = crate::core::distro::parse_target(target_image.trim()) {
+        if distro != TargetDistro::Auto {
+            return distro.family(host);
+        }
+    }
+    target.family(host)
+}
+
 fn is_foreign_target(target: TargetDistro, host: &DistroFamily) -> bool {
     target != TargetDistro::Auto && target.family(host) != *host
 }
@@ -1665,6 +1680,14 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     });
                                 if self.target_image != previous {
+                                    let family = effective_target_family(
+                                        self.target_distro,
+                                        &self.target_image,
+                                        &self.distro.family,
+                                    );
+                                    if family != self.distro.family {
+                                        self.cross_build_dialog = true;
+                                    }
                                     // Das Release bestimmt auch die Familie: sonst
                                     // zeigt das Zielfeld weiter "Host", waehrend
                                     // intern bereits fuer Ubuntu gebaut wird.
@@ -1676,6 +1699,35 @@ impl eframe::App for Git2PkgApp {
                                     self.persist_settings();
                                 }
                             });
+
+                            // Dauerhafter Hinweis: Ziel ist eine fremde Distribution.
+                            let target_family = effective_target_family(
+                                self.target_distro,
+                                &self.target_image,
+                                &self.distro.family,
+                            );
+                            if target_family != self.distro.family {
+                                let name = match target_family {
+                                    DistroFamily::Arch => "Arch Linux / CachyOS",
+                                    DistroFamily::Debian => "Debian / Ubuntu / Linux Mint",
+                                    DistroFamily::Fedora => "Fedora / RHEL",
+                                    DistroFamily::Suse => "openSUSE",
+                                    DistroFamily::Unknown => "Linux",
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(label_area, ui.available_height()),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.label("");
+                                        },
+                                    );
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        texts.cross_build_notice(name),
+                                    );
+                                });
+                            }
 
                             // Zeile 3: Ausgabeordner + Ändern-Button rechts bündig.
                             ui.horizontal_wrapped(|ui| {
