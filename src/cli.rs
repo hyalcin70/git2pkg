@@ -68,6 +68,7 @@ pub fn run_cli(url: &str) {
         target_distro,
         target_image,
         drop_cmake_config: None,
+        jobs: None,
         distro: detect_distro(),
         engine: detect_engine(),
         output_dir: default_output_dir(),

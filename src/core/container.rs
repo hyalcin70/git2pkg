@@ -50,6 +50,11 @@ fn max_heal_rounds() -> u8 {
         .unwrap_or(20)
 }
 
+/// Wurde der Bau vom Kernel beendet (Exit-Code 137 = SIGKILL, typisch OOM)?
+fn is_out_of_memory_kill(output: &str) -> bool {
+    output.contains("exit code 137")
+}
+
 /// Zustand eines Selbstheilungs-Durchlaufs. Nur wenn er sich aendert, ist ein
 /// weiterer Retry derselben Strategie sinnvoll.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -975,6 +980,8 @@ pub struct BuildConfig {
     /// Projekt-eigenes CMake-Config-Paket, das auf fehlende Dateien verweist
     /// und deshalb vor dem naechsten Versuch entfernt wird.
     pub drop_cmake_config: Option<String>,
+    /// Reduzierte Parallelitaet nach einem Speicher-Abbruch (OOM).
+    pub jobs: Option<u8>,
     pub distro: DistroInfo,
     pub engine: ContainerEngine,
     pub output_dir: PathBuf,
@@ -2089,6 +2096,24 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         }
         last_output = result.text.clone();
         let deps_failed = deps_fallback_needed(&last_output, config.skip_deps);
+
+        // Ein Speicher-Abbruch (SIGKILL/OOM) laesst sich nicht mit Paketen
+        // heilen: der naechste Versuch braucht weniger parallele Auftraege.
+        if is_out_of_memory_kill(&last_output) {
+            let cores = std::thread::available_parallelism()
+                .map(|value| value.get())
+                .unwrap_or(4) as u8;
+            let previous = config.jobs.unwrap_or(cores.max(2));
+            let next = (previous / 2).max(1);
+            if next < previous {
+                config.jobs = Some(next);
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[heal] the build was killed while compiling (out of memory) - retrying with {} parallel job(s)",
+                    next
+                )));
+                continue 'attempt;
+            }
+        }
 
         // Ein transienter Netzwerkfehler (HTTP 5xx, Timeout) ist kein Grund,
         // die Strategie zu wechseln. Die Abhängigkeitsquelle bleibt erhalten.
@@ -4085,6 +4110,10 @@ fn build_script_with_flags(
         "mkdir -p /work/cargo-target /work/cargo-home /work/ccache".to_string(),
         echo_line(&texts.log_setup(&target.package_manager)),
         format!("export GIT2PKG_LIBDIR={}", target_libdir(&target.family)),
+        match config.jobs {
+            Some(jobs) => format!("export GIT2PKG_JOBS={}", jobs),
+            None => "export GIT2PKG_JOBS=".to_string(),
+        },
         // Parallelitaet an den Speicher binden: viele C++-Uebersetzungen
         // brauchen je 1-2 GB. Auf einem 8-GB-Rechner fuehren 16 Auftraege
         // zum OOM-Kill, der wie ein Compilerfehler aussieht.
@@ -4113,7 +4142,8 @@ fn build_script_with_flags(
         .to_string(),
         r#"g2p_jobs() {
           local cpus mem jobs by_mem
-          cpus=$(nproc 2>/dev/null || echo 1)
+          if [ -n "${GIT2PKG_JOBS:-}" ]; then echo "$GIT2PKG_JOBS"; return 0; fi
+  cpus=$(nproc 2>/dev/null || echo 1)
           mem=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
           jobs=$cpus
           if [ "${mem:-0}" -ge 1024 ]; then
@@ -4601,6 +4631,7 @@ mod tests {
             newer_gxx: false,
             target_image: None,
             drop_cmake_config: None,
+            jobs: None,
             skip_deps: false,
             include_dirs: Vec::new(),
             workspace: None,
@@ -5848,6 +5879,14 @@ mod tests {
             BuildStrategy::DirectStagingFallback.next(true),
             BuildStrategy::Default
         );
+    }
+
+    #[test]
+    fn speicher_abbruch_wird_erkannt() {
+        assert!(is_out_of_memory_kill("[err] exit code 137"));
+        assert!(is_out_of_memory_kill("log\n[err] exit code 137\nmore"));
+        assert!(!is_out_of_memory_kill("[err] exit code 1"));
+        assert!(!is_out_of_memory_kill("all good"));
     }
 
     #[test]

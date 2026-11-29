@@ -529,6 +529,7 @@ impl Git2PkgApp {
             target_image: crate::core::distro::parse_target(self.target_image.trim())
                 .and_then(|(_, image)| image),
             drop_cmake_config: None,
+            jobs: None,
             distro: self.distro.clone(),
             engine: self.engine.clone(),
             output_dir: self.output_dir.clone(),
