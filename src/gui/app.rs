@@ -157,6 +157,54 @@ fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
 
 /// Effektive Zielfamilie: ein gewaehltes Release (`ubuntu:24.04`) bestimmt sie,
 /// auch wenn das Format-Dropdown noch auf "Automatisch" steht.
+/// Macht aus einem `sudo`-Befehl einen, der aus der GUI funktioniert.
+///
+/// Ein GUI-Prozess hat kein Terminal, deshalb kann `sudo` dort kein Passwort
+/// lesen. `pkexec` oeffnet den grafischen Polkit-Dialog; ohne Polkit bleibt nur
+/// der Hinweis, den Befehl selbst in einem Terminal auszufuehren.
+fn install_launcher_with(command: &str, pkexec: bool, terminal: Option<&str>) -> String {
+    let trimmed = command.trim_start();
+    let Some(rest) = trimmed.strip_prefix("sudo ") else {
+        return command.to_string();
+    };
+    if pkexec {
+        return format!("pkexec {rest}");
+    }
+    if let Some(terminal) = terminal {
+        // Im Terminal bleibt `sudo` erhalten - dort kann es nach dem Passwort fragen.
+        let quoted = trimmed.replace('\'', "'\\''");
+        return match terminal {
+            "gnome-terminal" => format!("gnome-terminal -- sh -c '{quoted}'"),
+            "xfce4-terminal" => format!("xfce4-terminal -e \"sh -c '{quoted}'\""),
+            _ => format!("{terminal} -e sh -c '{quoted}'"),
+        };
+    }
+    command.to_string()
+}
+
+fn command_available(name: &str) -> bool {
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {} >/dev/null 2>&1", name))
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Ermittelt den tatsaechlich auszufuehrenden Installationsbefehl.
+fn install_launcher(command: &str) -> String {
+    let terminal = [
+        "x-terminal-emulator",
+        "konsole",
+        "gnome-terminal",
+        "xfce4-terminal",
+    ]
+    .iter()
+    .find(|candidate| command_available(candidate))
+    .copied();
+    install_launcher_with(command, command_available("pkexec"), terminal)
+}
+
 fn effective_target_family(
     target: TargetDistro,
     target_image: &str,
@@ -1286,9 +1334,10 @@ impl eframe::App for Git2PkgApp {
                 if self.confirm_install {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(texts.confirm_heading());
-                        ui.monospace(&install_command);
+                        let effective = install_launcher(&install_command);
+                        ui.monospace(&effective);
                         if ui.button(texts.confirm_run()).clicked() {
-                            self.run_confirmed_install(install_command.clone());
+                            self.run_confirmed_install(effective.clone());
                         }
                         if ui.button(texts.cancel()).clicked() {
                             self.confirm_install = false;
@@ -2112,6 +2161,46 @@ fn log_line_color(line: &str, dark: bool) -> egui::Color32 {
         egui::Color32::from_gray(210)
     } else {
         egui::Color32::from_gray(35)
+    }
+}
+
+#[cfg(test)]
+mod install_launcher_tests {
+    use super::install_launcher_with;
+
+    #[test]
+    fn sudo_wird_zu_pkexec() {
+        assert_eq!(
+            install_launcher_with("sudo pacman -U /tmp/app.pkg.tar.zst", true, None),
+            "pkexec pacman -U /tmp/app.pkg.tar.zst"
+        );
+    }
+
+    #[test]
+    fn ohne_pkexec_im_terminal() {
+        let command =
+            install_launcher_with("sudo apt install /tmp/app.deb", false, Some("konsole"));
+        assert!(command.starts_with("konsole -e sh -c '"), "{command}");
+        assert!(
+            command.contains("sudo apt install /tmp/app.deb"),
+            "{command}"
+        );
+    }
+
+    #[test]
+    fn befehle_ohne_sudo_bleiben_unveraendert() {
+        assert_eq!(
+            install_launcher_with("echo hallo", true, Some("konsole")),
+            "echo hallo"
+        );
+    }
+
+    #[test]
+    fn ohne_hilfsmittel_bleibt_der_befehl() {
+        assert_eq!(
+            install_launcher_with("sudo pacman -U /tmp/x", false, None),
+            "sudo pacman -U /tmp/x"
+        );
     }
 }
 

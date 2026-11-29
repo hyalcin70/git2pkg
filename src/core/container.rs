@@ -4533,12 +4533,14 @@ fn install_command(config: &BuildConfig, artifacts: &[PathBuf]) -> String {
     let target = resolved_target_info(config);
     match (&config.target, &target.family) {
         (TargetFormat::StandaloneBinary, _) => format!("install -m755 {} ~/.local/bin/", file),
+        // Nicht-interaktiv: der Befehl laeuft auch unter pkexec, wo es kein
+        // Terminal gibt, das eine Rueckfrage beantworten koennte.
         (_, DistroFamily::Arch) | (_, DistroFamily::Unknown) => {
-            format!("sudo pacman -U {}", file)
+            format!("sudo pacman -U --noconfirm {}", file)
         }
-        (_, DistroFamily::Debian) => format!("sudo apt install {}", file),
-        (_, DistroFamily::Fedora) => format!("sudo dnf install {}", file),
-        (_, DistroFamily::Suse) => format!("sudo zypper install {}", file),
+        (_, DistroFamily::Debian) => format!("sudo apt install -y {}", file),
+        (_, DistroFamily::Fedora) => format!("sudo dnf install -y {}", file),
+        (_, DistroFamily::Suse) => format!("sudo zypper --non-interactive install {}", file),
     }
 }
 
@@ -6533,21 +6535,21 @@ mod tests {
                 &config(DistroFamily::Arch, TargetFormat::NativePackage),
                 &artifact
             ),
-            "sudo pacman -U /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
+            "sudo pacman -U --noconfirm /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
         );
         assert_eq!(
             install_command(
                 &config(DistroFamily::Debian, TargetFormat::NativePackage),
                 &artifact
             ),
-            "sudo apt install /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
+            "sudo apt install -y /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
         );
         assert_eq!(
             install_command(
                 &config(DistroFamily::Suse, TargetFormat::NativePackage),
                 &artifact
             ),
-            "sudo zypper install /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
+            "sudo zypper --non-interactive install /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
         );
     }
 
@@ -6558,19 +6560,19 @@ mod tests {
         cfg.target_distro = TargetDistro::Debian;
         assert_eq!(
             install_command(&cfg, &artifact),
-            "sudo apt install /tmp/dist/app_1.0.0_amd64.deb"
+            "sudo apt install -y /tmp/dist/app_1.0.0_amd64.deb"
         );
 
         let rpm = vec![PathBuf::from("/tmp/dist/app-1.0-1.x86_64.rpm")];
         cfg.target_distro = TargetDistro::Fedora;
         assert_eq!(
             install_command(&cfg, &rpm),
-            "sudo dnf install /tmp/dist/app-1.0-1.x86_64.rpm"
+            "sudo dnf install -y /tmp/dist/app-1.0-1.x86_64.rpm"
         );
         cfg.target_distro = TargetDistro::Suse;
         assert_eq!(
             install_command(&cfg, &rpm),
-            "sudo zypper install /tmp/dist/app-1.0-1.x86_64.rpm"
+            "sudo zypper --non-interactive install /tmp/dist/app-1.0-1.x86_64.rpm"
         );
     }
 
