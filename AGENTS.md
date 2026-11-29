@@ -158,6 +158,17 @@ or `grep -m1`. Probes that may legitimately find nothing - for example the
 `cpio` otherwise exit 2 and the log shows a false `[err] exit code 2` even
 though the check passed.
 
+**Asset staging:** the project's own `.desktop`, `.metainfo.xml`/`.appdata.xml`
+and `.mime.xml` files are installed, `.in` templates lose the suffix and
+`@VERSION@` is replaced from the project version. Icons are placed in the
+`hicolor/<W>x<H>` directory measured from the file; an image is never copied
+into a differently named size directory (a 1024x1024 icon in `128x128` is a
+wrong statement, not a fallback). A failed build also reads
+`*-err.log`/`CMakeFiles/CMakeError.log` of ExternalProject subprojects and
+`*_DIR-NOTFOUND` from their `CMakeCache.txt`, because the main log often ends
+at `Error 1` without the actual cause. The headless CLI writes the complete run
+to `builds/<id>/build.log` before the workspace is cleaned up.
+
 **Log language policy:** static UI text is localized in five languages
 (`src/gui/i18n.rs`), but live build logs are English technical diagnostics
 (`[learn]`, `[warn]`, `[strategy]`, `[retry]`, `[cmake]`, ...). Do not add new

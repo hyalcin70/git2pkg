@@ -34,6 +34,156 @@ const DEPS_FAILURE_MARKER: &str = "[deps] build failed";
 fn deps_fallback_needed(output: &str, skip_deps: bool) -> bool {
     !skip_deps && output.contains(DEPS_FAILURE_MARKER)
 }
+
+/// Letzte `max` Zeichen, ohne einen UTF-8-Zeichenanfang zu zerschneiden.
+fn tail_chars(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut start = text.len() - max;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+/// Sammelt `*-err.log` und `CMakeFiles/CMakeError.log` aus Unterprojekten.
+fn collect_error_logs(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+    if depth > 8 || files.len() >= 64 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if matches!(
+                name.as_str(),
+                ".git" | "target" | "node_modules" | "cargo-target" | "ccache"
+            ) {
+                continue;
+            }
+            collect_error_logs(&path, depth + 1, files);
+        } else if name.ends_with("-err.log") || name == "CMakeError.log" {
+            files.push(path);
+        }
+    }
+}
+
+/// Haengt die Fehlerprotokolle der Unterprojekte an die Ausgabe. Ein Fehler
+/// entsteht oft tief in einem ExternalProject; der Hauptlauf endet dann nur
+/// mit "Error 1", und dem Resolver fehlt die eigentliche Ursache.
+fn append_subproject_errors(work: &Path, output: &mut String) {
+    let mut files = Vec::new();
+    for root in [
+        "deps-build",
+        "src/build",
+        "src/deps",
+        "src/third_party",
+        "build",
+    ] {
+        collect_error_logs(&work.join(root), 0, &mut files);
+    }
+    files.sort();
+    files.truncate(12);
+    for file in files {
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        output.push_str("\n[subproject] ");
+        output.push_str(&file.display().to_string());
+        output.push('\n');
+        output.push_str(tail_chars(&text, 12_000));
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+    }
+}
+
+fn collect_cache_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+    if depth > 8 || files.len() >= 64 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if matches!(
+                name.as_str(),
+                ".git" | "target" | "node_modules" | "cargo-target" | "ccache"
+            ) {
+                continue;
+            }
+            collect_cache_files(&path, depth + 1, files);
+        } else if name == "CMakeCache.txt" {
+            files.push(path);
+        }
+    }
+}
+
+/// Liest `*_DIR-NOTFOUND` aus den CMake-Caches der Unterprojekte. Das ist eine
+/// verlaessliche Quelle fuer fehlende Pakete, auch wenn deren Fehlertext nur in
+/// einem Unterprojekt-Log steht. Include-/Library-Variablen des Projekts sind
+/// keine Paketnamen und bleiben aussen vor.
+fn subproject_missing_modules(work: &Path) -> Vec<String> {
+    let mut caches = Vec::new();
+    for root in [
+        "deps-build",
+        "src/build",
+        "src/deps",
+        "src/third_party",
+        "build",
+    ] {
+        collect_cache_files(&work.join(root), 0, &mut caches);
+    }
+    caches.sort();
+    caches.truncate(32);
+    let mut names: Vec<String> = Vec::new();
+    for cache in caches {
+        let Ok(text) = fs::read_to_string(&cache) else {
+            continue;
+        };
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.split(':').next().unwrap_or(key);
+            let Some(name) = key.strip_suffix("_DIR") else {
+                continue;
+            };
+            if name.is_empty()
+                || name.starts_with("CMAKE_")
+                || name.starts_with("PROJECT_")
+                || name.ends_with("_INCLUDE")
+                || name.ends_with("_LIBRARY")
+                || name.ends_with("_PREFIX")
+                || !value.trim().ends_with("-NOTFOUND")
+                || !valid_package_name(name)
+            {
+                continue;
+            }
+            if !names.iter().any(|seen| seen.eq_ignore_ascii_case(name)) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names.truncate(12);
+    names
+}
 const MAX_ATTEMPTS: u8 = 4;
 const INITIAL_HEAL_ROUNDS: u8 = 5;
 /// Ein Projekt mit eigenem `deps/`-Superbuild wird von diesem getragen. Ein
@@ -1374,16 +1524,28 @@ fn verify_dependency(
         }
         MissingDep::FinderBroken(_) => None,
         MissingDep::Library(lib) => {
-            let name = lib.trim_start_matches("lib").to_lowercase();
-            if !valid_package_name(&name) {
-                return None;
-            }
             // Der Linker braucht die unversionierte Entwicklungsdatei; eine
             // bereits installierte Laufzeitbibliothek (`libfoo.so.1`) genügt
-            // nicht.
+            // nicht. Die Schreibweise bleibt erhalten: `libOSMesa.so` und
+            // `libosmesa.so` sind auf Linux verschiedene Dateien.
+            let file = linker_library_file(lib)?;
             let command = format!(
                 "find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 4 -name {} -print -quit 2>/dev/null",
-                shell_quote(&format!("lib{}.so", name))
+                shell_quote(&file)
+            );
+            if let Some(found) = container
+                .exec(&command, tx)
+                .ok()
+                .and_then(|output| first_output_line(&output))
+            {
+                return Some(found);
+            }
+            // Manche Projekte melden den Namen in anderer Schreibweise als die
+            // Distribution ihn ablegt; dann genügt ein Treffer ohne Beachtung
+            // der Gross-/Kleinschreibung.
+            let command = format!(
+                "find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 4 -iname {} -print -quit 2>/dev/null",
+                shell_quote(&file)
             );
             container
                 .exec(&command, tx)
@@ -1391,6 +1553,25 @@ fn verify_dependency(
                 .and_then(|output| first_output_line(&output))
         }
     }
+}
+
+/// Dateiname, den der Linker für `-l<name>` erwartet. `OSMesa`,
+/// `libOSMesa.so` und `libOSMesa.so.8` meinen dieselbe Entwicklungsdatei
+/// `libOSMesa.so`; die Schreibweise darf dabei nicht verloren gehen.
+fn linker_library_file(lib: &str) -> Option<String> {
+    let base = lib.rsplit('/').next().unwrap_or(lib).trim();
+    if base.is_empty() {
+        return None;
+    }
+    let stem = base
+        .strip_suffix(".so")
+        .or_else(|| base.split_once(".so.").map(|(stem, _)| stem))
+        .unwrap_or(base)
+        .trim_start_matches("lib");
+    if stem.is_empty() || stem.len() > 64 || !valid_package_name(stem) {
+        return None;
+    }
+    Some(format!("lib{stem}.so"))
 }
 
 /// Wie `first_line`, ignoriert aber den Exit-Code: `find` liefert 1, sobald
@@ -2616,7 +2797,28 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
         }
 
-        let missing = analyze_output(&last_output);
+        // Ein Fehler im Unterprojekt steht nur in dessen Log; ohne diese
+        // Ergänzung sieht der Resolver nur "Error 1" im Hauptlauf.
+        if deps_failed {
+            append_subproject_errors(&work, &mut last_output);
+        }
+        let mut missing = analyze_output(&last_output);
+        if missing.is_empty() {
+            let cached = subproject_missing_modules(&work);
+            if !cached.is_empty() {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[heal] subproject CMake cache reports missing modules: {}",
+                    cached.join(", ")
+                )));
+                for name in cached {
+                    if !missing.iter().any(
+                        |dep| matches!(dep, MissingDep::CMakeModule(seen) if seen.eq_ignore_ascii_case(&name)),
+                    ) {
+                        missing.push(MissingDep::CMakeModule(name));
+                    }
+                }
+            }
+        }
         if missing.is_empty() {
             // Der Toolchain-Fix wurde gerade erst gelernt; das laufende Skript
             // kennt ihn noch nicht. Einmal mit rustup wiederholen, statt mit
@@ -4074,7 +4276,10 @@ const ASSET_STAGING_SCRIPT: &str = r#"
 find_repo_assets() {
   find . -maxdepth 4 -type f \
     \( -iname '*.svg' -o -iname '*.png' -o -iname '*.ico' -o -iname '*.xpm' \
-       -o -iname '*.desktop' -o -iname '*.desktop.in' \) \
+          -o -iname '*.desktop' -o -iname '*.desktop.in' \
+          -o -iname '*.metainfo.xml' -o -iname '*.metainfo.xml.in' \
+          -o -iname '*.appdata.xml' -o -iname '*.appdata.xml.in' \
+          -o -iname '*.mime.xml' -o -iname '*.mime.xml.in' \) \
     ! -path './.git/*' ! -path '*/.git/*' \
     ! -path './target/*' ! -path '*/target/*' \
     ! -path './cargo-target/*' ! -path '*/cargo-target/*' \
@@ -4107,6 +4312,21 @@ png_dimensions() {
   fi
   printf '%s' "$size"
 }
+# Legt eine Metainfo-/MIME-Datei ab. Eine `.in`-Vorlage wird ohne Endung
+# installiert; `@VERSION@` wird nur ersetzt, wenn es wirklich vorkommt.
+install_asset_file() {
+  local source="$1" target="$2" content
+  if grep -m1 -q '@VERSION@' "$source" 2>/dev/null; then
+    # Der Marker `x` erhaelt abschliessende Zeilenumbrueche der Vorlage.
+    content=$(cat "$source"; printf x)
+    content=${content%x}
+    printf '%s' "${content//@VERSION@/$PKG_VERSION}" > "$target"
+  else
+    cp "$source" "$target"
+  fi
+  chmod 0644 "$target" 2>/dev/null || true
+}
+
 install_icons() {
   local expected="$1" fallback="$2"
   local expected_lc fallback_lc
@@ -4164,14 +4384,13 @@ install_icons() {
         install -Dm644 "$best" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$expected.svg" 2>/dev/null || true
         ;;
       png)
+        # Die gemessene Groesse bestimmt den Ordner. Ein 1024er-Bild als
+        # 128x128 abzulegen waere eine falsche Angabe; lieber gar kein
+        # hicolor-Eintrag als ein falsch bezeichneter.
         dims=$(png_dimensions "$best")
         case "$dims" in
-          16x16|22x22|24x24|32x32|48x48|64x64|72x72|96x96|128x128|256x256|512x512)
+          [0-9]*x[0-9]*)
             install -Dm644 "$best" "$pkgdir/usr/share/icons/hicolor/$dims/apps/$expected.png" 2>/dev/null || true
-            ;;
-          *)
-            install -Dm644 "$best" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$expected.png" 2>/dev/null || true
-            install -Dm644 "$best" "$pkgdir/usr/share/icons/hicolor/128x128/apps/$expected.png" 2>/dev/null || true
             ;;
         esac
         install -Dm644 "$best" "$pkgdir/usr/share/pixmaps/$expected.png" 2>/dev/null || true
@@ -4211,6 +4430,24 @@ while IFS= read -r -d '' desktop; do
   [ -z "$icon" ] && icon="$name"
   install_icons "$icon" "$name"
 done < <(find_repo_assets | while IFS= read -r -d '' f; do case "$f" in *.desktop|*.desktop.in) printf '%s\0' "$f" ;; esac; done)
+# AppStream-Metainfo und MIME-Definitionen gehoeren in eigene Verzeichnisse.
+# Die Namen stammen aus dem Projekt; `.in`-Vorlagen verlieren die Endung.
+while IFS= read -r -d '' meta; do
+  base=$(basename "$meta")
+  case "$base" in
+    *.metainfo.xml.in) name="${base%.in}"; dir=usr/share/metainfo ;;
+    *.metainfo.xml) name="$base"; dir=usr/share/metainfo ;;
+    *.appdata.xml.in) name="${base%.in}"; dir=usr/share/metainfo ;;
+    *.appdata.xml) name="$base"; dir=usr/share/metainfo ;;
+    *.mime.xml.in) name="${base%.in}"; dir=usr/share/mime/packages ;;
+    *.mime.xml) name="$base"; dir=usr/share/mime/packages ;;
+    *) continue ;;
+  esac
+  target="$pkgdir/$dir/$name"
+  [ -e "$target" ] && continue
+  mkdir -p "$pkgdir/$dir"
+  install_asset_file "$meta" "$target"
+done < <(find_repo_assets | while IFS= read -r -d '' f; do case "$f" in *.metainfo.xml|*.metainfo.xml.in|*.appdata.xml|*.appdata.xml.in|*.mime.xml|*.mime.xml.in) printf '%s\0' "$f" ;; esac; done)
 # Kein Desktop-Eintrag erfinden: CLI-Werkzeuge haben in nativen Paketen
 # keinen, und ein geratener `Exec=`-Name hat schon Pakete als "ungueltig"
 # abgelehnt. Es wird nur gestagt, was das Projekt selbst mitbringt.
@@ -4229,10 +4466,11 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\\''"))
 }
 
-fn asset_staging_step(pkg_name: &str) -> String {
+fn asset_staging_step(pkg_name: &str, version: &str) -> String {
     format!(
-        "PKG_NAME={}\n{}",
+        "PKG_NAME={}\nPKG_VERSION={}\n{}",
         shell_quote(pkg_name),
+        shell_quote(version),
         ASSET_STAGING_SCRIPT
     )
 }
@@ -4505,7 +4743,7 @@ fn build_script_with_flags(
         &identity.name,
         strategy == BuildStrategy::RepoScript,
     );
-    let asset_step = asset_staging_step(&identity.name);
+    let asset_step = asset_staging_step(&identity.name, &identity.version);
     let pkg_ctx = crate::core::packaging::PackageContext {
         name: &identity.name,
         version: &identity.version,
@@ -4995,6 +5233,62 @@ mod tests {
     }
 
     #[test]
+    fn unterprojekt_diagnose_liest_cache_und_fehlerlog() {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-subproject-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let stamp = root.join("deps-build/dep_X-prefix/src/dep_X-stamp");
+        fs::create_dir_all(&stamp).unwrap();
+        fs::write(
+            root.join("deps-build/CMakeCache.txt"),
+            "ECM_DIR:PATH=ECM_DIR-NOTFOUND\n\
+             WaylandProtocols_DIR:PATH=WaylandProtocols_DIR-NOTFOUND\n\
+             GTK2_GTKCTL_INCLUDE_DIR:PATH=GTK2_GTKCTL_INCLUDE_DIR-NOTFOUND\n\
+             CMAKE_PREFIX_PATH:STRING=\n",
+        )
+        .unwrap();
+        fs::write(
+            stamp.join("dep_X-configure-err.log"),
+            "CMake Error: Could not find a package configuration file provided by \"ECM\"\n",
+        )
+        .unwrap();
+
+        let modules = subproject_missing_modules(&root);
+        assert_eq!(modules, vec!["ECM", "WaylandProtocols"]);
+
+        let mut output = String::new();
+        append_subproject_errors(&root, &mut output);
+        assert!(output.contains("[subproject]"), "{output}");
+        assert!(output.contains("package configuration file"), "{output}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn linkername_behaelt_die_schreibweise_der_bibliothek() {
+        assert_eq!(
+            linker_library_file("OSMesa").as_deref(),
+            Some("libOSMesa.so")
+        );
+        assert_eq!(
+            linker_library_file("libOSMesa.so").as_deref(),
+            Some("libOSMesa.so")
+        );
+        assert_eq!(
+            linker_library_file("libOSMesa.so.8").as_deref(),
+            Some("libOSMesa.so")
+        );
+        assert_eq!(linker_library_file("ssl").as_deref(), Some("libssl.so"));
+        assert_eq!(linker_library_file("").as_deref(), None);
+        assert_eq!(linker_library_file("lib").as_deref(), None);
+    }
+
+    #[test]
     fn version_wird_fuer_alle_paketformate_saniert() {
         let cases = [
             ("v1.2.3", "1.2.3"),
@@ -5017,7 +5311,7 @@ mod tests {
 
     #[test]
     fn asset_staging_findet_desktop_dateien_in_unterordnern() {
-        let script = asset_staging_step("example-app");
+        let script = asset_staging_step("example-app", "1.2.3");
         assert!(script.contains("PKG_NAME='example-app'"));
         assert!(!script.contains(":-package"));
         assert!(script.contains("-maxdepth 4"));
@@ -5437,7 +5731,7 @@ mod tests {
             "pkgdir='{}'; cd '{}'; {}",
             out.display(),
             repo.display(),
-            asset_staging_step("example-app")
+            asset_staging_step("example-app", "1.2.3")
         );
         let status = std::process::Command::new("bash")
             .arg("-c")
@@ -5477,6 +5771,82 @@ mod tests {
     }
 
     #[test]
+    fn asset_staging_legt_metainfo_und_mime_ab() {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-appstream-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let repo = root.join("repo");
+        let out = root.join("out");
+        fs::create_dir_all(repo.join("assets/platforms/linux")).unwrap();
+        fs::create_dir_all(repo.join("packaging")).unwrap();
+        fs::write(
+            repo.join("packaging/sample-tool.desktop"),
+            "[Desktop Entry]\nName=Sample Tool\nExec=sample-tool\nIcon=sample-tool\nType=Application\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("assets/platforms/linux/io.example.sample.metainfo.xml.in"),
+            "<component>\n  <release version=\"@VERSION@\"/>\n</component>\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("assets/platforms/linux/io.example.sample.mime.xml"),
+            "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\"/>\n",
+        )
+        .unwrap();
+
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&1024u32.to_be_bytes());
+        png.extend_from_slice(&1024u32.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        fs::write(repo.join("assets/app_icon.png"), png).unwrap();
+
+        let command = format!(
+            "pkgdir='{}'; cd '{}'; {}",
+            out.display(),
+            repo.display(),
+            asset_staging_step("sample-tool", "1.2.3")
+        );
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&command)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let metainfo = out.join("usr/share/metainfo/io.example.sample.metainfo.xml");
+        assert!(metainfo.is_file(), "Metainfo wurde nicht abgelegt");
+        assert_eq!(
+            fs::read_to_string(&metainfo).unwrap(),
+            "<component>\n  <release version=\"1.2.3\"/>\n</component>\n"
+        );
+        assert!(out
+            .join("usr/share/mime/packages/io.example.sample.mime.xml")
+            .is_file());
+        assert!(
+            out.join("usr/share/icons/hicolor/1024x1024/apps/sample-tool.png")
+                .is_file(),
+            "gemessene 1024x1024 muss im passenden Ordner liegen"
+        );
+        assert!(
+            !out.join("usr/share/icons/hicolor/128x128/apps/sample-tool.png")
+                .exists(),
+            "ein 1024er-Bild darf nicht als 128x128 bezeichnet werden"
+        );
+        assert!(!out
+            .join("usr/share/icons/hicolor/256x256/apps/sample-tool.png")
+            .exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn projekt_metadaten_werden_aus_manifesten_gelesen() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-metadata-{}-{}",
@@ -5509,7 +5879,7 @@ mod tests {
 
     #[test]
     fn asset_staging_legt_docs_und_lizenzen_ab() {
-        let script = asset_staging_step("example-app");
+        let script = asset_staging_step("example-app", "1.2.3");
         assert!(script.contains("usr/share/licenses/$PKG_NAME"));
         assert!(script.contains("THIRD-PARTY*"));
         assert!(script.contains("README.*"));
@@ -5555,7 +5925,7 @@ mod tests {
             "pkgdir='{}'; cd '{}'; {}",
             out.display(),
             repo.display(),
-            asset_staging_step("sample-tool")
+            asset_staging_step("sample-tool", "1.2.3")
         );
         let status = std::process::Command::new("bash")
             .arg("-c")
@@ -5602,7 +5972,7 @@ mod tests {
             "pkgdir='{}'; cd '{}'; {}",
             out.display(),
             repo.display(),
-            asset_staging_step("sample-tool")
+            asset_staging_step("sample-tool", "1.2.3")
         );
         let status = std::process::Command::new("bash")
             .arg("-c")
@@ -5619,7 +5989,7 @@ mod tests {
                 .exists(),
             "Desktop-Eintrag darf nicht erfunden werden"
         );
-        let script = asset_staging_step("sample-tool");
+        let script = asset_staging_step("sample-tool", "1.2.3");
         assert!(!script.contains("Exec=$PKG_NAME"));
         // Mitgelieferte Dateien werden weiterhin gestagt.
         let _ = fs::metadata(repo.join("assets/app_icon.png"))
@@ -6652,7 +7022,7 @@ mod tests {
                 "Install-Schritt für {system:?} legt usr/bin nicht an"
             );
         }
-        let assets = asset_staging_step("example-app");
+        let assets = asset_staging_step("example-app", "1.2.3");
         assert!(!assets.contains("mkdir -p \"$pkgdir/usr/share/icons/hicolor"));
     }
 
