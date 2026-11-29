@@ -2857,6 +2857,13 @@ fn cmake_prefix_flag_function() -> String {
     r#"g2p_cmake_prefix_add() {
   local dir="$1"
   [ -d "$dir" ] || return 0
+  # Nur echte Prefixe: ein Verzeichnis, das lediglich ein Unterprefix enthaelt
+  # (etwa destdir/usr mit nur usr/local), wuerde Pfade wie
+  # ${CMAKE_PREFIX_PATH}/lib/... auf nicht existierende Orte zeigen lassen.
+  if [ ! -d "$dir/lib" ] && [ ! -d "$dir/lib64" ] && [ ! -d "$dir/include" ] \
+     && [ ! -d "$dir/share/cmake" ] && [ ! -d "$dir/lib/cmake" ]; then
+    return 0
+  fi
   case ";$out;" in *";$dir;"*) return 0 ;; esac
   if [ -z "$out" ]; then
     out="-DCMAKE_PREFIX_PATH=$dir"
@@ -5505,6 +5512,8 @@ mod tests {
         assert!(script.contains("find /work -maxdepth 5"), "{script}");
         assert!(script.contains("-name destdir"), "{script}");
         assert!(script.contains("g2p_cmake_prefix_add"), "{script}");
+        // Ein Verzeichnis ohne lib/include ist kein Prefix (destdir/usr).
+        assert!(script.contains("! -d \"$dir/lib\""), "{script}");
 
         // Ein Superbuild mit DESTDIR meint damit die Container-Wurzel; nur so
         // loesen die erzeugten CMake-Dateien ihre absoluten Pfade auf.
