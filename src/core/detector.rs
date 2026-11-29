@@ -445,10 +445,11 @@ pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
 /// per `find_package` verlangt, ist dagegen sofort bekannt.
 pub fn declared_cmake_packages(root: &Path, package_manager: &str) -> Vec<String> {
     const MAX_PACKAGES: usize = 20;
-    let mut files = vec![root.join("CMakeLists.txt")];
-    for extra in ["src/CMakeLists.txt", "cmake/CMakeLists.txt"] {
-        files.push(root.join(extra));
-    }
+    // Auch verschachtelte CMakeLists lesen: grosse Projekte deklarieren ihre
+    // Abhaengigkeiten oft erst in Unterverzeichnissen (src/<modul>/...).
+    // Bau- und Fremdverzeichnisse bleiben aussen vor.
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_cmake_files(root, 0, &mut files);
     let mut packages: Vec<String> = Vec::new();
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -489,6 +490,52 @@ pub fn declared_cmake_packages(root: &Path, package_manager: &str) -> Vec<String
         }
     }
     packages
+}
+
+/// Sammelt CMakeLists.txt und *.cmake bis zu einer begrenzten Tiefe.
+fn collect_cmake_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
+    const MAX_DEPTH: usize = 3;
+    const MAX_FILES: usize = 120;
+    if depth > MAX_DEPTH || files.len() >= MAX_FILES {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            if matches!(
+                name.as_str(),
+                "build"
+                    | "deps-build"
+                    | "deps"
+                    | "third_party"
+                    | "node_modules"
+                    | "target"
+                    | "test"
+                    | "tests"
+                    | "docs"
+                    | "doc"
+                    | "examples"
+                    | "example"
+            ) {
+                continue;
+            }
+            collect_cmake_files(&path, depth + 1, files);
+        } else if name == "cmakelists.txt" || name.ends_with(".cmake") {
+            files.push(path);
+            if files.len() >= MAX_FILES {
+                return;
+            }
+        }
+    }
 }
 
 pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
@@ -709,6 +756,22 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deklarierte_pakete_aus_unterverzeichnissen() {
+        let root = std::env::temp_dir().join(format!("g2p-decl2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src/libslic3r")).unwrap();
+        std::fs::write(root.join("CMakeLists.txt"), "project(x)\n").unwrap();
+        std::fs::write(
+            root.join("src/libslic3r/CMakeLists.txt"),
+            "find_package(CGAL REQUIRED)\n",
+        )
+        .unwrap();
+        let packages = declared_cmake_packages(&root, "pacman");
+        assert!(packages.contains(&"cgal".to_string()), "{packages:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn deklarierte_cmake_pakete_werden_uebersetzt() {
