@@ -174,7 +174,7 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
         let Some(value) = line.trim().strip_prefix("Exec=") else {
             continue;
         };
-        // Eintraege wie `Exec=/bin/sh -c "$SHELL -i -c scrcpy"` nennen das
+        // Eintraege wie `Exec=/bin/sh -c "$SHELL -i -c example-app"` nennen das
         // eigentliche Programm erst hinter der Shell. Deshalb wird der erste
         // plausible Programmtoken gesucht, nicht nur der erste Token.
         let mut found: Option<String> = None;
@@ -377,11 +377,11 @@ mod exec_tests {
 
     #[test]
     fn exec_hinter_shell_wird_erkannt() {
-        let text = "Name=scrcpy\nExec=/bin/sh -c \"\\$SHELL -i -c scrcpy\"\n";
-        assert_eq!(desktop_exec_names(text), vec!["scrcpy".to_string()]);
+        let text = "Name=example-app\nExec=/bin/sh -c \"\\$SHELL -i -c example-app\"\n";
+        assert_eq!(desktop_exec_names(text), vec!["example-app".to_string()]);
 
-        let console = "Exec=/bin/sh -c \"\\$SHELL -i -c 'scrcpy --pause-on-exit=if-error'\"\n";
-        assert_eq!(desktop_exec_names(console), vec!["scrcpy".to_string()]);
+        let console = "Exec=/bin/sh -c \"\\$SHELL -i -c 'example-app --pause-on-exit=if-error'\"\n";
+        assert_eq!(desktop_exec_names(console), vec!["example-app".to_string()]);
     }
 
     #[test]
@@ -484,8 +484,8 @@ mod tests {
     #[test]
     fn desktop_exec_namen_werden_geparst() {
         assert_eq!(
-            desktop_exec_names("Exec=orcaslicer %U\nTryExec=orcaslicer\n"),
-            vec!["orcaslicer"]
+            desktop_exec_names("Exec=sample-tool %U\nTryExec=sample-tool\n"),
+            vec!["sample-tool"]
         );
         assert_eq!(
             desktop_exec_names("Exec=/usr/bin/app --flag\nExec=env FOO=bar other\n"),
@@ -502,12 +502,16 @@ mod tests {
     #[test]
     fn paket_mit_desktop_eintrag_ohne_binary_wird_erkannt() {
         let wrong = "-rwxr-xr-x 0 0 4096 usr/bin/uv\n\
--rw-r--r-- 0 0 120 usr/share/applications/orcaslicer.desktop\n";
-        assert!(desktop_binary_missing(wrong, "pkg", "Exec=orcaslicer\n"));
+-rw-r--r-- 0 0 120 usr/share/applications/sample-tool.desktop\n";
+        assert!(desktop_binary_missing(wrong, "pkg", "Exec=sample-tool\n"));
 
-        let correct = "-rwxr-xr-x 0 0 4096 usr/bin/orcaslicer\n\
--rw-r--r-- 0 0 120 usr/share/applications/orcaslicer.desktop\n";
-        assert!(!desktop_binary_missing(correct, "pkg", "Exec=orcaslicer\n"));
+        let correct = "-rwxr-xr-x 0 0 4096 usr/bin/sample-tool\n\
+-rw-r--r-- 0 0 120 usr/share/applications/sample-tool.desktop\n";
+        assert!(!desktop_binary_missing(
+            correct,
+            "pkg",
+            "Exec=sample-tool\n"
+        ));
 
         assert!(!desktop_binary_missing("usr/bin/uv\n", "pkg", ""));
     }
