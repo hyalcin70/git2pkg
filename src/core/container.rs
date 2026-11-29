@@ -3753,6 +3753,57 @@ fn git_version(src: &Path) -> Option<String> {
     git(&["tag", "--sort=-v:refname"]).and_then(|tags| pick_version_tag(&tags))
 }
 
+/// Haengt an eine Version den Stand hinter dem letzten Tag: `.r<count>.g<hash>`.
+/// `git describe --long` liefert `v0.52.0-1249-g3758ded`.
+fn snapshot_suffix(describe: &str) -> Option<String> {
+    let (left, hash) = describe.rsplit_once("-g")?;
+    let (_, count) = left.rsplit_once('-')?;
+    if count.is_empty()
+        || !count.chars().all(|c| c.is_ascii_digit())
+        || hash.is_empty()
+        || !hash.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(format!(".r{count}.g{hash}"))
+}
+
+/// Kennzeichnet einen Stand, der nicht genau auf einem Tag liegt. Ein Paket
+/// `0.52.0` aus einem 1249 Commits entfernten `main` waere sonst nicht vom
+/// echten Release zu unterscheiden.
+fn snapshot_version(src: &Path, base: String) -> String {
+    if src.as_os_str().is_empty() {
+        return base;
+    }
+    let git = |args: &[&str]| -> Option<String> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(src)
+            .args(args)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!text.is_empty()).then_some(text)
+    };
+    // HEAD genau auf einem Tag: die Manifest-Version ist die Release-Version.
+    if git(&["describe", "--tags", "--exact-match", "HEAD"]).is_some() {
+        return base;
+    }
+    if let Some(described) = git(&["describe", "--tags", "--long", "--abbrev=7", "HEAD"]) {
+        if let Some(suffix) = snapshot_suffix(&described) {
+            return format!("{base}{suffix}");
+        }
+    }
+    // Shallow-Clone ohne erreichbaren Tag: wenigstens den Commit nennen.
+    if let Some(hash) = git(&["rev-parse", "--short=7", "HEAD"]) {
+        return format!("{base}.g{hash}");
+    }
+    base
+}
+
 /// Waehlt aus der Tag-Liste die plausibelste Projektversion.
 ///
 /// Kriterien in dieser Reihenfolge: hoehere Versionsnummer (damit gewinnt
@@ -4117,6 +4168,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
     }
     .map(|raw| version_slug(&raw))
     .unwrap_or_else(|| "0.1.0".to_string());
+    let version = snapshot_version(src, version);
 
     let cargo = if src.as_os_str().is_empty() {
         None
@@ -4404,18 +4456,28 @@ png_dimensions() {
   printf '%s' "$size"
 }
 # Legt eine Metainfo-/MIME-Datei ab. Eine `.in`-Vorlage wird ohne Endung
-# installiert; `@VERSION@` wird nur ersetzt, wenn es wirklich vorkommt.
+# installiert; bekannte Platzhalter werden ersetzt, unbekannte sichtbar gemeldet.
 install_asset_file() {
-  local source="$1" target="$2" content
-  if grep -m1 -q '@VERSION@' "$source" 2>/dev/null; then
+  local source="$1" target="$2" content unresolved placeholder
+  if grep -m1 -qE '@[A-Z0-9_]+@' "$source" 2>/dev/null; then
     # Der Marker `x` erhaelt abschliessende Zeilenumbrueche der Vorlage.
     content=$(cat "$source"; printf x)
     content=${content%x}
-    printf '%s' "${content//@VERSION@/$PKG_VERSION}" > "$target"
+    content=${content//@VERSION@/$PKG_VERSION}
+    content=${content//@DATE@/$PKG_DATE}
+    printf '%s' "$content" > "$target"
   else
     cp "$source" "$target"
   fi
   chmod 0644 "$target" 2>/dev/null || true
+  unresolved=$(grep -oE '@[A-Z0-9_]+@' "$target" 2>/dev/null | sort -u || true)
+  if [ -n "$unresolved" ]; then
+    while IFS= read -r placeholder; do
+      if [ -n "$placeholder" ]; then
+        echo "[warn] unresolved placeholder $placeholder in $target" >&2
+      fi
+    done <<< "$unresolved"
+  fi
 }
 
 install_icons() {
@@ -4559,7 +4621,7 @@ fn shell_quote(value: &str) -> String {
 
 fn asset_staging_step(pkg_name: &str, version: &str) -> String {
     format!(
-        "PKG_NAME={}\nPKG_VERSION={}\n{}",
+        "PKG_NAME={}\nPKG_VERSION={}\nPKG_DATE=$(date +%F)\n{}",
         shell_quote(pkg_name),
         shell_quote(version),
         ASSET_STAGING_SCRIPT
@@ -5380,6 +5442,49 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_version_zaehlt_commits_seit_dem_tag() {
+        assert_eq!(
+            snapshot_suffix("v0.52.0-1249-g3758ded").as_deref(),
+            Some(".r1249.g3758ded")
+        );
+        assert_eq!(snapshot_suffix("v0.52.0"), None);
+        assert_eq!(snapshot_suffix("v0.52.0-abc-g3758ded"), None);
+
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-snapshot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(git(&["init", "-q"]));
+        assert!(git(&["config", "user.email", "test@example.invalid"]));
+        assert!(git(&["config", "user.name", "Test"]));
+        fs::write(dir.join("file.txt"), "one\n").unwrap();
+        assert!(git(&["add", "file.txt"]));
+        assert!(git(&["commit", "-qm", "one"]));
+        assert!(git(&["tag", "v1.0.0"]));
+        assert_eq!(snapshot_version(&dir, "1.0.0".to_string()), "1.0.0");
+
+        fs::write(dir.join("file.txt"), "two\n").unwrap();
+        assert!(git(&["commit", "-qam", "two"]));
+        let snapshot = snapshot_version(&dir, "1.0.0".to_string());
+        assert!(snapshot.starts_with("1.0.0.r1.g"), "{snapshot}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn version_wird_fuer_alle_paketformate_saniert() {
         let cases = [
             ("v1.2.3", "1.2.3"),
@@ -5882,7 +5987,7 @@ mod tests {
         .unwrap();
         fs::write(
             repo.join("assets/platforms/linux/io.example.sample.metainfo.xml.in"),
-            "<component>\n  <release version=\"@VERSION@\"/>\n</component>\n",
+            "<component>\n  <release version=\"@VERSION@\" date=\"@DATE@\"/>\n  <name>@UNKNOWN@</name>\n</component>\n",
         )
         .unwrap();
         fs::write(
@@ -5905,19 +6010,26 @@ mod tests {
             repo.display(),
             asset_staging_step("sample-tool", "1.2.3")
         );
-        let status = std::process::Command::new("bash")
+        let result = std::process::Command::new("bash")
             .arg("-c")
             .arg(&command)
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(result.status.success());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains("[warn] unresolved placeholder @UNKNOWN@"),
+            "{stderr}"
+        );
 
         let metainfo = out.join("usr/share/metainfo/io.example.sample.metainfo.xml");
         assert!(metainfo.is_file(), "Metainfo wurde nicht abgelegt");
-        assert_eq!(
-            fs::read_to_string(&metainfo).unwrap(),
-            "<component>\n  <release version=\"1.2.3\"/>\n</component>\n"
-        );
+        let content = fs::read_to_string(&metainfo).unwrap();
+        assert!(content.contains("version=\"1.2.3\""), "{content}");
+        assert!(!content.contains("@VERSION@"), "{content}");
+        assert!(!content.contains("@DATE@"), "{content}");
+        assert!(content.contains("@UNKNOWN@"), "{content}");
+        assert!(content.contains("date=\"20"), "{content}");
         assert!(out
             .join("usr/share/mime/packages/io.example.sample.mime.xml")
             .is_file());

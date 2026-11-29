@@ -160,7 +160,8 @@ though the check passed.
 
 **Asset staging:** the project's own `.desktop`, `.metainfo.xml`/`.appdata.xml`
 and `.mime.xml` files are installed, `.in` templates lose the suffix and
-`@VERSION@` is replaced from the project version. Icons are placed in the
+`@VERSION@` and `@DATE@` are replaced from the project version and the build
+date; any remaining `@NAME@` placeholder is reported as a warning. Icons are placed in the
 `hicolor/<W>x<H>` directory measured from the file; an image is never copied
 into a differently named size directory (a 1024x1024 icon in `128x128` is a
 wrong statement, not a fallback). A failed build also reads
@@ -239,7 +240,10 @@ generated spec when the native run fails. Project versions are read from Cargo, 
 `pyproject.toml`, `AC_INIT`/`PACKAGE_VERSION`, then Git tags. The clone is
 shallow, so tags are fetched separately (`git fetch --tags --depth=1`); a tag
 directly at `HEAD` wins, otherwise the newest version tag is used (stable
-releases before alpha/beta/rc). Untagged checkouts fall back to `0.1.0`.
+releases before alpha/beta/rc). If `HEAD` is not exactly at a tag, the version
+gets a snapshot suffix (`.r<commits>.g<hash>`, or `.g<hash>` when the shallow
+history cannot count), so an untagged `main` is never mistaken for the release.
+Untagged checkouts without a manifest fall back to `0.1.0`.
 Prerelease versions must sort *below* the final release in every package
 format, otherwise the later final version counts as a downgrade: Debian and
 RPM use the tilde (`0.2.0~alpha.39`), Arch appends the marker without a
