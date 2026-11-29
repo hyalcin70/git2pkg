@@ -1576,6 +1576,26 @@ fn resolve_dependency(
     let texts = Texts::new(config.language);
     let term = dep.search_term();
 
+    // 0. Kuratierte Tabelle: allgemeines Bibliothekswissen. Sie muss vor dem
+    //    Dateitreffer stehen, denn ein Treffer wie `libecm-dev` heisst nur
+    //    zufaellig wie das gesuchte Modul ECM (das ist `extra-cmake-modules`).
+    if let Some(package) = crate::core::resolver::distro_package_name(&term, manager) {
+        if let Some(result) = try_candidate(
+            config,
+            container,
+            dep,
+            family,
+            package,
+            mappings,
+            failed_candidates,
+            db_synced,
+            tx,
+            &texts,
+        ) {
+            return Some(result);
+        }
+    }
+
     // 1. Gelernte, verifizierte Zuordnung.
     if let Some(learning) = mappings.lookup_dependency(family, dep) {
         if let Some(result) = try_candidate(
