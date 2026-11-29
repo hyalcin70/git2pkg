@@ -94,7 +94,39 @@ pub fn should_penalize_mapping(dep: &MissingDep) -> bool {
 /// projekt- oder anwendungsspezifische Sonderbehandlung: Jeder Eintrag gilt
 /// für alle Projekte, die diese Bibliothek verwenden. Unbekannte Namen fallen
 /// auf den Namen selbst zurück und werden anschließend verifiziert.
+/// Verteilt die Konfigurationstabelle `family:Modul` einmalig und
+/// kleingeschrieben. Sie ist die gemeinsame Quelle; die `match`-Liste weiter
+/// unten bleibt nur als Rueckfall fuer Namen, die dort noch fehlen.
+fn mapping_table() -> &'static std::collections::HashMap<String, String> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let raw: std::collections::HashMap<String, String> =
+            serde_json::from_str(DEFAULT_MAPPINGS).unwrap_or_default();
+        raw.into_iter()
+            .map(|(key, value)| (key.to_ascii_lowercase(), value))
+            .collect()
+    })
+}
+
+/// Familienkuerzel aus dem Paketmanager-Namen.
+fn family_key_for_manager(package_manager: &str) -> Option<&'static str> {
+    match package_manager {
+        "pacman" => Some("arch"),
+        "apt" => Some("debian"),
+        "dnf" => Some("fedora"),
+        "zypper" => Some("suse"),
+        _ => None,
+    }
+}
+
 pub fn distro_package_name(name: &str, package_manager: &str) -> Option<&'static str> {
+    if let Some(family) = family_key_for_manager(package_manager) {
+        let key = format!("{}:{}", family, name.to_ascii_lowercase());
+        if let Some(package) = mapping_table().get(&key) {
+            return Some(package.as_str());
+        }
+    }
     match (package_manager, name.to_ascii_lowercase().as_str()) {
         ("pacman", "boost") | ("pacman", "boost_include_dir") => Some("boost"),
         ("pacman", "glew") => Some("glew"),
@@ -2840,6 +2872,26 @@ mod tests {
             MissingDep::CMakeModule("Eigen3Config".into()).search_term(),
             "eigen3"
         );
+    }
+
+    #[test]
+    fn konfigurationstabelle_ist_die_gemeinsame_quelle() {
+        // Die JSON-Tabelle gilt fuer alle Familien; die eingebaute Liste ist
+        // nur Rueckfall. Ein Eintrag muss also ohne Fallback gefunden werden.
+        for (module, manager, expected) in [
+            ("TBB", "pacman", "tbb"),
+            ("TBB", "apt", "libtbb-dev"),
+            ("OpenVDB", "dnf", "openvdb-devel"),
+            ("CGAL", "zypper", "cgal-devel"),
+            ("GLEW", "pacman", "glew"),
+            ("Boost", "apt", "libboost-all-dev"),
+        ] {
+            assert_eq!(
+                distro_package_name(module, manager),
+                Some(expected),
+                "{module} via {manager}"
+            );
+        }
     }
 
     #[test]
