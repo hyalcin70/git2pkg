@@ -289,4 +289,4 @@ Mono incluidas en `assets/` están bajo la SIL Open Font License 1.1.
 
 <a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode con DeepSeek V4.1 Flash 1017" height="28"></a>
 
-Un agradecimiento especial a [OpenCode](https://opencode.ai) con el modelo **DeepSeek V4.1 Flash 1017**, que ayudó como herramienta de desarrollo local durante la creación de `git2pkg` (mientras que `git2pkg` en sí funciona de forma 100 % determinista y sin dependencias de IA).
+Un agradecimiento especial a [OpenCode](https://opencode.ai) con el modelo **DeepSeek V4.1 Flash 1017**, que ayudó como herramienta de desarrollo local durante la creación de `git2pkg`.
