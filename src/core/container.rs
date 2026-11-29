@@ -1088,6 +1088,63 @@ pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
     }
 }
 
+/// Varianten eines Paketnamens fuer eine Distribution. `webkit2gtk-4.1` heisst
+/// auf Debian `libwebkit2gtk-4.1-dev`, auf Fedora `webkit2gtk-4.1-devel`.
+/// Die Reihenfolge ist die wahrscheinlichste zuerst.
+fn package_variants(package: &str, package_manager: &str) -> Vec<String> {
+    let base = package.trim();
+    if base.is_empty() {
+        return Vec::new();
+    }
+    let mut names: Vec<String> = Vec::new();
+    let mut push = |name: String| {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    };
+    match package_manager {
+        "apt" => {
+            push(format!("lib{base}-dev"));
+            push(format!("{base}-dev"));
+            push(format!("lib{base}"));
+        }
+        "dnf" | "zypper" => {
+            push(format!("{base}-devel"));
+            push(format!("lib{base}-devel"));
+            push(format!("lib{base}"));
+            push(format!("{base}-dev"));
+        }
+        // Arch benennt Pakete wie die Bibliothek; nichts zu ergaenzen.
+        _ => {}
+    }
+    push(base.to_string());
+    names
+}
+
+/// Ist das Paket in den Repositories der Ziel-Distribution vorhanden?
+fn package_available(
+    container: &BuildContainer,
+    package_manager: &str,
+    package: &str,
+    tx: &Sender<BuildEvent>,
+) -> bool {
+    if !valid_package_name(package) {
+        return false;
+    }
+    let name = shell_quote(package);
+    let command = match package_manager {
+        "pacman" => format!("pacman -Si {} >/dev/null 2>&1", name),
+        "apt" => format!("apt-cache show {} >/dev/null 2>&1", name),
+        "dnf" => format!("dnf -q info {} >/dev/null 2>&1", name),
+        "zypper" => format!("zypper --non-interactive info {} >/dev/null 2>&1", name),
+        _ => return false,
+    };
+    container
+        .exec(&command, tx)
+        .map(|out| out.success)
+        .unwrap_or(false)
+}
+
 /// Installiert einen Kandidaten und prüft anschließend, ob er die fehlende
 /// Abhängigkeit wirklich bereitstellt. Nur dann gilt er als Lösung.
 #[allow(clippy::too_many_arguments)]
@@ -1103,12 +1160,27 @@ fn try_candidate(
     tx: &Sender<BuildEvent>,
     texts: &Texts,
 ) -> Option<(String, String)> {
-    let package = sanitize_package(candidate);
+    let mut package = sanitize_package(candidate);
     if package.is_empty()
         || failed_candidates.contains(&package)
         || mappings.is_negative(family, &package)
     {
         return None;
+    }
+    // Der Name muss nicht der Paketname der Distribution sein: pkg-config
+    // spricht von `webkit2gtk-4.1`, Debian nennt es `libwebkit2gtk-4.1-dev`.
+    let manager = resolved_target_info(config).package_manager;
+    if !package_available(container, &manager, &package, tx) {
+        for variant in package_variants(&package, &manager) {
+            if variant != package && package_available(container, &manager, &variant, tx) {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[pkg] '{}' is not known here - using '{}'",
+                    package, variant
+                )));
+                package = variant;
+                break;
+            }
+        }
     }
     // Vor der Installation prüfen: Ist das Artefakt bereits vorhanden, kann
     // kein Paket etwas reparieren. Das verhindert falsche Learnings, wenn eine
@@ -5953,6 +6025,25 @@ mod tests {
                 "archlinux:2026.01"
             )
         );
+    }
+
+    #[test]
+    fn paketnamen_varianten_je_distribution() {
+        let debian = package_variants("webkit2gtk-4.1", "apt");
+        assert_eq!(
+            debian.first().map(String::as_str),
+            Some("libwebkit2gtk-4.1-dev")
+        );
+        assert!(debian.contains(&"webkit2gtk-4.1".to_string()));
+        let fedora = package_variants("webkit2gtk-4.1", "dnf");
+        assert_eq!(
+            fedora.first().map(String::as_str),
+            Some("webkit2gtk-4.1-devel")
+        );
+        let arch = package_variants("webkit2gtk-4.1", "pacman");
+        assert_eq!(arch.first().map(String::as_str), Some("webkit2gtk-4.1"));
+        // Keine Duplikate, leerer Name ergibt nichts.
+        assert!(package_variants("", "apt").is_empty());
     }
 
     #[test]
