@@ -1,7 +1,8 @@
 //! Headless-Modus: `git2pkg --cli <url> [--format=package|binary] [--target=auto|arch|debian|fedora|opensuse]`.
 
 use crate::core::container::{
-    default_output_dir, detect_engine, run_build, BuildConfig, BuildEvent, TargetFormat,
+    default_output_dir, detect_engine, is_supported_url, run_build, BuildConfig, BuildEvent,
+    TargetFormat,
 };
 use crate::core::distro::{detect_distro, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -33,6 +34,10 @@ pub fn explain_learning() {
 }
 
 pub fn run_cli(url: &str) {
+    if !is_supported_url(url) {
+        eprintln!("Unsupported repository '{url}'. Please pass an http:// or https:// address.");
+        std::process::exit(2);
+    }
     let _ = MappingStore::load();
     let language = Language::detect();
     let texts = Texts::new(language);
@@ -45,7 +50,7 @@ pub fn run_cli(url: &str) {
             Some(parsed) => parsed,
             None => {
                 eprintln!(
-                    "Unbekanntes Ziel '{raw}'. Erlaubt: auto, arch, debian, fedora, opensuse oder ein Image wie debian:13 / ubuntu:24.04."
+                    "Unknown target '{raw}'. Allowed: auto, arch, debian, fedora, opensuse or an image such as debian:13 / ubuntu:24.04."
                 );
                 std::process::exit(2);
             }
@@ -114,7 +119,7 @@ pub fn run_cli(url: &str) {
             BuildEvent::ContainerStarted(id) => println!("==> {}", id),
             BuildEvent::Workspace(_) => {}
             BuildEvent::Cancelled => {
-                eprintln!("[warn] Build vom Benutzer abgebrochen.");
+                eprintln!("[warn] build cancelled by the user.");
                 std::process::exit(130);
             }
         }

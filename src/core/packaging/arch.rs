@@ -65,7 +65,11 @@ done"#.to_string(),
         r#"installed_size=$(du -sb /work/out 2>/dev/null | cut -f1)
 # Alle gestagten Wurzelverzeichnisse einpacken, nicht nur usr/: Projekte legen
 # auch /etc, /opt oder /var ab, die sonst stillschweigend fehlen wuerden.
-entries=$(cd /work/out && ls -A | grep -vxE '\.PKGINFO|\.MTREE' | tr '\n' ' ')
+entries=$(cd /work/out && ls -A | grep -vxE '\.PKGINFO|\.MTREE' | tr '\n' ' ') || true
+if [ -z "${{entries// /}}" ]; then
+  echo '[pkg] nothing staged in /work/out - the install step produced no files' >&2
+  exit 1
+fi
 cat > /work/out/.PKGINFO <<PKGINFO_EOF
 pkgname = {name}
 pkgbase = {name}

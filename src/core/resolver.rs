@@ -2367,59 +2367,71 @@ pub fn detect_finder_issues(output: &str) -> Vec<FinderIssue> {
     issues
 }
 
+/// Kompiliert jedes Muster nur einmal. Die Muster sind fest, der Cache waechst
+/// also nicht - ohne ihn entstanden bei jedem Analyseaufruf rund 25 neue Regexe.
+fn compiled_regex(pattern: &str) -> &'static Regex {
+    use std::sync::{LazyLock, Mutex};
+    static CACHE: LazyLock<Mutex<std::collections::HashMap<&'static str, &'static Regex>>> =
+        LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(found) = cache.get(pattern) {
+        return found;
+    }
+    let compiled: &'static Regex = Box::leak(Box::new(Regex::new(pattern).expect("valid regex")));
+    cache.insert(compiled.as_str(), compiled);
+    compiled
+}
+
 pub fn analyze_output(output: &str) -> Vec<MissingDep> {
-    let header_re = Regex::new(r"fatal error:\s*([^\s:]+):\s*No such file or directory").unwrap();
-    let pkg_re = Regex::new(r"No package '([^']+)' found").unwrap();
+    let header_re = compiled_regex(r"fatal error:\s*([^\s:]+):\s*No such file or directory");
+    let pkg_re = compiled_regex(r"No package '([^']+)' found");
     // CMake's FindPkgConfig: "None of the required 'fftw3' found".
-    let pkg_required_re = Regex::new(r"None of the required '([^']+)' found").unwrap();
+    let pkg_required_re = compiled_regex(r"None of the required '([^']+)' found");
     // Eigene Meldungen der Projekte: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0
     // was found." Genannt werden dort pkg-config-Namen; ein Paket heisst auf
     // vielen Distributionen genauso.
-    let pkg_name_token_re = Regex::new(r"[A-Za-z][A-Za-z0-9+_.]*-[0-9]+(?:\.[0-9]+)*").unwrap();
-    let pkg2_re = Regex::new(r"Package '([^']+)'[^\n]*not found").unwrap();
-    let cmake_find_re = Regex::new(r"(?i)Could\s+NOT\s+find\s+([A-Za-z0-9_+\-]+)").unwrap();
-    let cmake_config_re = Regex::new(
+    let pkg_name_token_re = compiled_regex(r"[A-Za-z][A-Za-z0-9+_.]*-[0-9]+(?:\.[0-9]+)*");
+    let pkg2_re = compiled_regex(r"Package '([^']+)'[^\n]*not found");
+    let cmake_find_re = compiled_regex(r"(?i)Could\s+NOT\s+find\s+([A-Za-z0-9_+\-]+)");
+    let cmake_config_re = compiled_regex(
         r#"(?i)Could not find a package configuration file provided by "([A-Za-z0-9_+\-]+)""#,
-    )
-    .unwrap();
+    );
     // `nasm/yasm not found or too old`, `<tool> not found`,
     // `configure: error: ... <tool> not found`, `command not found: <tool>`.
-    let tool_re = Regex::new(
+    let tool_re = compiled_regex(
         r"(?i)\b([A-Za-z0-9_+\-]+)(?:/[A-Za-z0-9_+\-]+)?(?:\s+(?:or|too|old|in|on|the|PATH|path|version|installed))*\s+not found(?:\s+(?:in|on|the|PATH|path))?",
-    )
-    .unwrap();
-    let cmd_tool_re = Regex::new(r"(?i)command not found:\s*([A-Za-z0-9_+\-]+)").unwrap();
-    let shell_cmd_re = Regex::new(r"(?i)([A-Za-z0-9_.\-]+):\s*command not found").unwrap();
+    );
+    let cmd_tool_re = compiled_regex(r"(?i)command not found:\s*([A-Za-z0-9_+\-]+)");
+    let shell_cmd_re = compiled_regex(r"(?i)([A-Za-z0-9_.\-]+):\s*command not found");
     let tool_quoted_re =
-        Regex::new(r#"(?i)(?:tool|executable|program)\s+['\"]([A-Za-z0-9_+.\-]+)['\"]"#).unwrap();
+        compiled_regex(r#"(?i)(?:tool|executable|program)\s+['\"]([A-Za-z0-9_+.\-]+)['\"]"#);
     // CMake-Module melden fehlende Datenpakete z. B. als
     // "Missing wayland-protocols pkgdatadir".
-    let pkgdata_re = Regex::new(r"(?i)missing\s+([A-Za-z0-9_+.\-]+)\s+pkgdatadir").unwrap();
+    let pkgdata_re = compiled_regex(r"(?i)missing\s+([A-Za-z0-9_+.\-]+)\s+pkgdatadir");
     // Linker: `/usr/bin/ld: cannot find -lssl` bzw. `-l:libssl.so`. Das Paket
     // liefert die Bibliothek, aber (noch) nicht die `.so`-Entwicklungsdatei.
-    let library_re = Regex::new(r"cannot find -l:?([A-Za-z0-9_+.\-]+)").unwrap();
+    let library_re = compiled_regex(r"cannot find -l:?([A-Za-z0-9_+.\-]+)");
     // CMake-Fehlerblöcke nennen das Modul oft nur im Dateinamen des Finders
     // oder in der Meldung "Unable to find requested <Name> installation".
-    let find_module_re = Regex::new(r"(?i)Find([A-Za-z0-9_+\-]+)\.cmake").unwrap();
+    let find_module_re = compiled_regex(r"(?i)Find([A-Za-z0-9_+\-]+)\.cmake");
     let requested_cmake_re =
-        Regex::new(r"(?i)Unable to find requested\s+([A-Za-z0-9_+\-]+)\s+installation").unwrap();
-    let find_package_call_re = Regex::new(r"(?i)find_package\s*\(\s*([A-Za-z0-9_+\-]+)").unwrap();
+        compiled_regex(r"(?i)Unable to find requested\s+([A-Za-z0-9_+\-]+)\s+installation");
+    let find_package_call_re = compiled_regex(r"(?i)find_package\s*\(\s*([A-Za-z0-9_+\-]+)");
     let cmake_program_names_re =
-        Regex::new(r"(?i)using the following names:\s*([A-Za-z0-9_+.\-]+)").unwrap();
-    let cmake_missing_header_re =
-        Regex::new(r#"(?i)Cannot find .*?header file\s+'([^']+)'"#).unwrap();
-    let cmake_missing_library_re = Regex::new(r#"(?i)Cannot find .*?library\s+'([^']+)'"#).unwrap();
+        compiled_regex(r"(?i)using the following names:\s*([A-Za-z0-9_+.\-]+)");
+    let cmake_missing_header_re = compiled_regex(r#"(?i)Cannot find .*?header file\s+'([^']+)'"#);
+    let cmake_missing_library_re = compiled_regex(r#"(?i)Cannot find .*?library\s+'([^']+)'"#);
     // Meson: `Dependency "libavformat" not found (tried pkg-config and cmake)`
     // sowie `Run-time dependency libavformat found: NO`.
-    let meson_dep_re =
-        Regex::new(r#"(?i)dependency\s+"?([A-Za-z0-9_+.\-]+)"?\s+not found"#).unwrap();
-    let meson_found_no_re = Regex::new(
+    let meson_dep_re = compiled_regex(r#"(?i)dependency\s+"?([A-Za-z0-9_+.\-]+)"?\s+not found"#);
+    let meson_found_no_re = compiled_regex(
         r"(?i)(?:run-time|build-time)?\s*dependency\s+([A-Za-z0-9_+.\-]+)\s+found:\s*NO",
-    )
-    .unwrap();
-    let meson_program_re = Regex::new(r"(?i)program\s+'([^']+)'\s+found:\s*NO").unwrap();
+    );
+    let meson_program_re = compiled_regex(r"(?i)program\s+'([^']+)'\s+found:\s*NO");
     // Bundled Find-Module: "Neither Imath (OpenEXR v3) nor IlmBase ... can be found!"
-    let neither_re = Regex::new(r"(?i)neither\s+([A-Za-z0-9_+\-]+)\s+.*can be found").unwrap();
+    let neither_re = compiled_regex(r"(?i)neither\s+([A-Za-z0-9_+\-]+)\s+.*can be found");
 
     let mut deps: Vec<MissingDep> = Vec::new();
     let mut in_cmake_error = false;

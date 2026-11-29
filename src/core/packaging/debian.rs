@@ -54,13 +54,23 @@ fi"#
         description = metadata_line(ctx.description),
     ));
     lines.push(
-        r#"depends=""
+        r#"# Mehrere Binaries nennen oft dieselbe Abhaengigkeit; Duplikate fliegen raus,
+# die Reihenfolge bleibt erhalten (wie beim Arch-Pfad mit sort -u).
+depends=""
 for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib/* -type f -perm -u+x 2>/dev/null); do
   value=$(cd /work && dpkg-shlibdeps -O -e "$binary" 2>/dev/null | sed 's/^shlibs:Depends=//' || true)
-  if [ -n "$value" ]; then
-    if [ -n "$depends" ]; then depends="$depends, "; fi
-    depends="$depends$value"
-  fi
+  [ -n "$value" ] || continue
+  old_ifs=$IFS
+  IFS=','
+  for entry in $value; do
+    entry=$(printf '%s' "$entry" | sed 's/^ *//; s/ *$//')
+    [ -n "$entry" ] || continue
+    case ",$depends," in
+      *",$entry,"*) ;;
+      *) depends="${depends:+$depends, }$entry" ;;
+    esac
+  done
+  IFS=$old_ifs
 done"#.to_string(),
     );
     lines.push(format!(

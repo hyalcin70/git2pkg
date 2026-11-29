@@ -296,7 +296,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.39`)
+## 3. Repository Map (as of `v0.2.0-alpha.40`)
 
 ### Entry points
 
@@ -432,6 +432,10 @@ Additional practical rules:
   (`Exec=/usr/bin/distrobox enter ...`); when a launcher starts an old build,
   check `~/.local/share/applications/git2pkg*.desktop` first.
 - Arch packages use zstd level 19 to stay close to native package sizes.
+- Parser tests use recorded output of the real tool (`tar -tvf`, `dpkg-deb -c`,
+  `rpm -qlp`, `pacman -F`), never a line written to match the code. The column
+  layout of `tar` and `bsdtar` differs from what one would assume, and a
+  fabricated sample only proves that the parser agrees with its author.
 - Package content verification: a package that contains
   `usr/share/applications/*.desktop` must also contain the executable named by
   the desktop file's `Exec=` key. A package that fails this check is rejected,

@@ -186,7 +186,7 @@ impl BuildContainer {
         if !started.success {
             return Err("container could not be started".to_string());
         }
-        *config.container_id.lock().unwrap() = Some(name.clone());
+        *lock_or_recover(&config.container_id) = Some(name.clone());
         let _ = tx.send(BuildEvent::Log(format!("[container] {}", name)));
         let _ = tx.send(BuildEvent::ContainerStarted(name.clone()));
         Ok(Self {
@@ -371,6 +371,15 @@ fn git2pkg_cache_root() -> PathBuf {
     Path::new(&home).join(".cache/git2pkg")
 }
 
+/// Sperrt einen Mutex auch dann, wenn ein anderer Thread panisch beendet wurde.
+/// Ein vergifteter Mutex enthaelt weiterhin gueltige Daten; ein `unwrap()` wuerde
+/// den Build grundlos abbrechen.
+pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn build_cache_root() -> PathBuf {
     git2pkg_cache_root().join("builds")
 }
@@ -443,6 +452,7 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
                 "--depth".to_string(),
                 "1".to_string(),
                 "--tags".to_string(),
+                "--".to_string(),
                 url.to_string(),
                 cache.to_string_lossy().into_owned(),
             ],
@@ -1037,7 +1047,7 @@ fn abort_running_build(
     tx: &Sender<BuildEvent>,
 ) -> String {
     container.stop();
-    *config.container_id.lock().unwrap() = None;
+    *lock_or_recover(&config.container_id) = None;
     let _ = tx.send(BuildEvent::Log(
         "[warn] build cancelled by the user.".to_string(),
     ));
@@ -2069,7 +2079,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         std::thread::spawn(move || {
             while !watch_done.load(Ordering::Relaxed) {
                 if cancel.load(Ordering::Relaxed) {
-                    if let Some(id) = container_id.lock().unwrap().take() {
+                    if let Some(id) = lock_or_recover(&container_id).take() {
                         let _ = Command::new(engine.binary())
                             .args(["rm", "-f", &id])
                             .stdout(Stdio::null())
@@ -3436,7 +3446,7 @@ fn better_tag(
 
 fn is_prerelease(tag: &str) -> bool {
     let lower = tag.to_ascii_lowercase();
-    ["alpha", "beta", "rc", "pre", "dev", "nightly"]
+    crate::core::packaging::PRERELEASE_MARKERS
         .iter()
         .any(|marker| lower.contains(marker))
 }
@@ -3647,8 +3657,18 @@ fn nfpm_metadata(src: &Path) -> Option<(Option<String>, Option<String>, Option<S
     None
 }
 
+/// Nur http(s)-Adressen sind erlaubt. Ein Wert wie `--upload-pack=...` waere
+/// sonst eine Git-Option statt einer Adresse.
+pub fn is_supported_url(url: &str) -> bool {
+    let url = url.trim();
+    url.strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .map(|rest| !rest.trim().is_empty())
+        .unwrap_or(false)
+}
+
 fn http_url(value: Option<String>) -> Option<String> {
-    value.filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+    value.filter(|url| is_supported_url(url))
 }
 
 /// Paketname aus `debian/control` (`Source:` zuerst, dann `Package:`).
@@ -6008,13 +6028,15 @@ mod tests {
 
     #[test]
     fn paket_inhalt_wird_generisch_geprueft() {
-        let tar = "-rw-r--r-- 1 root/root 4096 2026-11-17 14:00 usr/bin/app\n-rw-r--r-- 1 root/root 120 2026-11-17 14:00 .PKGINFO\n";
+        // Aufgezeichnete GNU-tar-Ausgabe: Rechte, Besitzer/Gruppe, Groesse,
+        // Datum, Uhrzeit, Pfad - ohne Gliedzahl-Spalte.
+        let tar = "-rwxr-xr-x root/root      4096 2026-11-08 08:20 usr/bin/example-app\n-rw-r--r-- root/root       120 2026-11-08 08:20 .PKGINFO\n";
         let (files, bytes, has_size) = listing_payload(tar, "pkg");
         assert_eq!(files, 1);
         assert_eq!(bytes, 4096);
         assert!(has_size);
 
-        let empty = "-rw-r--r-- 1 root/root 120 2026-11-17 14:00 .PKGINFO\n-rw-r--r-- 1 root/root 80 2026-11-17 14:00 .BUILDINFO\n-rw-r--r-- 1 root/root 60 2026-11-17 14:00 .MTREE\n";
+        let empty = "-rw-r--r-- root/root       120 2026-11-08 08:20 .PKGINFO\n-rw-r--r-- root/root        80 2026-11-08 08:20 .BUILDINFO\n-rw-r--r-- root/root        60 2026-11-08 08:20 .MTREE\n";
         let (files, _, _) = listing_payload(empty, "pkg");
         assert_eq!(files, 0);
 

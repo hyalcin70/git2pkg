@@ -122,7 +122,10 @@ pub fn line_echo(text: &str) -> String {
 }
 
 /// Kennzeichen, die eine Version unter die Endversion stellen muessen.
-const PRERELEASE_MARKERS: [&str; 4] = ["alpha", "beta", "rc", "pre"];
+/// Kennzeichen einer Vorabversion. Diese Liste gilt fuer alle Paketformate und
+/// fuer die Versionsauswahl beim Klonen - zwei getrennte Listen waren die
+/// Ursache dafuer, dass `dev` und `nightly` nur an einer Stelle bekannt waren.
+pub const PRERELEASE_MARKERS: [&str; 6] = ["alpha", "beta", "rc", "pre", "dev", "nightly"];
 
 /// Zerlegt eine Version an ihrem ersten Vorab-Kennzeichen:
 /// `0.2.0.alpha.39` wird zu `("0.2.0", "alpha.39")`.
@@ -362,6 +365,11 @@ mod tests {
         assert_eq!(arch_version("0.2.0.alpha.39"), "0.2.0alpha.39");
         assert_eq!(arch_version("2.1.0.rc1"), "2.1.0rc1");
         assert_eq!(arch_version("1.0.0"), "1.0.0");
+        // dev und nightly sind ebenfalls Vorabversionen.
+        assert_eq!(tilde_version("1.2.0.dev"), "1.2.0~dev");
+        assert_eq!(tilde_version("1.2.0.nightly"), "1.2.0~nightly");
+        assert_eq!(arch_version("1.2.0.dev"), "1.2.0dev");
+        assert_eq!(arch_version("1.2.0.nightly"), "1.2.0nightly");
         // Ein Name, der nur zufaellig mit einem Kennzeichen beginnt, bleibt.
         assert_eq!(split_prerelease("1.0.0.rcs"), None);
         assert_eq!(split_prerelease("1.0.0"), None);

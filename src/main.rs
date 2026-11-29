@@ -86,6 +86,8 @@ fn print_usage() {
     println!("  --format=package|binary         Package type (default: package)");
     println!("  --target=auto|arch|debian|fedora|opensuse");
     println!("                                  Target distribution (default: auto)");
+    println!("  --target=<family>:<tag>         Specific release, e.g. debian:13 or");
+    println!("                                  ubuntu:24.04 (uses that image)");
     println!("  --binary                        Alias for --format=binary");
     println!("  --explain-learning              Show learned dependency mappings and exit");
     println!("  --reset-learning                Delete learned mappings and exit");

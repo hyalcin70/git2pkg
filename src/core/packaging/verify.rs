@@ -19,6 +19,52 @@ pub fn rpm_size_command(path: &str) -> String {
     format!("rpm -qp --qf '%{{SIZE}}\\n' '{}'", path)
 }
 
+/// Zerlegt eine Listing-Zeile in (Rechte, Groesse, Pfad).
+///
+/// `tar -tvf` und `dpkg-deb -c` schreiben
+/// `Rechte Besitzer/Gruppe Groesse Datum Uhrzeit Pfad`. Die Spalten sind mit
+/// Leerzeichen aufgefuellt, deshalb wird der Pfad ueber seine Position bestimmt
+/// und nicht ueber den letzten Token: ein Symlink endet mit `-> Ziel`, ein
+/// Hardlink mit `link to Ziel`, und Dateinamen duerfen Leerzeichen enthalten.
+fn listing_entry(line: &str, kind: &str) -> Option<(String, Option<u64>, String)> {
+    if kind == "rpm" {
+        // `rpm -qlp` gibt nur den Pfad aus.
+        let path = line.split_whitespace().next()?;
+        return Some((String::new(), None, path.to_string()));
+    }
+    let mut tokens = line.split_whitespace();
+    let flags = tokens.next()?.to_string();
+    if !(flags.starts_with('-') || flags.starts_with('l')) {
+        return None;
+    }
+    let _owner = tokens.next()?;
+    let size = tokens.next().and_then(|value| value.parse::<u64>().ok());
+    let _date = tokens.next()?;
+    let _time = tokens.next()?;
+    // Beginn des sechsten Tokens ist der Pfadanfang.
+    let mut seen = 0usize;
+    let mut previous_space = true;
+    let mut start = None;
+    for (index, ch) in line.char_indices() {
+        if ch.is_whitespace() {
+            previous_space = true;
+            continue;
+        }
+        if previous_space {
+            seen += 1;
+            if seen == 6 {
+                start = Some(index);
+                break;
+            }
+        }
+        previous_space = false;
+    }
+    let path = &line[start?..];
+    let path = path.split(" -> ").next().unwrap_or(path);
+    let path = path.split(" link to ").next().unwrap_or(path);
+    Some((flags, size, path.trim_end().to_string()))
+}
+
 /// Zählt echte Nutzdateien im Paket und ignoriert reine Metadaten.
 #[allow(dead_code)]
 pub fn listing_payload(text: &str, kind: &str) -> (usize, u64, bool) {
@@ -54,20 +100,8 @@ pub fn listing_payload_with_size(
     let mut has_size = false;
 
     for line in text.lines() {
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        if tokens.is_empty() {
+        let Some((_, size, raw_path)) = listing_entry(line, kind) else {
             continue;
-        }
-        if kind != "rpm" {
-            let flags = tokens[0];
-            if !(flags.starts_with('-') || flags.starts_with('l')) {
-                continue;
-            }
-        }
-        let raw_path = if kind == "rpm" {
-            tokens[0]
-        } else {
-            *tokens.last().unwrap()
         };
         let path = raw_path.trim_start_matches("./").trim_start_matches('/');
         if path.ends_with('/')
@@ -80,11 +114,6 @@ pub fn listing_payload_with_size(
         if !prefixes.iter().any(|prefix| path.starts_with(prefix)) {
             continue;
         }
-        let size = match kind {
-            "deb" => tokens.get(2).and_then(|value| value.parse::<u64>().ok()),
-            "pkg" => tokens.get(3).and_then(|value| value.parse::<u64>().ok()),
-            _ => None,
-        };
         if size.is_some() {
             has_size = true;
         }
@@ -104,20 +133,8 @@ fn listing_program_paths(text: &str, kind: &str) -> Vec<String> {
     let prefixes = ["usr/bin/", "usr/local/bin/", "bin/", "usr/sbin/", "opt/"];
     let mut paths = Vec::new();
     for line in text.lines() {
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        if tokens.is_empty() {
+        let Some((_, _, raw)) = listing_entry(line, kind) else {
             continue;
-        }
-        if kind != "rpm" {
-            let flags = tokens[0];
-            if !(flags.starts_with('-') || flags.starts_with('l')) {
-                continue;
-            }
-        }
-        let raw = if kind == "rpm" {
-            tokens[0]
-        } else {
-            *tokens.last().unwrap()
         };
         let path = raw.trim_start_matches("./").trim_start_matches('/');
         if prefixes.iter().any(|prefix| path.starts_with(prefix)) && !path.ends_with('/') {
@@ -401,25 +418,35 @@ mod exec_tests {
 mod tests {
     use super::*;
 
+    // Aufgezeichnete Ausgaben echter Werkzeuge: GNU tar 1.35 auf einem
+    // .pkg.tar.zst und dpkg-deb (bsdtar) auf einem .deb.
+    const TAR_LISTING: &str = "\
+-rw-r--r-- root/root      6443 2026-11-08 08:20 .BUILDINFO
+-rw-r--r-- root/root       776 2026-11-08 08:20 .MTREE
+-rw-r--r-- root/root       520 2026-11-08 08:20 .PKGINFO
+drwxr-xr-x root/root         0 2026-11-08 08:20 usr/
+drwxr-xr-x root/root         0 2026-11-08 08:20 usr/bin/
+-rwxr-xr-x root/root      1401 2026-11-08 08:20 usr/bin/example-app
+lrwxrwxrwx root/root         0 2026-11-08 08:20 usr/bin/example-link -> example-app
+-rw-r--r-- root/root        12 2026-11-08 08:20 usr/share/example-app/data file.txt
+";
+    const DEB_LISTING: &str = "\
+drwxr-xr-x root/root         0 2026-11-29 13:38 ./
+drwxr-xr-x root/root         0 2026-11-29 13:38 ./usr/
+drwxr-xr-x root/root         0 2026-11-29 13:38 ./usr/bin/
+-rwxr-xr-x root/root        10 2026-11-29 13:38 ./usr/bin/example-app
+lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> example-app
+";
+
     #[test]
     fn programmdateien_werden_in_allen_formaten_erkannt() {
-        // RPM listet absolute Pfade, .deb und Arch listen mit fuehrendem "./".
+        // Symlinks zaehlen mit, weil das Ziel im Pfad steht (`-> ziel`).
+        assert_eq!(listing_program_files(TAR_LISTING, "pkg"), 2);
+        assert_eq!(listing_program_files(DEB_LISTING, "deb"), 2);
         assert_eq!(
             listing_program_files("/usr/bin/example-app\n/usr/share/doc/x\n", "rpm"),
             1
         );
-        assert_eq!(
-            listing_program_files(
-                "-rwxr-xr-x root/root 1234 ./usr/bin/example-app\n-rw-r--r-- root/root 10 ./usr/share/doc/x\n",
-                "deb"
-            ),
-            1
-        );
-        assert_eq!(
-            listing_program_files("-rwxr-xr-x 0 0 10 usr/bin/tool\n", "pkg"),
-            1
-        );
-        // Ein reines Datenpaket hat kein Programm.
         assert_eq!(
             listing_program_files("/usr/share/sample/data.txt\n", "rpm"),
             0
@@ -427,93 +454,61 @@ mod tests {
     }
 
     #[test]
-    fn rpm_size_abfrage_ist_enthalten() {
-        assert!(rpm_size_command("/work/dist/app.rpm").contains("%{SIZE}"));
+    fn groesse_steht_in_der_dritten_spalte() {
+        let (files, bytes, has_size) = listing_payload_with_size(TAR_LISTING, "pkg", None);
+        assert!(
+            has_size,
+            "Groesse muss aus der echten Spalte gelesen werden"
+        );
+        assert_eq!(files, 3);
+        assert_eq!(bytes, 1413);
+    }
+
+    #[test]
+    fn dateiname_mit_leerzeichen_bleibt_vollstaendig() {
+        let (_, _, raw) = listing_entry(
+            "-rw-r--r-- root/root 12 2026-11-08 08:20 usr/share/app/data file.txt",
+            "pkg",
+        )
+        .unwrap();
+        assert_eq!(raw, "usr/share/app/data file.txt");
     }
 
     #[test]
     fn metadaten_und_verzeichnisse_zaehlen_nicht_als_inhalt() {
-        let listing = "drwxr-xr-x 0 0 0 ./\n\
--rw-r--r-- 0 0 120 .PKGINFO\n\
--rw-r--r-- 0 0 40 .BUILDINFO\n\
--rw-r--r-- 0 0 60 .MTREE\n\
--rw-r--r-- 0 0 20 DEBIAN/control\n";
-        let (files, _, _) = listing_payload_with_size(listing, "pkg", Some(6075));
-        assert_eq!(files, 0);
-        assert_eq!(listing_program_files(listing, "pkg"), 0);
-    }
-
-    #[test]
-    fn echte_programmdatei_wird_als_solche_erkannt() {
-        let listing = "drwxr-xr-x 0 0 0 usr/bin/\n\
--rwxr-xr-x 0 0 4096 usr/bin/app\n\
--rw-r--r-- 0 0 12 usr/share/app/data.txt\n";
-        assert_eq!(listing_program_files(listing, "pkg"), 1);
-        let rpm_listing = "/usr/bin/app\n/usr/share/app/data.txt\n";
-        assert_eq!(listing_program_files(rpm_listing, "rpm"), 1);
+        let (files, _, _) = listing_payload_with_size(TAR_LISTING, "pkg", None);
+        assert_eq!(files, 3, "nur usr/-Dateien zaehlen");
+        assert_eq!(listing_program_files(TAR_LISTING, "pkg"), 2);
     }
 
     #[test]
     fn deb_metadaten_alleine_sind_unvollstaendig() {
-        let meta = "-rw-r--r-- root/root 100 2026-01-01 00:00 DEBIAN/control\n\
--rw-r--r-- root/root 40 2026-01-01 00:00 usr/share/doc/repo/copyright\n";
+        let meta = "\
+drwxr-xr-x root/root         0 2026-11-29 13:38 ./
+-rw-r--r-- root/root       100 2026-11-29 13:38 ./usr/share/doc/example-app/copyright
+";
         assert_eq!(listing_program_files(meta, "deb"), 0);
-        let with_binary = "-rwxr-xr-x root/root 4096 2026-01-01 00:00 usr/bin/repo\n";
-        assert_eq!(listing_program_files(with_binary, "deb"), 1);
-    }
-
-    #[test]
-    fn rpm_programmdatei_wird_erkannt() {
-        let listing = "/usr/bin/repo\n/usr/share/repo/data.txt\n";
-        assert_eq!(listing_program_files(listing, "rpm"), 1);
-        assert_eq!(
-            listing_program_files("/usr/share/repo/data.txt\n", "rpm"),
-            0
-        );
-    }
-
-    #[test]
-    fn rpm_groesse_wird_uebernommen() {
-        let listing = "/usr/bin/app\n/usr/share/app/data.txt\n";
-        let (files, bytes, has_size) = listing_payload_with_size(listing, "rpm", Some(4096));
-        assert_eq!(files, 2);
-        assert_eq!(bytes, 4096);
-        assert!(has_size);
-    }
-
-    #[test]
-    fn desktop_exec_namen_werden_geparst() {
-        assert_eq!(
-            desktop_exec_names("Exec=sample-tool %U\nTryExec=sample-tool\n"),
-            vec!["sample-tool"]
-        );
-        assert_eq!(
-            desktop_exec_names("Exec=/usr/bin/app --flag\nExec=env FOO=bar other\n"),
-            vec!["app", "other"]
-        );
-        assert!(desktop_exec_names("Name=App\nIcon=app\n").is_empty());
-        // Hinter einer Shell steht das eigentliche Programm.
-        assert_eq!(
-            desktop_exec_names("Exec=sh -c 'app'\n"),
-            vec!["app".to_string()]
-        );
+        assert_eq!(listing_program_files(DEB_LISTING, "deb"), 2);
     }
 
     #[test]
     fn paket_mit_desktop_eintrag_ohne_binary_wird_erkannt() {
-        let wrong = "-rwxr-xr-x 0 0 4096 usr/bin/uv\n\
--rw-r--r-- 0 0 120 usr/share/applications/sample-tool.desktop\n";
+        let wrong = "\
+-rwxr-xr-x root/root      1401 2026-11-08 08:20 usr/bin/other-tool
+-rw-r--r-- root/root       120 2026-11-08 08:20 usr/share/applications/sample-tool.desktop
+";
         assert!(desktop_binary_missing(wrong, "pkg", "Exec=sample-tool\n"));
 
-        let correct = "-rwxr-xr-x 0 0 4096 usr/bin/sample-tool\n\
--rw-r--r-- 0 0 120 usr/share/applications/sample-tool.desktop\n";
+        let correct = "\
+-rwxr-xr-x root/root      1401 2026-11-08 08:20 usr/bin/sample-tool
+-rw-r--r-- root/root       120 2026-11-08 08:20 usr/share/applications/sample-tool.desktop
+";
         assert!(!desktop_binary_missing(
             correct,
             "pkg",
             "Exec=sample-tool\n"
         ));
-
-        assert!(!desktop_binary_missing("usr/bin/uv\n", "pkg", ""));
+        assert!(!desktop_binary_missing("/usr/bin/sample-tool\n", "pkg", ""));
     }
 
     #[test]

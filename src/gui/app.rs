@@ -558,7 +558,7 @@ impl Git2PkgApp {
             self.error = Some(texts.error_empty_url().to_string());
             return;
         }
-        if !url.starts_with("https://") && !url.starts_with("http://") {
+        if !crate::core::container::is_supported_url(&url) {
             self.error = Some(texts.error_bad_scheme().to_string());
             return;
         }
@@ -571,7 +571,7 @@ impl Git2PkgApp {
         self.had_build_in_session = true;
         self.build_cancelled = false;
         self.cancel_flag.store(false, Ordering::Relaxed);
-        *self.container_id.lock().unwrap() = None;
+        *crate::core::container::lock_or_recover(&self.container_id) = None;
         self.outcome = None;
         self.error = None;
         self.hint = None;
@@ -633,7 +633,7 @@ impl Git2PkgApp {
     fn stop_active_build_for_exit(&mut self) {
         if self.building {
             self.cancel_flag.store(true, Ordering::Relaxed);
-            if let Some(id) = self.container_id.lock().unwrap().take() {
+            if let Some(id) = crate::core::container::lock_or_recover(&self.container_id).take() {
                 let _ = Command::new(self.engine.binary())
                     .args(["rm", "-f", &id])
                     .stdout(std::process::Stdio::null())
@@ -667,7 +667,7 @@ impl Git2PkgApp {
                         changed = true;
                     }
                     Ok(BuildEvent::ContainerStarted(id)) => {
-                        *self.container_id.lock().unwrap() = Some(id);
+                        *crate::core::container::lock_or_recover(&self.container_id) = Some(id);
                         changed = true;
                     }
                     Ok(BuildEvent::Workspace(path)) => {
@@ -680,7 +680,7 @@ impl Git2PkgApp {
                         self.retry_dialog = false;
                         self.install_dialog = None;
                         self.step = self.texts().failed_step().to_string();
-                        *self.container_id.lock().unwrap() = None;
+                        *crate::core::container::lock_or_recover(&self.container_id) = None;
                         clear_receiver = true;
                         changed = true;
                     }
