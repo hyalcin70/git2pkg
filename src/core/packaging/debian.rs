@@ -10,7 +10,6 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     // Doku-Regeln kommen dann von dh statt von unseren generierten Schritten.
     // Schlaegt das fehl (z. B. fehlende Build-Depends), laeuft der generische
     // Weg unveraendert weiter.
-    let name = ctx.name.replace('\'', "'\\''");
     let ok_marker = crate::core::container::OK_MARKER;
     lines.push(format!(
         r#"if [ -f /work/src/debian/control ] && [ -f /work/src/debian/rules ]; then
