@@ -3164,7 +3164,7 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
             "pacman -Syu --noconfirm --needed -- base-devel git pkgconf python python-pip cmake meson ninja"
         }
         DistroFamily::Debian => {
-            "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev"
+            "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev apt-file && apt-file update -qq"
         }
         DistroFamily::Fedora => {
             // `@development-tools` bringt in neueren Fedora-Versionen keinen

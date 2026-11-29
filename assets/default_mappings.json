@@ -90,5 +90,17 @@
   "arch:OpenCV": "opencv",
   "debian:OpenCV": "libopencv-dev",
   "fedora:OpenCV": "opencv-devel",
-  "suse:OpenCV": "opencv-devel"
+  "suse:OpenCV": "opencv-devel",
+  "arch:ECM": "extra-cmake-modules",
+  "debian:ECM": "extra-cmake-modules",
+  "fedora:ECM": "extra-cmake-modules",
+  "suse:ECM": "extra-cmake-modules",
+  "arch:WaylandProtocols": "wayland-protocols",
+  "debian:WaylandProtocols": "wayland-protocols",
+  "fedora:WaylandProtocols": "wayland-protocols-devel",
+  "suse:WaylandProtocols": "wayland-protocols-devel",
+  "arch:OSMesa": "mesa-amber",
+  "debian:OSMesa": "libosmesa6-dev",
+  "fedora:OSMesa": "mesa-libOSMesa-devel",
+  "suse:OSMesa": "Mesa-libOSMesa-devel"
 }
