@@ -95,6 +95,11 @@ rules (or with empty install rules) stage their built ELF programs to
 `/usr/bin` and shared libraries to `/usr/lib` as a generic fallback; internal
 CMake probe binaries in `CMakeFiles/` are never treated as programs.
 
+Before a CMake build starts, the `find_package(...)` names in the project's own
+CMakeLists are translated through the package table and installed up front
+(`[pre] declared dependencies ...`). Healing is otherwise reactive: the first
+useful error only appears after the dependency build, which costs minutes.
+
 For CMake projects the `-D` switches are also read from the project's own build
 scripts (any `*.sh` in the root that names neither another platform nor another
 distribution; container and CI helpers are ignored, and a switch that appears

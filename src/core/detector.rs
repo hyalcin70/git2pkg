@@ -413,6 +413,60 @@ pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     flags
 }
 
+/// Liest die in `CMakeLists.txt` genannten Pakete und uebersetzt sie in
+/// Distributionspakete.
+///
+/// Die Heilung reagiert sonst erst, wenn CMake abbricht - bei Projekten mit
+/// eigenem Superbuild liegen dazwischen viele Minuten. Was das Projekt selbst
+/// per `find_package` verlangt, ist dagegen sofort bekannt.
+pub fn declared_cmake_packages(root: &Path, package_manager: &str) -> Vec<String> {
+    const MAX_PACKAGES: usize = 20;
+    let mut files = vec![root.join("CMakeLists.txt")];
+    for extra in ["src/CMakeLists.txt", "cmake/CMakeLists.txt"] {
+        files.push(root.join(extra));
+    }
+    let mut packages: Vec<String> = Vec::new();
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            let Some(start) = lower.find("find_package") else {
+                continue;
+            };
+            let rest = &trimmed[start + "find_package".len()..];
+            let Some(rest) = rest.trim_start().strip_prefix('(') else {
+                continue;
+            };
+            let name: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if name.is_empty() || name.len() > 40 {
+                continue;
+            }
+            if let Some(package) =
+                crate::core::resolver::distro_package_name(&name, package_manager)
+            {
+                let package = package.to_string();
+                if !packages.contains(&package) {
+                    packages.push(package);
+                }
+                if packages.len() >= MAX_PACKAGES {
+                    return packages;
+                }
+            }
+        }
+    }
+    packages
+}
+
 pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
     const BLOCKED: &[&str] = &[
         "test",
@@ -631,6 +685,23 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deklarierte_cmake_pakete_werden_uebersetzt() {
+        let root = std::env::temp_dir().join(format!("g2p-decl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("CMakeLists.txt"),
+            "project(x)\nfind_package(GLEW REQUIRED)\nfind_package(TBB)\n# find_package(IGNORED)\nfind_package(UnknownModule123 REQUIRED)\n",
+        )
+        .unwrap();
+        let packages = declared_cmake_packages(&root, "pacman");
+        assert!(packages.contains(&"glew".to_string()), "{packages:?}");
+        assert!(packages.contains(&"tbb".to_string()), "{packages:?}");
+        assert!(!packages.iter().any(|p| p.contains("ignored")));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn cmake_flags_aus_der_ci() {

@@ -1923,6 +1923,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Wie oft eine unbrauchbare Projekt-Config verworfen wurde (Begrenzung
     // gegen Endlosschleifen, falls etwas sie immer wieder anlegt).
     let mut dropped_config_retries: u8 = 0;
+    // Ziel-Metadaten fuer die Vorab-Analyse (Paketmanager-Name).
+    let declared_target = resolved_target_info(config);
+    let _ = &declared_target;
     'attempt: loop {
         if config.cancel_flag.load(Ordering::Relaxed) {
             return Err(abort_running_build(&container, config, tx));
@@ -2000,6 +2003,23 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             ));
         }
         if system == BuildSystem::CMake {
+            // Was das Projekt selbst per find_package verlangt, kann sofort
+            // installiert werden - lange bevor der erste CMake-Fehler sichtbar wird.
+            let declared = crate::core::detector::declared_cmake_packages(
+                &src,
+                &declared_target.package_manager,
+            );
+            let fresh: Vec<String> = declared
+                .into_iter()
+                .filter(|package| !extra_packages.contains(package))
+                .collect();
+            if !fresh.is_empty() {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[pre] declared dependencies from CMakeLists.txt: {}",
+                    fresh.join(" ")
+                )));
+                extra_packages.extend(fresh);
+            }
             let flags = project_flags
                 .get_or_insert_with(|| crate::core::detector::project_cmake_flags(&src, family));
             if !flags.is_empty() {
