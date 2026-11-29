@@ -1,3 +1,15 @@
+git2pkg (0.2.0~alpha.42) unstable; urgency=medium
+
+  * Heal "DSO missing from command line" with the named library.
+  * Do not turn a linker error into a package guess from a stale cache.
+  * Prefer superbuild CMake configs over system packages.
+  * Stage AppStream/MIME data and use measured icon sizes.
+  * Suggest dlopen libraries only as optional dependencies.
+  * Retry a stale Arch package index; fix the empty apt-file cache.
+  * Print the last real build error; restart a dead container.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sun, 29 Nov 2026 19:24:00 +0100
+
 git2pkg (0.2.0~alpha.41) unstable; urgency=medium
 
   * Reuse a project's built dependencies between runs (cache).
