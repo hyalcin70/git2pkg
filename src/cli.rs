@@ -7,15 +7,20 @@ use crate::core::container::{
 use crate::core::distro::{detect_distro, TargetDistro};
 use crate::core::resolver::MappingStore;
 use crate::gui::i18n::{Language, Texts};
+use crate::say;
+use crate::say_err;
 use std::sync::mpsc;
 
 /// Loescht die gelernte Zuordnungsdatei und bestaetigt das auf der Kommandozeile.
 pub fn reset_learning() {
     let path = MappingStore::mappings_path();
     if MappingStore::reset() {
-        println!("Learned mappings removed: {}", path.display());
+        say(&format!("Learned mappings removed: {}", path.display()));
     } else {
-        println!("No learned mappings to remove: {}", path.display());
+        say(&format!(
+            "No learned mappings to remove: {}",
+            path.display()
+        ));
     }
 }
 
@@ -24,18 +29,20 @@ pub fn explain_learning() {
     let store = MappingStore::load();
     let entries = store.explained_dependencies();
     if entries.is_empty() {
-        println!("No learned dependency mappings yet.");
+        say("No learned dependency mappings yet.");
         return;
     }
-    println!("Learned dependency mappings ({}):", entries.len());
+    say(&format!("Learned dependency mappings ({}):", entries.len()));
     for line in entries {
-        println!("  {}", line);
+        say(&format!("  {}", line));
     }
 }
 
 pub fn run_cli(url: &str) {
     if !is_supported_url(url) {
-        eprintln!("Unsupported repository '{url}'. Please pass an http:// or https:// address.");
+        say_err(&format!(
+            "Unsupported repository '{url}'. Please pass an http:// or https:// address."
+        ));
         std::process::exit(2);
     }
     let _ = MappingStore::load();
@@ -102,24 +109,24 @@ pub fn run_cli(url: &str) {
 
     for event in rx {
         match event {
-            BuildEvent::Step(step) => println!("==> {}", step),
-            BuildEvent::Log(line) => println!("{}", line),
+            BuildEvent::Step(step) => say(&format!("==> {step}")),
+            BuildEvent::Log(line) => say(&line),
             BuildEvent::Finished(outcome) => {
-                println!("{}", texts.cli_done());
+                say(texts.cli_done());
                 for artifact in &outcome.artifacts {
-                    println!("    {}", artifact.to_string_lossy());
+                    say(&format!("    {}", artifact.to_string_lossy()));
                 }
-                println!("{}", texts.cli_install(&outcome.install_command));
+                say(&texts.cli_install(&outcome.install_command));
                 return;
             }
             BuildEvent::Failed(error) => {
-                eprintln!("{}", texts.cli_failed(&error));
+                say_err(&texts.cli_failed(&error));
                 std::process::exit(1);
             }
-            BuildEvent::ContainerStarted(id) => println!("==> {}", id),
+            BuildEvent::ContainerStarted(id) => say(&format!("==> {id}")),
             BuildEvent::Workspace(_) => {}
             BuildEvent::Cancelled => {
-                eprintln!("[warn] build cancelled by the user.");
+                say_err("[warn] build cancelled by the user.");
                 std::process::exit(130);
             }
         }

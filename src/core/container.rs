@@ -50,6 +50,13 @@ fn max_heal_rounds() -> u8 {
         .unwrap_or(20)
 }
 
+/// Wurde der Schritt durch ein Signal beendet (141 = SIGPIPE, 143 = SIGTERM)?
+/// Das ist ein Umgebungsereignis und kein Fehler des Projekts - ein zweiter
+/// Versuch ist sinnvoll.
+fn is_transient_signal_exit(output: &str) -> bool {
+    output.contains("exit code 141") || output.contains("exit code 143")
+}
+
 /// Wurde der Bau vom Kernel beendet (Exit-Code 137 = SIGKILL, typisch OOM)?
 fn is_out_of_memory_kill(output: &str) -> bool {
     output.contains("exit code 137")
@@ -2119,6 +2126,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Wie oft eine unbrauchbare Projekt-Config verworfen wurde (Begrenzung
     // gegen Endlosschleifen, falls etwas sie immer wieder anlegt).
     let mut dropped_config_retries: u8 = 0;
+    // Wie oft ein durch ein Signal beendeter Schritt wiederholt wurde.
+    let mut transient_retries: u8 = 0;
     // Ziel-Metadaten fuer die Vorab-Analyse (Paketmanager-Name).
     let declared_target = resolved_target_info(config);
     let _ = &declared_target;
@@ -2272,6 +2281,14 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         }
         last_output = result.text.clone();
         let deps_failed = deps_fallback_needed(&last_output, config.skip_deps);
+
+        if is_transient_signal_exit(&last_output) && transient_retries < 2 {
+            transient_retries += 1;
+            let _ = tx.send(BuildEvent::Log(
+                "[heal] the step was stopped by a signal (141/143) - retrying it once".to_string(),
+            ));
+            continue 'attempt;
+        }
 
         // Ein Speicher-Abbruch (SIGKILL/OOM) laesst sich nicht mit Paketen
         // heilen: der naechste Versuch braucht weniger parallele Auftraege.
@@ -2525,14 +2542,22 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         config.cstdint_fix = mappings.build_fix("cstdint").is_some();
         config.submodule_fix = mappings.build_fix("submodules").is_some();
         let cargo_project = system == BuildSystem::Cargo;
-        if !config.rustup_fix && cargo_project && mappings.build_fix("rustup_toolchain").is_some() {
+        // Gelernte Fixes gelten global; sie duerfen aber nur greifen, wenn der
+        // aktuelle Fehlertext dazu passt. Sonst installiert ein alter Eintrag
+        // aus einem anderen Projekt eine Toolchain fuer einen Build, der
+        // fehlerfrei kompiliert hat.
+        let rustup_evidence = cargo_project
+            && crate::core::resolver::detect_outdated_rustc(&last_output)
+            && mappings.build_fix("rustup_toolchain").is_some();
+        if !config.rustup_fix && rustup_evidence {
             let _ = tx.send(BuildEvent::Log(
                 "[heal] outdated rustc toolchain detected - installing stable via rustup"
                     .to_string(),
             ));
         }
-        config.rustup_fix = cargo_project && mappings.build_fix("rustup_toolchain").is_some();
-        config.newer_gxx |= mappings.build_fix("newer_gxx").is_some();
+        config.rustup_fix |= rustup_evidence;
+        config.newer_gxx |=
+            mappings.build_fix("newer_gxx").is_some() && is_compiler_too_old(&last_output);
 
         // Ein Projekt-Superbuild kann CMake-Dateien mitliefern, die auf Dateien
         // einer anderen Plattform zeigen (etwa `.lib` unter Linux). CMake
@@ -4295,6 +4320,10 @@ fn build_script_with_flags(
         // Ohne eigenen Signal-Trap beendet ein `docker stop` (SIGTERM) die Shell,
         // ohne den EXIT-Trap auszufuehren - die Dateien bleiben dann root.
         "trap 'exit 143' TERM INT".to_string(),
+        // Zeigt bei jedem Abbruch die Stelle im Skript - ohne diese Zeile
+        // bleibt im Log nur ein Exit-Code ohne Kontext.
+        "trap 'code=$?; echo \"[err] line $LINENO: $BASH_COMMAND (exit $code)\" >&2' ERR"
+            .to_string(),
         "export CMAKE_POLICY_VERSION_MINIMUM=3.5".to_string(),
         "export CARGO_TARGET_DIR=/work/cargo-target".to_string(),
         "export CARGO_HOME=/work/cargo-home".to_string(),

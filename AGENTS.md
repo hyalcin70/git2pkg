@@ -148,7 +148,11 @@ RAM, never more than CPU cores. Sixteen parallel C++ compilations on an 8 GB
 machine end in the OOM killer, which looks like a compiler error in the log.
 
 Generated scripts run with `set -e` and `set -o pipefail`; never end a pipeline
-with `head` (`find … | head -1` dies with SIGPIPE/141). Use `find … -print -quit`
+with `head` (`find … | head -1` dies with SIGPIPE/141). The same applies to every
+stage that stops reading early - `awk … exit`, `grep -q`, `sed … q`: the writer
+gets SIGPIPE and `pipefail` turns it into a failed step (measured: up to 7 % of
+runs under load). Read the whole input (`awk '$1 == s && !found {…; found = 1}'`)
+or feed the consumer from a variable instead of a pipe. Use `find … -print -quit`
 or `grep -m1`. Probes that may legitimately find nothing - for example the
 `.desktop` files of a package that has none - end with `|| true`; `tar` and
 `cpio` otherwise exit 2 and the log shows a false `[err] exit code 2` even

@@ -42,9 +42,12 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         r#"depends=()
 # Nur direkte Abhaengigkeiten (DT_NEEDED) auffuehren: `ldd` liefert auch
 # transitive Bibliotheken, die native Pakete nicht als Abhaengigkeit nennen.
+# Der ldconfig-Cache wird einmal gelesen: eine Pipe, die frueh endet
+# (`awk ... exit`), wuerde unter `pipefail` als SIGPIPE (141) abbrechen.
+ld_cache=$(ldconfig -p 2>/dev/null || true)
 for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib64 -type f -perm -u+x 2>/dev/null); do
   for soname in $(readelf -d "$binary" 2>/dev/null | awk '/\(NEEDED\)/ {gsub(/[\[\]]/, "", $NF); print $NF}'); do
-    lib=$(ldconfig -p 2>/dev/null | awk -v s="$soname" '$1 == s {print $NF; exit}')
+    lib=$(awk -v s="$soname" '$1 == s && !found { print $NF; found = 1 }' <<< "$ld_cache")
     [ -n "$lib" ] || continue
     package=$(pacman -Qoq "$lib" 2>/dev/null || true)
     [ -n "$package" ] && depends+=("$package")

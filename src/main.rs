@@ -75,24 +75,37 @@ fn parse_geometry(token: &str) -> Option<(i32, i32)> {
     Some((*numbers.first()?, *numbers.get(1)?))
 }
 
+/// Schreibt auf stdout, ohne bei einer geschlossenen Pipe zu panicken
+/// (`git2pkg --help | head` beendet den Leser nach der ersten Zeile).
+pub fn say(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+/// Wie [`say`], aber auf stderr.
+pub fn say_err(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
 fn print_usage() {
-    println!("git2pkg - isolated package builder from Git repositories");
+    say("git2pkg - isolated package builder from Git repositories");
     println!();
-    println!("Usage:");
-    println!("  git2pkg                         Start the graphical interface");
-    println!("  git2pkg --cli <URL> [options]   Build without the GUI");
+    say("Usage:");
+    say("  git2pkg                         Start the graphical interface");
+    say("  git2pkg --cli <URL> [options]   Build without the GUI");
     println!();
-    println!("CLI options:");
-    println!("  --format=package|binary         Package type (default: package)");
-    println!("  --target=auto|arch|debian|fedora|opensuse");
-    println!("                                  Target distribution (default: auto)");
-    println!("  --target=<family>:<tag>         Specific release, e.g. debian:13 or");
-    println!("                                  ubuntu:24.04 (uses that image)");
-    println!("  --binary                        Alias for --format=binary");
-    println!("  --explain-learning              Show learned dependency mappings and exit");
-    println!("  --reset-learning                Delete learned mappings and exit");
-    println!("  -V, --version                   Show the version");
-    println!("  -h, --help                      Show this help");
+    say("CLI options:");
+    say("  --format=package|binary         Package type (default: package)");
+    say("  --target=auto|arch|debian|fedora|opensuse");
+    say("                                  Target distribution (default: auto)");
+    say("  --target=<family>:<tag>         Specific release, e.g. debian:13 or");
+    say("                                  ubuntu:24.04 (uses that image)");
+    say("  --binary                        Alias for --format=binary");
+    say("  --explain-learning              Show learned dependency mappings and exit");
+    say("  --reset-learning                Delete learned mappings and exit");
+    say("  -V, --version                   Show the version");
+    say("  -h, --help                      Show this help");
 }
 
 fn main() -> eframe::Result<()> {
@@ -102,7 +115,7 @@ fn main() -> eframe::Result<()> {
         .skip(1)
         .any(|arg| arg == "-V" || arg == "--version")
     {
-        println!("git2pkg {}", env!("CARGO_PKG_VERSION"));
+        say(&format!("git2pkg {}", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
     if args
@@ -122,7 +135,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.len() >= 2 && args[1] == "--cli" && args.len() < 3 {
-        eprintln!("git2pkg: --cli requires a repository URL");
+        say_err("git2pkg: --cli requires a repository URL");
         print_usage();
         return Ok(());
     }
