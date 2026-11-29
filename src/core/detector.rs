@@ -178,7 +178,7 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         "CMAKE_CXX_COMPILER",
         "DESTDIR",
     ];
-    const MAX_FLAGS: usize = 8;
+    const MAX_FLAGS: usize = 12;
 
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
@@ -267,9 +267,20 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         for token in text.split_whitespace() {
             let token = token
                 .trim_matches(|c: char| c == '"' || c == '\'' || c == '\\' || c == ';' || c == ')');
-            let Some(rest) = token.strip_prefix("-D") else {
+            // Schalter stehen oft in Zuweisungen: BUILD_ARGS="-DUSE_GTK=3".
+            // Deshalb wird "-D" irgendwo im Token gesucht, nicht nur am Anfang.
+            let Some(position) = token.find("-D") else {
                 continue;
             };
+            let before_ok = token[..position]
+                .chars()
+                .last()
+                .map(|c| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(true);
+            if !before_ok {
+                continue;
+            }
+            let rest = &token[position + 2..];
             let Some((name, value)) = rest.split_once('=') else {
                 continue;
             };
@@ -381,6 +392,19 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
                 let Some((name, value)) = rest.split_once('=') else {
                     continue;
                 };
+                if matches!(
+                    name,
+                    "CMAKE_INSTALL_PREFIX"
+                        | "CMAKE_INSTALL_LIBDIR"
+                        | "CMAKE_INSTALL_BINDIR"
+                        | "CMAKE_BUILD_TYPE"
+                        | "CMAKE_PREFIX_PATH"
+                        | "CMAKE_C_COMPILER"
+                        | "CMAKE_CXX_COMPILER"
+                        | "DESTDIR"
+                ) {
+                    continue;
+                }
                 if name.is_empty()
                     || value.is_empty()
                     || name.len() > 48
@@ -739,6 +763,10 @@ mod tests {
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DSTATIC=ON".to_string()), "{flags:?}");
+        // Wie im echten Projekt: Schalter in einer Variablenzuweisung.
+        std::fs::write(root.join("args.sh"), "BUILD_ARGS=\"-DUSE_TOOLKIT=3\"\n").unwrap();
+        let flags = build_script_cmake_flags(&root, "arch");
+        assert!(flags.contains(&"-DUSE_TOOLKIT=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DCOUNT=2".to_string()), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("CMAKE_INSTALL_PREFIX")));
         assert!(!flags.iter().any(|f| f.contains("NOPE")));
