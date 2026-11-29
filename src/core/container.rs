@@ -4061,6 +4061,9 @@ fn build_script_with_flags(
         "set -e".to_string(),
         "set -o pipefail".to_string(),
         "trap 'chown -R $(stat -c '%u:%g' /work 2>/dev/null || echo 0:0) /work 2>/dev/null || true' EXIT".to_string(),
+        // Ohne eigenen Signal-Trap beendet ein `docker stop` (SIGTERM) die Shell,
+        // ohne den EXIT-Trap auszufuehren - die Dateien bleiben dann root.
+        "trap 'exit 143' TERM INT".to_string(),
         "export CMAKE_POLICY_VERSION_MINIMUM=3.5".to_string(),
         "export CARGO_TARGET_DIR=/work/cargo-target".to_string(),
         "export CARGO_HOME=/work/cargo-home".to_string(),
