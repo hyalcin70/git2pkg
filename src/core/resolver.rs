@@ -1713,6 +1713,34 @@ pub fn packages_from_file_database(output: &str, tool: &str) -> Vec<String> {
     packages
 }
 
+/// Paketnamen aus einer Datei-Datenbank-Ausgabe. Ein Dateitreffer ist bereits
+/// exakt; der Paketname muss deshalb nicht noch einmal gegen den Suchbegriff
+/// geprueft werden. `apt-file` nennt z. B. `libgstreamer1.0-dev` fuer
+/// `gstreamer-1.0.pc`, obwohl die Schreibweise abweicht.
+pub fn file_database_packages(output: &str, package_manager: &str, term: &str) -> Vec<String> {
+    if package_manager == "pacman" {
+        return packages_from_file_database(output, term);
+    }
+    let mut packages: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let name = match package_manager {
+            "apt" => line.split(':').next().unwrap_or("").to_string(),
+            "dnf" => dnf_package_name(line).unwrap_or_default(),
+            "zypper" => zypper_package_name(line).unwrap_or_default(),
+            _ => continue,
+        };
+        let name = name.trim().to_ascii_lowercase();
+        if valid_package_name(&name) && !packages.contains(&name) {
+            packages.push(name);
+        }
+    }
+    packages
+}
+
 /// Dateipfade aus Paketmanager-Ausgaben erkennen (z. B. die Pfadzeile unter
 /// einem `pacman -Fx`-Treffer).
 fn looks_like_path(token: &str) -> bool {
@@ -3829,6 +3857,23 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert_eq!(
             packages_from_file_database(owned, "vdb_print"),
             vec!["devtools".to_string()]
+        );
+    }
+
+    #[test]
+    fn dateidatenbank_treffer_werden_nicht_am_namen_gefiltert() {
+        // apt-file nennt `libgstreamer1.0-dev`, obwohl der Suchbegriff
+        // `gstreamer-1.0` anders geschrieben ist. Der Dateitreffer ist exakt.
+        let apt = "libgstreamer1.0-dev: /usr/lib/x86_64-linux-gnu/pkgconfig/gstreamer-1.0.pc\n";
+        assert_eq!(
+            file_database_packages(apt, "apt", "gstreamer-1.0"),
+            vec!["libgstreamer1.0-dev".to_string()]
+        );
+
+        let dnf = "libgstreamer1.0-devel-1.26.2-1.fc45.x86_64 : Development files\n";
+        assert_eq!(
+            file_database_packages(dnf, "dnf", "gstreamer-1.0"),
+            vec!["libgstreamer1.0-devel".to_string()]
         );
     }
 

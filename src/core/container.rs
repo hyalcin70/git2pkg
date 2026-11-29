@@ -9,10 +9,11 @@ use crate::core::resolver::{
     analyze_output, candidate_names, classify_failure, cmake_alternative_flags,
     cmake_option_flags_from_text, dependency_id, detect_abi_mismatch, detect_build_fixes,
     detect_repo_script_distro_rejection, detect_source_group_error, dso_missing_libraries,
-    family_key, is_cmake_policy_error, is_compiled_build_system, is_compiler_too_old,
-    is_transient_network_error, last_build_error, package_from_search, packages_from_file_database,
-    probe_commands, search_command, should_penalize_mapping, tool_file_database_commands,
-    valid_package_name, BuildRecipe, FailureKind, MappingStore, MissingDep, SourceGroupError,
+    family_key, file_database_packages, is_cmake_policy_error, is_compiled_build_system,
+    is_compiler_too_old, is_transient_network_error, last_build_error, package_from_search,
+    packages_from_file_database, probe_commands, search_command, should_penalize_mapping,
+    tool_file_database_commands, valid_package_name, BuildRecipe, FailureKind, MappingStore,
+    MissingDep, SourceGroupError,
 };
 use crate::gui::i18n::{Language, Texts};
 use regex::Regex;
@@ -1860,16 +1861,7 @@ fn resolve_dependency(
         let Ok(found) = container.exec(&command, tx) else {
             continue;
         };
-        let mut probe_packages: Vec<String> = Vec::new();
-        if manager == "pacman" {
-            probe_packages.extend(packages_from_file_database(&found.text, &term));
-        }
-        probe_packages.extend(
-            found
-                .text
-                .lines()
-                .filter_map(|line| package_from_search(line, &term, manager)),
-        );
+        let probe_packages = file_database_packages(&found.text, manager, &term);
         for candidate in probe_packages {
             if let Some(result) = try_candidate(
                 config,
@@ -4137,6 +4129,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
         .or_else(|| spec.as_ref().map(|(name, _)| package_slug(name)))
         .or_else(|| repo_name_from_url(source_url).map(|raw| package_slug(&raw)))
         .unwrap_or_else(|| "app".to_string());
+    let mut project_versioned = false;
     let version = if src.as_os_str().is_empty() {
         None
     } else {
@@ -4158,6 +4151,9 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
             .ok()
             .and_then(|text| debian_changelog_version(&text));
         let from_spec = spec.as_ref().map(|(_, version)| version.clone());
+        // Eine eigene Debian-/RPM-Rezeptur bringt ihre Version selbst mit;
+        // dpkg-buildpackage bzw. rpmbuild verwenden genau diese Angabe.
+        project_versioned = from_debian.is_some() || from_spec.is_some();
         from_debian
             .or(from_spec)
             .or(from_cargo)
@@ -4168,7 +4164,11 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
     }
     .map(|raw| version_slug(&raw))
     .unwrap_or_else(|| "0.1.0".to_string());
-    let version = snapshot_version(src, version);
+    let version = if project_versioned {
+        version
+    } else {
+        snapshot_version(src, version)
+    };
 
     let cargo = if src.as_os_str().is_empty() {
         None
@@ -5485,6 +5485,51 @@ mod tests {
     }
 
     #[test]
+    fn eigene_debian_rezeptur_behaelt_ihre_version() {
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-debian-version-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(dir.join("debian")).unwrap();
+        fs::write(
+            dir.join("debian/control"),
+            "Source: example-app\nPackage: example-app\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("debian/changelog"),
+            "example-app (1.0.0) unstable; urgency=medium\n\n  * Test\n\n -- Test <test@example.invalid>  Sun, 29 Nov 2026 00:00:00 +0000\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(git(&["init", "-q"]));
+        assert!(git(&["config", "user.email", "test@example.invalid"]));
+        assert!(git(&["config", "user.name", "Test"]));
+        assert!(git(&["add", "."]));
+        assert!(git(&["commit", "-qm", "one"]));
+        assert!(git(&["tag", "v1.0.0"]));
+        fs::write(dir.join("after-tag.txt"), "changed\n").unwrap();
+        assert!(git(&["add", "after-tag.txt"]));
+        assert!(git(&["commit", "-qm", "two"]));
+
+        let identity = project_identity("https://example.invalid/example-app", &dir);
+        assert_eq!(identity.version, "1.0.0");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn version_wird_fuer_alle_paketformate_saniert() {
         let cases = [
             ("v1.2.3", "1.2.3"),
@@ -6029,7 +6074,15 @@ mod tests {
         assert!(!content.contains("@VERSION@"), "{content}");
         assert!(!content.contains("@DATE@"), "{content}");
         assert!(content.contains("@UNKNOWN@"), "{content}");
-        assert!(content.contains("date=\"20"), "{content}");
+        let today = std::process::Command::new("date")
+            .arg("+%F")
+            .output()
+            .unwrap();
+        let today = String::from_utf8_lossy(&today.stdout);
+        assert!(
+            content.contains(&format!("date=\"{}\"", today.trim())),
+            "{content}"
+        );
         assert!(out
             .join("usr/share/mime/packages/io.example.sample.mime.xml")
             .is_file());

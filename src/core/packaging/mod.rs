@@ -471,6 +471,68 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_versionen_sortieren_in_allen_formaten() {
+        use std::cmp::Ordering;
+
+        fn vercmp(first: &str, second: &str) -> Option<Ordering> {
+            let output = std::process::Command::new("vercmp")
+                .args([first, second])
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            match String::from_utf8_lossy(&output.stdout).trim() {
+                "1" => Some(Ordering::Greater),
+                "-1" => Some(Ordering::Less),
+                "0" => Some(Ordering::Equal),
+                _ => None,
+            }
+        }
+
+        fn dpkg_gt(first: &str, second: &str) -> Option<bool> {
+            let output = std::process::Command::new("dpkg")
+                .args(["--compare-versions", first, "gt", second])
+                .status()
+                .ok()?;
+            Some(output.success())
+        }
+
+        let pairs = [
+            ("1.0.0.r5.gabc1234", "1.0.0", Ordering::Greater),
+            ("1.0.0.r5.gabc1234", "1.0.1", Ordering::Less),
+            ("1.0.0.alpha.2.r5.gabc1234", "1.0.0", Ordering::Less),
+            (
+                "1.0.0.r100.gabc1234",
+                "1.0.0.r99.gabc1234",
+                Ordering::Greater,
+            ),
+        ];
+        for (newer, older, expected) in pairs {
+            let arch_newer = arch_version(newer);
+            let arch_older = arch_version(older);
+            if let Some(actual) = vercmp(&arch_newer, &arch_older) {
+                assert_eq!(actual, expected, "{arch_newer} vs {arch_older}");
+            }
+            let deb_newer = tilde_version(newer);
+            let deb_older = tilde_version(older);
+            if let Some(greater) = dpkg_gt(&deb_newer, &deb_older) {
+                assert_eq!(
+                    greater,
+                    expected == Ordering::Greater,
+                    "{deb_newer} vs {deb_older}"
+                );
+            }
+        }
+        // Auch ohne die externen Werkzeuge muss die Umformung stimmen.
+        assert_eq!(arch_version("1.0.0.r5.gabc1234"), "1.0.0.r5.gabc1234");
+        assert_eq!(
+            tilde_version("1.0.0.alpha.2.r5.gabc1234"),
+            "1.0.0~alpha.2.r5.gabc1234"
+        );
+    }
+
+    #[test]
     fn build_pfade_in_binaries_werden_gemeldet() {
         let step = build_path_warning_step();
         assert!(step.contains("readelf -d"), "{step}");
