@@ -3949,28 +3949,15 @@ fn build_step_text_with_flags(
     if let Some(script) = repo_script {
         return format!(
             r#"script="./{name}"
-probe=$(bash "$script" --help 2>&1 || true)
-flags=""
-if printf '%s
-' "$probe" | grep -qiE 'usage|and then'; then
-  flags=$(printf '%s
-' "$probe" \
-    | grep -Ei 'usage|and then|--[a-z]|release|build' \
-    | grep -oE -- '--?[A-Za-z0-9][A-Za-z0-9-]*' \
-    | sort -u \
-    | grep -viE '^(-h|--help|-i|--interactive|--appimage|-u|--update|--upgrade|--gui)$' \
-    | tr '\n' ' ' || true)
-fi
+# Kein Probe-Lauf: `bash "$script" --help` kann bei einem Bau-Skript bereits
+# den Build starten. Das Skript wird so ausgefuehrt, wie das Projekt es
+# dokumentiert - ohne Argumente.
 # Das Skript soll in unser Staging installieren, nicht ins Container-System.
 rm -f /work/.g2p_repo_staged
 export DESTDIR=/work/out
 export PREFIX=/usr
 export CMAKE_INSTALL_PREFIX=/usr
-if [ -n "$flags" ]; then
-  bash "$script" $flags
-else
-  bash "$script"
-fi
+bash "$script"
 # Hat das Skript einen Installationsbaum erzeugt, ist dieser der Paketinhalt.
 for base in $(find . -maxdepth 4 -type d \( -name destdir -o -name staging -o -name install \) -not -path '*/CMakeFiles/*' 2>/dev/null | sort); do
   if [ -d "$base/usr" ]; then
@@ -5668,7 +5655,9 @@ mod tests {
         );
         assert!(script.contains("./compile-repo.sh"));
         assert!(script.contains("bash \"$script\""));
-        assert!(script.contains("usage|and then"));
+        // Kein Probe-Lauf mit --help, der den Build schon starten koennte.
+        assert!(!script.contains("--help 2>&1"), "{script}");
+        assert!(script.contains("export DESTDIR=/work/out"), "{script}");
         let default_with_script = build_step_text(
             &BuildSystem::CMake,
             BuildStrategy::Default,
