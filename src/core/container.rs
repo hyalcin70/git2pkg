@@ -2076,7 +2076,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let has_deps = has_local_dependencies(&src);
 
     // Ein Container fuer den gesamten Build inklusive Suche und Nachinstallation.
-    let container = BuildContainer::start(config, &work, tx)?;
+    let mut container = BuildContainer::start(config, &work, tx)?;
     let watch_done = Arc::new(AtomicBool::new(false));
     let _watch_guard = CancelWatchDone(watch_done.clone());
     {
@@ -2128,6 +2128,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut dropped_config_retries: u8 = 0;
     // Wie oft ein durch ein Signal beendeter Schritt wiederholt wurde.
     let mut transient_retries: u8 = 0;
+    // Wie oft ein gestorbener Container ersetzt wurde.
+    let mut dead_container_retries: u8 = 0;
     // Ziel-Metadaten fuer die Vorab-Analyse (Paketmanager-Name).
     let declared_target = resolved_target_info(config);
     let _ = &declared_target;
@@ -2282,6 +2284,18 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         last_output = result.text.clone();
         let deps_failed = deps_fallback_needed(&last_output, config.skip_deps);
 
+        // Ein gestorbener Container (OOM, Daemon-Neustart) beantwortet keine
+        // Befehle mehr; jede weitere Heilung liefe ins Leere.
+        if last_output.contains("is not running") && dead_container_retries < 2 {
+            dead_container_retries += 1;
+            let _ = tx.send(BuildEvent::Log(
+                "[heal] the container is gone - starting a fresh one and retrying".to_string(),
+            ));
+            container.stop();
+            container = BuildContainer::start(config, &work, tx)?;
+            continue 'attempt;
+        }
+
         if is_transient_signal_exit(&last_output) && transient_retries < 2 {
             transient_retries += 1;
             let _ = tx.send(BuildEvent::Log(
@@ -2304,6 +2318,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     "[heal] the build was killed while compiling (out of memory) - retrying with {} parallel job(s)",
                     next
                 )));
+                container.stop();
+                container = BuildContainer::start(config, &work, tx)?;
                 continue 'attempt;
             }
         }
