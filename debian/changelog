@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.43) unstable; urgency=medium
+
+  * Replace @DATE@ in AppStream data and warn about leftover placeholders.
+  * Mark untagged builds with a commit suffix instead of claiming the release.
+  * Keep an in-tree Debian/RPM recipe's own version authoritative.
+  * Accept exact file-database hits (gstreamer-1.0 -> libgstreamer1.0-dev).
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sun, 29 Nov 2026 22:10:00 +0100
+
 git2pkg (0.2.0~alpha.42) unstable; urgency=medium
 
   * Heal "DSO missing from command line" with the named library.

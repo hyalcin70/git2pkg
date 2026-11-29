@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.42}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.43}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Sun Nov 29 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.43-1
+- Replace @DATE@ in AppStream data and warn about leftover placeholders.
+- Mark untagged builds with a commit suffix instead of claiming the release.
+- Keep an in-tree Debian/RPM recipe's own version authoritative.
+- Accept exact file-database hits (gstreamer-1.0 -> libgstreamer1.0-dev).
+
 * Sun Nov 29 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.42-1
 - Heal "DSO missing from command line" with the named library.
 - Never turn a linker error into a package guess from a stale cache.
