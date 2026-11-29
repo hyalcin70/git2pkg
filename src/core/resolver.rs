@@ -2217,6 +2217,50 @@ pub fn cmake_alternative_flags(output: &str) -> Vec<String> {
     flags
 }
 
+/// Der Linker nennt bei `DSO missing from command line` die Bibliothek, die in
+/// der Link-Zeile fehlt. Der Name ist eindeutig und darf als Linker-Flag
+/// nachgereicht werden.
+pub fn dso_missing_libraries(output: &str) -> Vec<String> {
+    let regex = compiled_regex(
+        r"(?i)lib([A-Za-z0-9_+.-]+)\.so(?:\.[0-9]+)*:\s*error adding symbols: DSO missing from command line",
+    );
+    let mut libraries: Vec<String> = Vec::new();
+    for caps in regex.captures_iter(output) {
+        let name = &caps[1];
+        if name.is_empty()
+            || name.len() > 64
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+        {
+            continue;
+        }
+        if !libraries.iter().any(|seen| seen == name) {
+            libraries.push(name.to_string());
+        }
+    }
+    libraries
+}
+
+/// Die letzte Zeile, die einen echten Buildfehler beschreibt. Fuer die
+/// Endmeldung ist sie aussagekraeftiger als der zuletzt vermutete Paketname.
+pub fn last_build_error(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.contains("error adding symbols")
+                || lower.contains("undefined reference")
+                || lower.contains("cannot find -l")
+                || lower.contains("cmake error")
+                || lower.contains("fatal error")
+                || lower.starts_with("error:")
+        })
+        .map(|line| line.chars().take(300).collect())
+}
+
 /// Allgemeine Wörter sind keine Kommandozeilen-Werkzeuge.
 fn is_generic_tool_word(name: &str) -> bool {
     matches!(
@@ -3365,6 +3409,15 @@ but this file does not exist"
         assert!(probe_commands("dnf", &tool).contains(&"dnf provides '/usr/bin/nasm'".to_string()));
         assert!(probe_commands("zypper", &tool)
             .contains(&"zypper search --provides --match-exact '/usr/bin/nasm'".to_string()));
+    }
+
+    #[test]
+    fn dso_fehler_nennt_die_fehlende_bibliothek() {
+        let output = "libwx_gtk3u_core-3.1.a(utilsx11.cpp.o): undefined reference to symbol 'XGetWindowAttributes'\n/lib/x86_64-linux-gnu/libX11.so.6: error adding symbols: DSO missing from command line\n";
+        assert_eq!(dso_missing_libraries(output), vec!["X11".to_string()]);
+        assert!(last_build_error(output)
+            .unwrap_or_default()
+            .contains("DSO missing"));
     }
 
     #[test]

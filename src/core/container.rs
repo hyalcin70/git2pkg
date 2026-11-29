@@ -8,11 +8,11 @@ use crate::core::distro::{DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::{
     analyze_output, candidate_names, classify_failure, cmake_alternative_flags,
     cmake_option_flags_from_text, dependency_id, detect_abi_mismatch, detect_build_fixes,
-    detect_repo_script_distro_rejection, detect_source_group_error, family_key,
-    is_cmake_policy_error, is_compiled_build_system, is_compiler_too_old,
-    is_transient_network_error, package_from_search, packages_from_file_database, probe_commands,
-    search_command, should_penalize_mapping, tool_file_database_commands, valid_package_name,
-    BuildRecipe, FailureKind, MappingStore, MissingDep, SourceGroupError,
+    detect_repo_script_distro_rejection, detect_source_group_error, dso_missing_libraries,
+    family_key, is_cmake_policy_error, is_compiled_build_system, is_compiler_too_old,
+    is_transient_network_error, last_build_error, package_from_search, packages_from_file_database,
+    probe_commands, search_command, should_penalize_mapping, tool_file_database_commands,
+    valid_package_name, BuildRecipe, FailureKind, MappingStore, MissingDep, SourceGroupError,
 };
 use crate::gui::i18n::{Language, Texts};
 use regex::Regex;
@@ -212,6 +212,40 @@ fn is_out_of_memory_kill(output: &str) -> bool {
     output.contains("exit code 137")
 }
 
+/// Ein Linkerfehler ist keine fehlende CMake-Abhaengigkeit. Der Cache der
+/// Unterprojekte darf ihn nicht als Paketfehler umdeuten.
+fn is_linker_error(output: &str) -> bool {
+    output.contains("undefined reference")
+        || output.contains("DSO missing from command line")
+        || output.contains("cannot find -l")
+        || output.contains("error adding symbols")
+}
+
+/// Ein `*_DIR-NOTFOUND` aus einem Unterprojekt-Cache ist nur dann relevant,
+/// wenn der Name in einer Fehlerzeile des aktuellen Laufs vorkommt. Ein
+/// `Found Git: ...` ist kein Fehler und darf kein Paket ausloesen.
+fn cached_module_is_relevant(output: &str, name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    output.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        (lower.contains("error")
+            || lower.contains("could not find")
+            || lower.contains("not found")
+            || lower.contains("missing"))
+            && lower.contains(&name)
+    })
+}
+
+/// Sprachspezifische Pakete sind fuer ein C-/C++-Modul fast immer ein
+/// Fehltreffer der generischen Namenssuche (`zlib` -> `libghc-bzlib-dev`).
+fn language_specific_package(name: &str) -> bool {
+    [
+        "golang-", "librust-", "libghc-", "elpa-", "r-bioc-", "node-",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
 /// Zustand eines Selbstheilungs-Durchlaufs. Nur wenn er sich aendert, ist ein
 /// weiterer Retry derselben Strategie sinnvoll.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +274,21 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
             .any(|flag| flag.starts_with("-DCMAKE_POLICY_VERSION_MINIMUM="))
     {
         push_unique_string(&mut flags, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5".to_string());
+    }
+    // `DSO missing from command line` nennt die Bibliothek, die die Link-Zeile
+    // nicht enthaelt. Sie wird fuer den naechsten Versuch nachgereicht; das
+    // betrifft statische Bibliotheken mit transitiven Systemabhaengigkeiten.
+    let missing_dso = dso_missing_libraries(output);
+    if !missing_dso.is_empty() {
+        let libraries = missing_dso
+            .iter()
+            .map(|name| format!("-l{name}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let value = shell_quote(&format!("-Wl,--no-as-needed {libraries}"));
+        for variable in ["CMAKE_EXE_LINKER_FLAGS", "CMAKE_SHARED_LINKER_FLAGS"] {
+            push_unique_string(&mut flags, format!("-D{variable}={value}"));
+        }
     }
     flags.retain(|flag| !current.contains(flag));
     flags
@@ -1414,6 +1463,7 @@ fn try_candidate(
     if package.is_empty()
         || failed_candidates.contains(&package)
         || mappings.is_negative(family, &package)
+        || (!matches!(dep, MissingDep::Tool(_)) && language_specific_package(&package))
     {
         return None;
     }
@@ -1458,6 +1508,10 @@ fn try_candidate(
     }
     step(tx, texts.step_install(&package));
     if !try_install(config, container, &package, tx, db_synced) {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[pkg] '{}' could not be installed - it may conflict with an installed package; see the package manager output above",
+            package
+        )));
         failed_candidates.insert(package.clone());
         mappings.learn_negative(family, &package);
         return None;
@@ -1691,8 +1745,11 @@ fn find_cmake_config(
     tx: &Sender<BuildEvent>,
 ) -> Option<String> {
     let lower = safe.to_ascii_lowercase();
+    // Zuerst die vom Superbuild selbst installierten Configs: sonst ersetzt
+    // ein Systempaket (z. B. Boost 1.83) die Version, gegen die das Projekt
+    // gebaut wurde (Boost 1.84 im destdir).
     let command = format!(
-        "find /usr /usr/local -maxdepth 6 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
+        "find /work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
         safe, lower
     );
     container
@@ -2823,8 +2880,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             append_subproject_errors(&work, &mut last_output);
         }
         let mut missing = analyze_output(&last_output);
-        if missing.is_empty() {
-            let cached = subproject_missing_modules(&work);
+        if missing.is_empty() && !is_linker_error(&last_output) {
+            let cached: Vec<String> = subproject_missing_modules(&work)
+                .into_iter()
+                .filter(|name| cached_module_is_relevant(&last_output, name))
+                .collect();
             if !cached.is_empty() {
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[heal] subproject CMake cache reports missing modules: {}",
@@ -2903,6 +2963,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             if let Some(detail) = crate::core::resolver::first_cmake_error(&last_output) {
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[failure] CMake configure error: {}",
+                    detail
+                )));
+            } else if let Some(detail) = last_build_error(&last_output) {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[failure] last build error: {}",
                     detail
                 )));
             }
@@ -3104,6 +3169,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 continue 'attempt;
             }
             if !round_progress {
+                if let Some(detail) = last_build_error(&last_output) {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[failure] last build error: {}",
+                        detail
+                    )));
+                }
                 mark_failed_build(&work);
                 if let MissingDep::CMakeModule(name) = &dep {
                     if rejected_modules.contains(name) {
@@ -7320,6 +7391,28 @@ mod tests {
     }
 
     #[test]
+    fn cache_treffer_zaehlt_nur_im_fehlerfall() {
+        assert!(cached_module_is_relevant(
+            "CMake Error at CMakeLists.txt:10 (find_package):\n  Could NOT find Boost",
+            "Boost"
+        ));
+        assert!(!cached_module_is_relevant(
+            "-- Found Git: /usr/bin/git (found version \"2.47.3\")",
+            "Git"
+        ));
+    }
+
+    #[test]
+    fn sprachspezifische_pakete_werden_nicht_geraten() {
+        assert!(language_specific_package("libghc-bzlib-dev"));
+        assert!(language_specific_package(
+            "librust-cargo-credential-libsecret-dev"
+        ));
+        assert!(!language_specific_package("libsecret-1-dev"));
+        assert!(!language_specific_package("zlib1g-dev"));
+    }
+
+    #[test]
     fn build_script_setzt_chown_trap() {
         let identity = ProjectIdentity {
             name: "example-app".to_string(),
@@ -7391,6 +7484,21 @@ mod tests {
             .any(|flag| flag.to_ascii_lowercase().contains("eigen")));
         let again = cmake_retry_flags(output, &flags);
         assert!(again.is_empty());
+
+        let dso = "libwx_gtk3u_core-3.1.a(utilsx11.cpp.o): undefined reference to symbol 'XGetWindowAttributes'\n/lib/x86_64-linux-gnu/libX11.so.6: error adding symbols: DSO missing from command line\n";
+        let linker_flags = cmake_retry_flags(dso, &[]);
+        assert!(
+            linker_flags
+                .iter()
+                .any(|flag| flag.contains("CMAKE_EXE_LINKER_FLAGS") && flag.contains("-lX11")),
+            "{linker_flags:?}"
+        );
+        assert!(
+            linker_flags
+                .iter()
+                .any(|flag| flag.contains("CMAKE_SHARED_LINKER_FLAGS")),
+            "{linker_flags:?}"
+        );
     }
 
     #[test]

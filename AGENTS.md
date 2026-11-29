@@ -179,6 +179,18 @@ has no reliable file-to-package lookup, so the scan stays with the hard
 dependencies there. In Debian containers `apt-file update` must run without
 `-qq`: the quiet form leaves an empty cache and every later lookup fails.
 
+A linker error is never turned into a package guess. `DSO missing from command
+line` names the missing library, which is added for the retry as
+`-Wl,--no-as-needed -l<name>` in `CMAKE_EXE_LINKER_FLAGS` and
+`CMAKE_SHARED_LINKER_FLAGS`. `*_DIR-NOTFOUND` from subproject caches counts only
+when the name appears in an error line of the current run; `Found Git: ...` is
+not an error. CMake configs installed by the superbuild (`deps-build/destdir`)
+are searched before `/usr`, so a system package cannot silently replace the
+version the project built. The generic package search ignores `golang-`,
+`librust-`, `libghc-`, `elpa-`, `r-bioc-` and `node-` packages for C/C++
+dependencies; the curated mapping table carries the common module names
+(`Freetype`, `Git`, `GTK3`, `LIBSECRET`, ...).
+
 **Log language policy:** static UI text is localized in five languages
 (`src/gui/i18n.rs`), but live build logs are English technical diagnostics
 (`[learn]`, `[warn]`, `[strategy]`, `[retry]`, `[cmake]`, ...). Do not add new
