@@ -3062,6 +3062,15 @@ mod tests {
     }
 
     #[test]
+    fn erkennt_config_aus_echter_zeile() {
+        let line = "[failure] CMake configure error: CMake Error at /work/deps-build/destdir/usr/local/lib/cmake/openssl/openssl-targets.cmake:84 (message): The imported target \"OpenSSL::SSL\" references the file \"/work/deps-build/destdir/usr/local/lib/libssl.lib\" but this file does not exist.  Possible reasons include:";
+        assert_eq!(
+            staged_cmake_config_to_drop(line).as_deref(),
+            Some("/work/deps-build/destdir/usr/local/lib/cmake/openssl")
+        );
+    }
+
+    #[test]
     fn unbrauchbares_projekt_config_wird_erkannt() {
         let text = r#"CMake Error at /work/deps-build/destdir/usr/local/lib/cmake/openssl/openssl-targets.cmake:84 (message):
   The imported target "OpenSSL::SSL" references the file

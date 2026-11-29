@@ -1920,6 +1920,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut allowed_rounds: u8 = INITIAL_HEAL_ROUNDS;
     // Flags aus dem projekt-eigenen Bau-Skript werden einmal gelesen.
     let mut project_flags: Option<Vec<String>> = None;
+    // Wie oft eine unbrauchbare Projekt-Config verworfen wurde (Begrenzung
+    // gegen Endlosschleifen, falls etwas sie immer wieder anlegt).
+    let mut dropped_config_retries: u8 = 0;
     'attempt: loop {
         if config.cancel_flag.load(Ordering::Relaxed) {
             return Err(abort_running_build(&container, config, tx));
@@ -2301,13 +2304,19 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // einer anderen Plattform zeigen (etwa `.lib` unter Linux). CMake
         // bricht dann ab, obwohl die Bibliothek vorhanden ist. Das unbrauchbare
         // Paket wird einmal entfernt und der Versuch wiederholt.
-        if config.drop_cmake_config.is_none() {
+        if dropped_config_retries < 2 {
             if let Some(dir) = crate::core::resolver::staged_cmake_config_to_drop(&last_output) {
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[heal] project CMake config points at missing files - dropping {} and retrying",
                     dir
                 )));
+                // Im Deps-Lauf entfernt das Skript den Pfad nach dem Abhaengigkeitsbau;
+                // sonst muss es hier sofort geschehen.
+                if !deps_first {
+                    let _ = container.exec(&format!("rm -rf {}", shell_quote(&dir)), tx);
+                }
                 config.drop_cmake_config = Some(dir);
+                dropped_config_retries += 1;
                 continue;
             }
         }
