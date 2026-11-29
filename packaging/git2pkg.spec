@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.40}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.41}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,14 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Sun Nov 29 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.41-1
+- Reuse a project's built dependencies between runs (cache).
+- Read declared dependencies from build scripts, CI and nested CMakeLists.
+- Translate library names into the distribution's package name.
+- Recognise and heal out-of-memory kills; keep compiled objects.
+- Parse real tar/dpkg-deb output for package verification.
+- Install a finished package from the GUI through pkexec.
+
 * Sat Nov 28 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.40-1
 - Prerelease versions sort below the final release in Debian, RPM and Arch.
 - A chosen target image decides the package family.
