@@ -15,32 +15,20 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     lines.push(format!(
         r#"if [ -f /work/src/debian/control ] && [ -f /work/src/debian/rules ]; then
   echo '[pkg] in-tree Debian packaging detected - using dpkg-buildpackage' >&2
-  package='{name}'
   if ( cd /work/src && dpkg-buildpackage -b -us -uc -tc >/dev/null 2>&1 ); then
+    got=0
     for candidate in /work/*.deb; do
       case "$candidate" in *-dbgsym_*|*-dbg_*|*.ddeb) continue;; esac
-      case "$(basename "$candidate")" in
-        "$package"_*)
-          if dpkg-deb -c "$candidate" 2>/dev/null | grep -qE 'usr/(bin|lib|lib64)/'; then
-            cp "$candidate" /work/dist/
-            echo "[pkg] native package: $(basename "$candidate")" >&2
-            echo '{ok_marker}'
-            exit 0
-          fi
-          echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
-          exit 1
-          ;;
-      esac
-    done
-    for candidate in /work/*.deb; do
-      case "$candidate" in *-dbgsym_*|*-dbg_*|*.ddeb) continue;; esac
-      if dpkg-deb -c "$candidate" 2>/dev/null | grep -qE 'usr/(bin|lib|lib64)/'; then
+      if dpkg-deb -c "$candidate" 2>/dev/null | grep -qE 'usr/(bin|sbin|lib|lib64|share)/'; then
         cp "$candidate" /work/dist/
         echo "[pkg] native package: $(basename "$candidate")" >&2
-        echo '{ok_marker}'
-        exit 0
+        got=1
       fi
     done
+    if [ "$got" = 1 ]; then
+      echo '{ok_marker}'
+      exit 0
+    fi
   fi
   echo '[pkg] in-tree packaging failed - using the generated build' >&2
 fi"#

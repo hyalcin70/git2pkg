@@ -16,13 +16,19 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
   topdir=/work/rpmbuild
   mkdir -p "$topdir"/{{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}}
   if ( cd /work/src && QA_RPATHS=0x0001 rpmbuild -bb --define "_topdir $topdir" "$spec" ) >/dev/null 2>&1; then
-    rpm_file=$(find "$topdir/RPMS" -type f -name '*.rpm' -print -quit 2>/dev/null)
-    if [ -n "$rpm_file" ] && rpm -qlp "$rpm_file" 2>/dev/null | grep -qE '^/usr/(bin|lib|lib64)/'; then
+  got=0
+  for rpm_file in $(find "$topdir/RPMS" -type f -name '*.rpm' 2>/dev/null | sort); do
+    case "$rpm_file" in *-debuginfo-*|*-debugsource-*|*-dbgsym-*) continue;; esac
+    if rpm -qlp "$rpm_file" 2>/dev/null | grep -qE '^/usr/(bin|sbin|lib|lib64|share)/'; then
       cp "$rpm_file" /work/dist/
       echo "[pkg] native package: $(basename "$rpm_file")" >&2
-      echo '{ok_marker}'
-      exit 0
+      got=1
     fi
+  done
+  if [ "$got" = 1 ]; then
+    echo '{ok_marker}'
+    exit 0
+  fi
   fi
   echo '[pkg] in-tree spec failed - using the generated spec' >&2
 fi"#,
@@ -56,13 +62,17 @@ fi"#,
     ));
     lines.push(
         [
-            "rpm_file=$(find /root/rpmbuild/RPMS /usr/src/packages/RPMS -type f -name \"*.rpm\" -print -quit 2>/dev/null || true)",
-            "if [ -z \"$rpm_file\" ]; then",
+            "got=0",
+            "for rpm_file in $(find /root/rpmbuild/RPMS /usr/src/packages/RPMS -type f -name \"*.rpm\" 2>/dev/null | sort); do",
+            "  case \"$rpm_file\" in *-debuginfo-*|*-debugsource-*|*-dbgsym-*) continue;; esac",
+            "  cp \"$rpm_file\" /work/dist/",
+            "  got=1",
+            "done",
+            "if [ \"$got\" = 0 ]; then",
             "  echo \"[pkg] no RPM file found\" >&2",
             "  find /root/rpmbuild/RPMS /usr/src/packages/RPMS -maxdepth 3 -print 2>/dev/null || true",
             "  exit 1",
             "fi",
-            "cp \"$rpm_file\" /work/dist/",
         ]
         .join("\n"),
     );
@@ -171,7 +181,8 @@ mod tests {
             assert!(script
                 .contains("mkdir -p /root/rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}"));
             assert!(script.contains("--define \"_topdir /root/rpmbuild\""));
-            assert!(script.contains("find /root/rpmbuild/RPMS /usr/src/packages/RPMS -type f -name \"*.rpm\" -print -quit"));
+            assert!(script.contains("for rpm_file in $(find /root/rpmbuild/RPMS"));
+            assert!(script.contains("*-debuginfo-*"));
             assert!(script.contains("cp \"$rpm_file\" /work/dist/"));
             assert!(!script.contains("cp \"$HOME\"/rpmbuild/RPMS/*/*.rpm"));
         }

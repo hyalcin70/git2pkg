@@ -63,6 +63,9 @@ done"#.to_string(),
     lines.push("mkdir -p /work/pkg /work/dist".to_string());
     lines.push(format!(
         r#"installed_size=$(du -sb /work/out 2>/dev/null | cut -f1)
+# Alle gestagten Wurzelverzeichnisse einpacken, nicht nur usr/: Projekte legen
+# auch /etc, /opt oder /var ab, die sonst stillschweigend fehlen wuerden.
+entries=$(cd /work/out && ls -A | grep -vxE '\.PKGINFO|\.MTREE' | tr '\n' ' ')
 cat > /work/out/.PKGINFO <<PKGINFO_EOF
 pkgname = {name}
 pkgbase = {name}
@@ -76,8 +79,8 @@ arch = {arch}
 license = {license}
 PKGINFO_EOF
 for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
-(cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO usr)
-(cd /work/out && bsdtar --zstd --options zstd:compression-level=19 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE usr)
+(cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO $entries)
+(cd /work/out && bsdtar --zstd --options zstd:compression-level=19 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE $entries)
 rm -f /work/out/.PKGINFO /work/out/.MTREE"#,
         name = ctx.name,
         version = version,
@@ -149,6 +152,9 @@ mod tests {
         assert!(script.contains(".PKGINFO"));
         assert!(script.contains("depend = $dep"));
         assert!(script.contains("bsdtar --zstd"));
+        // /etc, /opt und /var duerfen nicht verloren gehen.
+        assert!(script.contains("ls -A | grep -vxE"), "{script}");
+        assert!(script.contains("$entries"), "{script}");
         assert!(script.contains("zstd:compression-level=19"));
         assert!(script.contains("pkgver = 1.0.0_beta.1-1"));
         assert!(!script.contains("makepkg -s --noconfirm"));
