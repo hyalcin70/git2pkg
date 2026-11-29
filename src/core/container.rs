@@ -1145,6 +1145,89 @@ fn package_available(
         .unwrap_or(false)
 }
 
+/// Sucht in der Paketdatenbank nach einem Namen und waehlt den passendsten
+/// Treffer. Letzte Instanz, wenn kein Namensschema passt - etwa `OSMesa`, das
+/// auf Debian `libosmesa6-dev` heisst.
+fn parse_search_output(package_manager: &str, text: &str, query: &str) -> Option<String> {
+    let query = query.to_ascii_lowercase();
+    let mut best: Option<(u8, String)> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('=') || line.starts_with('-') {
+            continue;
+        }
+        let name = match package_manager {
+            "pacman" => line
+                .split_whitespace()
+                .next()
+                .and_then(|token| token.rsplit('/').next()),
+            "zypper" => line
+                .split('|')
+                .next()
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && !value.contains(' ')),
+            // dnf haengt die Architektur an (`pkg.x86_64`); Punkte im Namen
+            // selbst (webkit2gtk4.1) bleiben erhalten.
+            _ => line.split_whitespace().next().map(|token| {
+                [
+                    ".x86_64", ".noarch", ".aarch64", ".i686", ".i586", ".armv7hl",
+                ]
+                .iter()
+                .find_map(|arch| token.strip_suffix(arch))
+                .unwrap_or(token)
+            }),
+        };
+        let Some(name) = name else { continue };
+        let lower = name.to_ascii_lowercase();
+        if !lower.contains(&query) || !valid_package_name(name) {
+            continue;
+        }
+        // Entwicklungs-/Bibliothekspakete zuerst, sonst der erste Treffer.
+        let score = if lower.ends_with("-dev") || lower.ends_with("-devel") {
+            0
+        } else if lower.starts_with("lib") {
+            1
+        } else {
+            2
+        };
+        if best.as_ref().map(|(current, _)| score < *current) != Some(false) {
+            best = Some((score, name.to_string()));
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+fn search_package(
+    container: &BuildContainer,
+    package_manager: &str,
+    query: &str,
+    tx: &Sender<BuildEvent>,
+) -> Option<String> {
+    let base = query.trim_start_matches("lib").to_ascii_lowercase();
+    if base.len() < 3
+        || !base
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_+-.".contains(c))
+    {
+        return None;
+    }
+    let command = match package_manager {
+        "pacman" => format!("pacman -Ss {} 2>/dev/null", shell_quote(&base)),
+        "apt" => format!(
+            "apt-cache search --names-only {} 2>/dev/null",
+            shell_quote(&base)
+        ),
+        "dnf" => format!("dnf -q search {} 2>/dev/null", shell_quote(&base)),
+        "zypper" => format!(
+            "zypper --non-interactive search {} 2>/dev/null",
+            shell_quote(&base)
+        ),
+        _ => return None,
+    };
+    let output = container.exec(&command, tx).ok()?;
+    parse_search_output(package_manager, &output.text, &base)
+}
+
 /// Installiert einen Kandidaten und prüft anschließend, ob er die fehlende
 /// Abhängigkeit wirklich bereitstellt. Nur dann gilt er als Lösung.
 #[allow(clippy::too_many_arguments)]
@@ -1179,6 +1262,17 @@ fn try_candidate(
                 )));
                 package = variant;
                 break;
+            }
+        }
+    }
+    if !package_available(container, &manager, &package, tx) {
+        if let Some(found) = search_package(container, &manager, &package, tx) {
+            if found != package {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[pkg] '{}' not in the repository - package search suggests '{}'",
+                    package, found
+                )));
+                package = found;
             }
         }
     }
@@ -6025,6 +6119,30 @@ mod tests {
                 "archlinux:2026.01"
             )
         );
+    }
+
+    #[test]
+    fn paketsuche_waehlt_das_entwicklungspaket() {
+        // Debian: `libosmesa6-dev - Mesa Off-screen rendering ...`
+        let apt = "libosmesa6-dev - Mesa Off-screen rendering extension -- development\nlibosmesa6 - Mesa Off-screen rendering extension\n";
+        assert_eq!(
+            parse_search_output("apt", apt, "osmesa").as_deref(),
+            Some("libosmesa6-dev")
+        );
+        // Fedora/dnf: `webkit2gtk4.1-devel.x86_64 : ...`
+        let dnf =
+            "webkit2gtk4.1-devel.x86_64 : Development files\nwebkit2gtk4.1.x86_64 : Runtime\n";
+        assert_eq!(
+            parse_search_output("dnf", dnf, "webkit2gtk").as_deref(),
+            Some("webkit2gtk4.1-devel")
+        );
+        // Arch: `extra/mesa-amber 21.3.9-8`
+        let pacman = "extra/mesa-amber 21.3.9-8\n    Mesa without libglvnd\n";
+        assert_eq!(
+            parse_search_output("pacman", pacman, "mesa").as_deref(),
+            Some("mesa-amber")
+        );
+        assert_eq!(parse_search_output("apt", "", "osmesa"), None);
     }
 
     #[test]
