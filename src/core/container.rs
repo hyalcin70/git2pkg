@@ -2887,7 +2887,7 @@ fn with_deps_prebuild_flags(script: &str, flags: &[String], drop_config: Option<
         lines.insert(
             index + 1,
             format!(
-                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; {drop}if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
+                "for sub in /work/src/deps /work/src/third_party; do if [ -f \"$sub/CMakeLists.txt\" ]; then echo '[deps] reconfiguring local dependencies (downloaded sources are kept)'; rm -f /work/deps-build/CMakeCache.txt; cmake -S \"$sub\" -B /work/deps-build -DCMAKE_INSTALL_PREFIX=/work/deps-install {configure_flags} && cmake --build /work/deps-build && cmake --install /work/deps-build || {{ echo '[deps] build failed - resolver takes over'; exit 1; }}; fi; done; {drop}g2p_prune_cmake_configs /work/deps-build/destdir /work/build; if [ -d /work/deps-build/destdir ]; then echo '[deps] overlaying staged dependencies into the container root'; cp -a /work/deps-build/destdir/. / 2>/dev/null || true; fi"
             ),
         );
     }
@@ -4072,6 +4072,29 @@ fn build_script_with_flags(
         // Parallelitaet an den Speicher binden: viele C++-Uebersetzungen
         // brauchen je 1-2 GB. Auf einem 8-GB-Rechner fuehren 16 Auftraege
         // zum OOM-Kill, der wie ein Compilerfehler aussieht.
+        // Entfernt CMake-Paketkonfigurationen, die auf plattformfremde Dateien
+        // zeigen (etwa Windows-`.lib` aus einem Superbuild). Sie bringen CMake
+        // zum Abbruch, obwohl die Bibliothek vorhanden ist.
+        r#"g2p_prune_cmake_configs() {
+          local base dir pkg file bad
+          for base in "$@"; do
+            [ -d "$base" ] || continue
+            for dir in $(find "$base" -maxdepth 5 -type d -name cmake 2>/dev/null); do
+              for pkg in "$dir"/*; do
+                [ -d "$pkg" ] || continue
+                bad=0
+                for file in $(grep -rhoE '/[^" ]+\.(lib|dll)' "$pkg" 2>/dev/null | sort -u); do
+                  if [ ! -e "$file" ]; then bad=1; break; fi
+                done
+                if [ "$bad" = 1 ]; then
+                  echo "[deps] dropping unusable CMake config $(basename "$pkg")" >&2
+                  rm -rf "$pkg"
+                fi
+              done
+            done
+          done
+        }"#
+        .to_string(),
         r#"g2p_jobs() {
           local cpus mem jobs by_mem
           cpus=$(nproc 2>/dev/null || echo 1)
@@ -5673,6 +5696,29 @@ mod tests {
             BuildStrategy::DirectStagingFallback.next(true),
             BuildStrategy::Default
         );
+    }
+
+    #[test]
+    fn erzeugtes_buildskript_ist_syntaktisch_gueltig() {
+        let config = config(DistroFamily::Arch, TargetFormat::NativePackage);
+        let script = build_script(
+            &config,
+            &BuildSystem::CMake,
+            &["example-package".to_string()],
+        );
+        let path = std::env::temp_dir().join(format!("g2p-script-{}.sh", std::process::id()));
+        std::fs::write(&path, script.clone()).unwrap();
+        let status = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&path)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(true);
+        let _ = std::fs::remove_file(&path);
+        assert!(status, "generated build script is not valid bash");
+        // Die Hilfsfunktionen muessen enthalten sein, sonst bricht der Lauf ab.
+        assert!(script.contains("g2p_prune_cmake_configs()"), "{script}");
+        assert!(script.contains("g2p_jobs()"), "{script}");
     }
 
     #[test]

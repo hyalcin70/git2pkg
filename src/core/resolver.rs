@@ -1884,47 +1884,49 @@ pub struct BuildFix {
 /// Bewusst eng: nur Pfade unter `/work/`, nur der CMake-Import-Fehler und nur
 /// Config-Verzeichnisse. So kann kein Systempaket versehentlich getroffen werden.
 pub fn staged_cmake_config_to_drop(output: &str) -> Option<String> {
-    if !output.contains("but this file does not exist") {
+    // CMake bricht lange Meldungen um ("but this file does\nnot exist").
+    // Deshalb wird der Text normalisiert, bevor gesucht wird.
+    let normalized = output.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !normalized.contains("but this file does not exist") {
         return None;
     }
-    for line in output.lines() {
-        let line = line.trim();
-        if !line.contains("/work/") || !line.contains("/cmake/") {
+    let staging = [
+        "/work/deps-build/",
+        "/work/build/",
+        "/work/install/",
+        "/work/src/build/",
+        "/work/src/deps-build/",
+        "/work/src/install/",
+    ];
+    for raw in normalized.split_whitespace() {
+        let token = raw.trim_matches(|c: char| {
+            c == '"' || c == '\'' || c == ',' || c == ';' || c == ')' || c == '(' || c == ':'
+        });
+        if !staging.iter().any(|prefix| token.starts_with(prefix)) {
             continue;
         }
-        // Nur Staging-Baeume des Builds, niemals der Projektquelltext: ein
-        // eigener `Find*.cmake` unter /work/src/cmake/modules ist etwas anderes
-        // und darf nicht geloescht werden.
-        let start = ["/work/deps-build/", "/work/build/", "/work/install/"]
-            .iter()
-            .filter_map(|prefix| line.find(prefix))
-            .min()?;
-        let rest = &line[start..];
-        let marker = "/cmake/";
-        let idx = rest.find(marker)?;
-        let after = &rest[idx + marker.len()..];
-        let name = after.split('/').next()?;
+        let Some(idx) = token.find("/cmake/") else {
+            continue;
+        };
+        let after = &token[idx + "/cmake/".len()..];
+        let Some(name) = after.split('/').next() else {
+            continue;
+        };
         if name.is_empty()
+            || name.len() > 48
             || !name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_+-.".contains(c))
         {
             continue;
         }
-        let dir = format!("{}{}{}", &rest[..idx], marker, name);
-        if dir.contains("..") {
-            continue;
-        }
-        return Some(dir);
+        return Some(format!("{}{}{}", &token[..idx], "/cmake/", name));
     }
     None
 }
 
 /// Sammelt CMake-Variablen, die eine Bibliotheksdatei erwarten, aus
 /// Meldungen der Form `Could NOT find GLEW (missing: GLEW_LIBRARIES)`.
-///
-/// Der Rueckgabewert enthaelt den Variablennamen (fuer `-D<Var>=<Pfad>` oder
-/// `CMAKE_LIBRARY_PATH`) und den Suchbegriff (`glew` -> `libglew*.so`).
 pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for line in output.lines() {
@@ -1939,10 +1941,8 @@ pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
         if close <= open {
             continue;
         }
-        let missing = &line[open + 1..close];
-        for token in missing.split_whitespace() {
+        for token in line[open + 1..close].split_whitespace() {
             let token = token.trim_matches(|c: char| c == '(' || c == ')' || c == ',');
-            // Sowohl `X_LIBRARY` als auch `X_LIBRARIES` koennen gesetzt werden.
             let Some(stem) = token
                 .strip_suffix("_LIBRARIES")
                 .or_else(|| token.strip_suffix("_LIBRARY"))
@@ -1950,13 +1950,12 @@ pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
                 continue;
             };
             if stem.is_empty()
-                || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 || stem.len() > 40
+                || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             {
                 continue;
             }
-            let search = stem.to_ascii_lowercase();
-            let entry = (token.to_string(), search);
+            let entry = (token.to_string(), stem.to_ascii_lowercase());
             if !found.contains(&entry) {
                 found.push(entry);
             }
@@ -1966,9 +1965,6 @@ pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
 }
 
 /// Wie [`missing_library_vars`], aber fuer Include-Verzeichnisse.
-///
-/// CMake meldet oft beides getrennt (`WEBKIT_LIBRARY`, `WEBKIT_INCLUDE_DIR`).
-/// Nur die Bibliothek zu setzen reicht dann nicht.
 pub fn missing_include_vars(output: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for line in output.lines() {
@@ -3095,6 +3091,12 @@ but this file does not exist"
                 "CMake Error at /work/src/cmake/modules/FindFoo.cmake:12 (message):\n  but this file does not exist"
             ),
             None
+        );
+        // Umgebrochene Meldung (CMake bricht bei 80 Spalten um).
+        let wrapped = "CMake Error at /work/build/lib/cmake/Thing/ThingConfig.cmake:4\n  The imported target references the file but this file does\n  not exist.";
+        assert_eq!(
+            staged_cmake_config_to_drop(wrapped).as_deref(),
+            Some("/work/build/lib/cmake/Thing")
         );
     }
 
