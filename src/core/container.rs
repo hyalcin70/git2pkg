@@ -1811,6 +1811,19 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
     let family = family_key(&resolved_target_info(config).family);
+    // Abhaengigkeitsbau aus einem frueheren Lauf wiederverwenden: der Container
+    // sieht immer /work/deps-build, deshalb bleiben die Pfade darin gueltig.
+    let deps_target = resolved_target_info(config);
+    let deps_key = workspace_commit(&src)
+        .map(|commit| deps_cache_key(&config.url, &commit, family, &deps_target.base_image));
+    if let Some(key) = deps_key.as_deref() {
+        restore_deps_cache(&work, key, tx);
+    }
+    let _deps_cache_guard = DepsCacheGuard {
+        key: deps_key,
+        work: work.clone(),
+        tx: tx.clone(),
+    };
 
     let mut repo_script = config
         .repo_script
@@ -4293,6 +4306,142 @@ esac"#
 
 /// Stabiler Cache-Key aus der Repository-URL (FNV-1a), damit ein erneuter
 /// Build desselben Repos den vorhandenen Quellcode wiederfindet.
+/// Verzeichnis der wiederverwendbaren Abhaengigkeitsbauten.
+fn deps_cache_root() -> PathBuf {
+    git2pkg_cache_root().join("deps")
+}
+
+/// Schluessel eines Abhaengigkeitsbaus: Projektstand, Zielfamilie und Image.
+/// Aendert sich einer davon, ist der Eintrag ungueltig.
+fn deps_cache_key(url: &str, commit: &str, family: &str, image: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for part in [url, commit, family, image] {
+        for byte in part.as_bytes() {
+            hash ^= *byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0x1f;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+/// Commit des geklonten Projekts (leer, wenn nicht ermittelbar).
+fn workspace_commit(src: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(src)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// Kopiert einen Baum mit erhaltenen Rechten und Zeitstempeln (schnell, weil
+/// `cp -a` verwendet wird - Abhaengigkeitsbaeume haben zehntausende Dateien).
+fn copy_tree_fast(from: &Path, to: &Path) -> bool {
+    if let Some(parent) = to.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    Command::new("cp")
+        .arg("-a")
+        .arg(from)
+        .arg(to)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Behaelt nur die juengsten Eintraege des Abhaengigkeits-Caches.
+fn prune_deps_cache(max_entries: usize) -> usize {
+    let root = deps_cache_root();
+    let Ok(entries) = fs::read_dir(&root) else {
+        return 0;
+    };
+    let mut items: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            path.is_dir().then_some((modified, path))
+        })
+        .collect();
+    items.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    let mut removed = 0usize;
+    for (_, path) in items.into_iter().skip(max_entries) {
+        if fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Legt den Abhaengigkeitsbau im Cache ab, sobald der Lauf endet.
+struct DepsCacheGuard {
+    key: Option<String>,
+    work: PathBuf,
+    tx: Sender<BuildEvent>,
+}
+
+impl Drop for DepsCacheGuard {
+    fn drop(&mut self) {
+        let Some(key) = self.key.as_deref() else {
+            return;
+        };
+        let deps = self.work.join("deps-build");
+        if !deps.is_dir() {
+            return;
+        }
+        let target = deps_cache_root().join(key);
+        if target.join("deps-build").is_dir() {
+            return;
+        }
+        let staging = deps_cache_root().join(format!("{key}.tmp"));
+        let _ = fs::remove_dir_all(&staging);
+        if !copy_tree_fast(&deps, &staging.join("deps-build")) {
+            let _ = fs::remove_dir_all(&staging);
+            return;
+        }
+        if fs::rename(&staging, &target).is_err() {
+            let _ = fs::remove_dir_all(&staging);
+            return;
+        }
+        let removed = prune_deps_cache(3);
+        let _ = self.tx.send(BuildEvent::Log(format!(
+            "[cache] built dependencies kept for the next run ({})",
+            key
+        )));
+        if removed > 0 {
+            let _ = self.tx.send(BuildEvent::Log(format!(
+                "[cache] removed {} older dependency build(s)",
+                removed
+            )));
+        }
+    }
+}
+
+/// Stellt einen frueheren Abhaengigkeitsbau wieder her, wenn er zum Projektstand
+/// passt. Der Container sieht immer denselben Pfad `/work/deps-build`, deshalb
+/// bleiben die absoluten Pfade in den CMake-Dateien gueltig.
+fn restore_deps_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bool {
+    if work.join("deps-build").is_dir() {
+        return false;
+    }
+    let cached = deps_cache_root().join(key).join("deps-build");
+    if !cached.is_dir() {
+        return false;
+    }
+    if !copy_tree_fast(&cached, &work.join("deps-build")) {
+        return false;
+    }
+    let _ = tx.send(BuildEvent::Log(format!(
+        "[cache] reusing built dependencies from an earlier run ({})",
+        key
+    )));
+    true
+}
+
 fn source_cache_key(url: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in url.as_bytes() {
@@ -5698,6 +5847,53 @@ mod tests {
         assert_eq!(
             BuildStrategy::DirectStagingFallback.next(true),
             BuildStrategy::Default
+        );
+    }
+
+    #[test]
+    fn abhaengigkeits_schluessel_haengt_von_stand_und_ziel_ab() {
+        let base = deps_cache_key(
+            "https://example.invalid/app",
+            "abc123",
+            "arch",
+            "archlinux:latest",
+        );
+        assert_eq!(
+            base,
+            deps_cache_key(
+                "https://example.invalid/app",
+                "abc123",
+                "arch",
+                "archlinux:latest"
+            )
+        );
+        // Neuer Commit, andere Familie oder anderes Image ergeben einen neuen Schluessel.
+        assert_ne!(
+            base,
+            deps_cache_key(
+                "https://example.invalid/app",
+                "def456",
+                "arch",
+                "archlinux:latest"
+            )
+        );
+        assert_ne!(
+            base,
+            deps_cache_key(
+                "https://example.invalid/app",
+                "abc123",
+                "debian",
+                "archlinux:latest"
+            )
+        );
+        assert_ne!(
+            base,
+            deps_cache_key(
+                "https://example.invalid/app",
+                "abc123",
+                "arch",
+                "archlinux:2026.01"
+            )
         );
     }
 
