@@ -76,7 +76,7 @@ done
 # Icons unter hicolor/ brauchen das Icon-Theme-Paket.
 if [ -d /work/out/usr/share/icons/hicolor ]; then
   case ",$depends," in
-    *",hicolor-icon-theme,"*) ;;
+    *",hicolor-icon-theme,"*|*", hicolor-icon-theme,"*) ;;
     *) depends="${depends:+$depends, }hicolor-icon-theme" ;;
   esac
 fi
@@ -86,8 +86,10 @@ if [ -s /work/g2p_optional_deps ]; then
   while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
     # Versionierte Abhaengigkeiten wie `libc6 (>= 2.34)` ebenfalls erkennen.
-    case ",$depends," in *",$pkg,"*|*",$pkg ("*) continue ;; esac
-    case ",$recommends," in *",$pkg,"*) continue ;; esac
+    # dpkg-shlibdeps trennt mit ", ", der erste Eintrag hat kein fuehrendes
+    # Leerzeichen. Beide Formen muessen als bereits vorhanden gelten.
+    case ",$depends," in *",$pkg,"*|*", $pkg,"*|*", $pkg ("*) continue ;; esac
+    case ",$recommends," in *",$pkg,"*|*", $pkg,"*) continue ;; esac
     recommends="${recommends:+$recommends, }$pkg"
   done < /work/g2p_optional_deps
 fi"#.to_string(),

@@ -1779,7 +1779,12 @@ fn finder_broken_flags(
     module: &str,
     tx: &Sender<BuildEvent>,
 ) -> Vec<String> {
-    let mut flags = vec!["-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string()];
+    // Kein globales PREFER_CONFIG: Das wuerde jedes find_package auf eine
+    // Config-Datei umstellen. Der Superbuild liefert z. B. ein
+    // `freetype-config.cmake`, das nur `freetype` definiert, waehrend das
+    // Projekt `Freetype::Freetype` erwartet. Nur das betroffene Modul bekommt
+    // seinen `_DIR`-Zeiger.
+    let mut flags: Vec<String> = Vec::new();
     let Some(safe) = sanitized_cmake_name(module) else {
         return flags;
     };
@@ -3009,10 +3014,13 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             // eine CMake-Config mitbringt (typisch fuer wxWidgets). Dann ist der
             // Config-Modus die Loesung - nicht die naechste Paketinstallation.
             if let MissingDep::CMakeModule(module) = dep {
-                if !cmake_flags
-                    .iter()
-                    .any(|flag| flag.contains("CMAKE_FIND_PACKAGE_PREFER_CONFIG"))
-                {
+                let marker = sanitized_cmake_name(module)
+                    .filter(|safe| safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    .map(|safe| format!("-D{}_DIR=", safe));
+                let already_set = marker
+                    .as_ref()
+                    .is_some_and(|marker| cmake_flags.iter().any(|flag| flag.contains(marker)));
+                if !already_set {
                     let flags = finder_broken_flags(&container, module, tx);
                     if flags.iter().any(|flag| flag.contains("_DIR=")) {
                         for flag in flags {

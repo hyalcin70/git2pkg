@@ -163,6 +163,9 @@ if command -v strings >/dev/null 2>&1; then
       esac
       case "$pkg" in
         ""|*[!A-Za-z0-9._+-]*) continue ;;
+        # Ein dlopen-Kandidat ist eine Laufzeitbibliothek; Entwicklerpakete
+        # gehoeren nicht in eine optionale Laufzeitabhaengigkeit.
+        *-dev|*-devel) continue ;;
       esac
       printf '%s\n' "$pkg" >> /work/g2p_optional_deps
     done
@@ -184,13 +187,15 @@ fi"#
 pub fn build_path_warning_step() -> &'static str {
     r#"if command -v readelf >/dev/null 2>&1; then
   for f in $(find "$pkgdir" -type f -perm -u+x 2>/dev/null); do
-    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | awk 'NR == 1')
+    rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | awk 'NR == 1' || true)
     [ -n "$rp" ] || continue
     case "$rp" in
       *"/work/"*) echo "[warn] $f keeps a build-tree RUNPATH ($rp) - the installed program may not start" >&2 ;;
     esac
     if command -v ldd >/dev/null 2>&1; then
-      missing=$(ldd "$f" 2>/dev/null | grep 'not found' | awk 'NR <= 3')
+      # `ldd` exits non-zero when a library is missing, and `grep` exits 1
+      # when nothing matches; both are normal here and must not abort the build.
+      missing=$(ldd "$f" 2>/dev/null | grep 'not found' | awk 'NR <= 3' || true)
       [ -n "$missing" ] && echo "[warn] $f cannot resolve: $(echo "$missing" | tr '\n' ' ')" >&2
     fi
   done
@@ -538,6 +543,8 @@ mod tests {
         assert!(step.contains("readelf -d"), "{step}");
         assert!(step.contains("/work/"), "{step}");
         assert!(step.contains("[warn]"), "{step}");
+        // `ldd` exits 1 when a library is missing; that is a warning, not a stop.
+        assert!(step.contains("ldd") && step.contains("|| true"), "{step}");
         // Nur melden, nie abbrechen.
         assert!(!step.contains("exit 1"), "{step}");
     }
