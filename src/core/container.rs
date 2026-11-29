@@ -4455,11 +4455,19 @@ impl Drop for DepsCacheGuard {
 /// passt. Der Container sieht immer denselben Pfad `/work/deps-build`, deshalb
 /// bleiben die absoluten Pfade in den CMake-Dateien gueltig.
 fn restore_deps_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bool {
-    if work.join("deps-build").is_dir() {
+    // Nur Projekte mit eigenem Superbuild haben etwas zu holen.
+    let has_deps = ["deps", "third_party"]
+        .iter()
+        .any(|name| work.join("src").join(name).join("CMakeLists.txt").is_file());
+    if !has_deps || work.join("deps-build").is_dir() {
         return false;
     }
     let cached = deps_cache_root().join(key).join("deps-build");
     if !cached.is_dir() {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[cache] no built dependencies kept for this revision yet ({})",
+            key
+        )));
         return false;
     }
     if !copy_tree_fast(&cached, &work.join("deps-build")) {
