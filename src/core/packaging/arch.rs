@@ -79,6 +79,12 @@ arch = {arch}
 license = {license}
 PKGINFO_EOF
 for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
+# Konfigurationsdateien als `backup` markieren (Arch-Gegenstueck zu conffiles).
+if [ -d /work/out/etc ]; then
+  for conf in $(cd /work/out && find etc -type f 2>/dev/null); do
+    echo "backup = $conf" >> /work/out/.PKGINFO
+  done
+fi
 (cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO $entries)
 (cd /work/out && bsdtar --zstd --options zstd:compression-level=19 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE $entries)
 rm -f /work/out/.PKGINFO /work/out/.MTREE"#,
@@ -151,6 +157,8 @@ mod tests {
         assert!(script.contains("pacman -Qoq"));
         assert!(script.contains(".PKGINFO"));
         assert!(script.contains("depend = $dep"));
+        // /etc-Dateien werden als Backup markiert.
+        assert!(script.contains("backup = $conf"), "{script}");
         assert!(script.contains("bsdtar --zstd"));
         // /etc, /opt und /var duerfen nicht verloren gehen.
         assert!(script.contains("ls -A | grep -vxE"), "{script}");
