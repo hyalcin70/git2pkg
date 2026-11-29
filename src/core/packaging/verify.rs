@@ -251,6 +251,10 @@ pub fn verify_built_packages(
     let mut invalid: Vec<String> = Vec::new();
     let mut compiled_without_program = false;
     let mut desktop_without_binary = false;
+    // Pakete dieses Laufs, die zwar Dateien enthalten, aber kein Programm.
+    let mut without_program: Vec<String> = Vec::new();
+    // Mindestens ein Paket des Laufs enthaelt ein Programm.
+    let mut produced_program = false;
 
     for raw in listing.text.lines() {
         let path = raw.trim();
@@ -307,14 +311,27 @@ pub fn verify_built_packages(
         } else {
             files > 0 && (!has_size || bytes >= 256 || files >= 2)
         };
-        if !plausible {
-            if missing_desktop_binary {
-                desktop_without_binary = true;
-            } else if compiled && program_files == 0 {
-                compiled_without_program = true;
-            }
+        if plausible {
+            produced_program |= program_files > 0;
+        } else if missing_desktop_binary {
+            desktop_without_binary = true;
+            invalid.push(path.to_string());
+        } else if compiled && program_files == 0 && files > 0 {
+            // Kann ein Teilpaket sein (Daten, Doku, Entwicklungsdateien). Erst
+            // nach der Schleife entscheiden: nur wenn kein einziges Paket dieses
+            // Laufs ein Programm enthaelt, ist es ein Fehler.
+            without_program.push(path.to_string());
+        } else {
             invalid.push(path.to_string());
         }
+    }
+
+    if produced_program {
+        // Teilpakete ohne Programm sind bei geteilten Paketen normal.
+        without_program.clear();
+    } else if !without_program.is_empty() {
+        compiled_without_program = true;
+        invalid.append(&mut without_program);
     }
 
     if checked == 0 || invalid.is_empty() {
