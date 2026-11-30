@@ -117,7 +117,6 @@ per GUI nutzbar.
 - Ergebnis-Aktionen: Ausgabeordner öffnen, Build-Rezept speichern und den
   exakten Installationsbefehl anzeigen, bevor etwas ausgeführt wird.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
-  Die GUI bietet dasselbe als „Git-Ref (optional)“; ein leeres Feld baut den Standardbranch.
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 

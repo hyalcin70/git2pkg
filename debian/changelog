@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.45) unstable; urgency=medium
+
+  * Build a specific Git tag, branch or commit with --ref/--tag.
+  * Checkout the ref in the workspace and update submodules.
+  * Keep an exact tag version; branches and commits get a snapshot suffix.
+  * Compress Arch packages with zstd level 20, matching native makepkg.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 30 Nov 2026 01:55:00 +0100
+
 git2pkg (0.2.0~alpha.44) unstable; urgency=medium
 
   * Scope CMake config mode to the affected module (_DIR only).

@@ -261,11 +261,12 @@ release" next to the format dropdown and stores it in the settings. Without a
 tag the family default stays (`debian` = Debian stable). Unknown repositories
 are rejected instead of silently guessing an image.
 
-A specific Git ref can be built with `--ref=<tag|branch|commit>` (the GUI field
-is "Git ref (optional)"; empty builds the default branch). The ref is fetched
-shallow and checked out in the build workspace after the cache copy, never in
-the shared repository cache; submodules are updated at that ref. A tag at `HEAD`
-keeps the exact release version, a branch or commit gets the snapshot suffix.
+A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it the
+default branch is used. The GUI builds the default branch and keeps no ref field.
+The ref is fetched shallow and checked out in the build workspace after the cache
+copy, never in the shared repository cache; submodules are updated at that ref.
+A tag at `HEAD` keeps the exact release version, a branch or commit gets the
+snapshot suffix.
 
 The container image follows the host distribution **and its version**: Debian 13
 builds in `debian:13`, Ubuntu 26.10 in `ubuntu:26.10`, Linux Mint in its upstream
@@ -344,7 +345,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.44`)
+## 3. Repository Map (as of `v0.2.0-alpha.45`)
 
 ### Entry points
 
@@ -544,11 +545,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.44`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.45`)
 
-Current release: `v0.2.0-alpha.44`.
+Current release: `v0.2.0-alpha.45`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.44`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.45`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

@@ -14,8 +14,6 @@ pub struct GuiSettings {
     pub last_log_dir: Option<PathBuf>,
     /// Optionales Ziel-Release als Container-Image (z. B. `ubuntu:24.04`).
     pub target_image: Option<String>,
-    /// Letzter Git-Ref (Tag, Branch oder Commit); leer = Standardbranch.
-    pub git_ref: Option<String>,
 }
 
 impl GuiSettings {
@@ -74,7 +72,6 @@ mod tests {
             theme: Some(ThemeMode::Dark),
             last_log_dir: Some(PathBuf::from("/tmp/example-logs")),
             target_image: Some("ubuntu:24.04".to_string()),
-            git_ref: Some("v1.2.3".to_string()),
         };
         assert!(settings.save_to(&path));
         assert_eq!(GuiSettings::load_from(&path), settings);

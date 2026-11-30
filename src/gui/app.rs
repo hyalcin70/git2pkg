@@ -60,8 +60,6 @@ impl EngineMode {
 
 pub struct Git2PkgApp {
     url: String,
-    /// Optionaler Git-Ref (Tag, Branch oder Commit); leer = Standardbranch.
-    git_ref: String,
     target: TargetFormat,
     target_distro: TargetDistro,
     /// Optionales Ziel-Release, z. B. `ubuntu:24.04` (leer = Host-Version).
@@ -327,7 +325,6 @@ impl Git2PkgApp {
         let theme_mode = settings.theme.unwrap_or(ThemeMode::Auto);
         Self {
             url: String::new(),
-            git_ref: settings.git_ref.clone().unwrap_or_default(),
             target: TargetFormat::NativePackage,
             target_distro: TargetDistro::Auto,
             target_image: settings.target_image.clone().unwrap_or_default(),
@@ -470,7 +467,6 @@ impl Git2PkgApp {
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
             target_image: Some(self.target_image.clone()).filter(|value| !value.trim().is_empty()),
-            git_ref: Some(self.git_ref.clone()).filter(|value| !value.trim().is_empty()),
         }
         .save();
     }
@@ -566,12 +562,6 @@ impl Git2PkgApp {
             self.error = Some(texts.error_bad_scheme().to_string());
             return;
         }
-        if !self.git_ref.trim().is_empty()
-            && !crate::core::container::is_valid_git_ref(&self.git_ref)
-        {
-            self.error = Some(texts.error_invalid_ref().to_string());
-            return;
-        }
 
         self.url = url.clone();
         self.persist_settings();
@@ -598,7 +588,7 @@ impl Git2PkgApp {
         let (tx, rx) = mpsc::channel();
         let config = BuildConfig {
             url,
-            git_ref: Some(self.git_ref.clone()).filter(|value| !value.trim().is_empty()),
+            git_ref: None,
             target: self.target.clone(),
             target_distro: self.target_distro,
             target_image: crate::core::distro::parse_target(self.target_image.trim())
@@ -1635,26 +1625,6 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     },
                                 );
-                            });
-
-                            // Zeile 1b: optionaler Git-Ref (Tag, Branch, Commit).
-                            ui.horizontal_wrapped(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_area, ui.available_height()),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(texts.git_ref());
-                                    },
-                                );
-                                let ref_width = (input_width - label_area - 16.0).max(180.0);
-                                let response = ui.add(
-                                    egui::TextEdit::singleline(&mut self.git_ref)
-                                        .hint_text(texts.git_ref_hint())
-                                        .desired_width(ref_width),
-                                );
-                                if response.lost_focus() {
-                                    self.persist_settings();
-                                }
                             });
 
                             // Zeile 2: schlaues Zielformat-Dropdown (ohne Standalone-Binary).

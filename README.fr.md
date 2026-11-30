@@ -126,7 +126,6 @@ simple interface graphique.
 - Actions de résultat : ouvrir le dossier de sortie, enregistrer la recette de
   compilation et voir la commande d'installation exacte avant toute exécution.
 - Mode headless optionnel : `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
-  L'interface propose la même chose sous « Référence Git (facultatif) » ; un champ vide compile la branche par défaut.
 - Réinitialisez les correspondances apprises avec `git2pkg --reset-learning` (le cache du dépôt Git est conservé).
 - Affichez les correspondances de dépendances apprises avec `git2pkg --explain-learning`.
 
