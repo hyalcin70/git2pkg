@@ -101,6 +101,8 @@ fn print_usage() {
     say("                                  Target distribution (default: auto)");
     say("  --target=<family>:<tag>         Specific release, e.g. debian:13 or");
     say("                                  ubuntu:24.04 (uses that image)");
+    say("  --ref=<tag|branch|commit>       Build a specific Git ref (default: HEAD)");
+    say("  --tag=<tag>                     Alias for --ref");
     say("  --binary                        Alias for --format=binary");
     say("  --explain-learning              Show learned dependency mappings and exit");
     say("  --reset-learning                Delete learned mappings and exit");

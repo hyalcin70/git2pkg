@@ -166,6 +166,24 @@ impl Texts {
             "URL Git du dépôt",
         )
     }
+    pub fn git_ref(&self) -> &'static str {
+        self.get(
+            "Git ref (optional)",
+            "Git-Ref (optional)",
+            "Git referansı (isteğe bağlı)",
+            "Referencia Git (opcional)",
+            "Référence Git (facultatif)",
+        )
+    }
+    pub fn git_ref_hint(&self) -> &'static str {
+        self.get(
+            "Tag, branch or commit; empty = default branch",
+            "Tag, Branch oder Commit; leer = Standardbranch",
+            "Etiket, dal veya commit; boş = varsayılan dal",
+            "Etiqueta, rama o commit; vacío = rama predeterminada",
+            "Étiquette, branche ou commit ; vide = branche par défaut",
+        )
+    }
     pub fn build_start(&self) -> &'static str {
         self.get(
             "Start build",
@@ -460,6 +478,15 @@ impl Texts {
             "Lütfen bir Git URL'si girin.",
             "Introduzca una URL de Git.",
             "Veuillez saisir une URL Git.",
+        )
+    }
+    pub fn error_invalid_ref(&self) -> &'static str {
+        self.get(
+            "Invalid Git ref. Use a tag, branch or commit hash.",
+            "Ungültiger Git-Ref. Bitte Tag, Branch oder Commit-Hash angeben.",
+            "Geçersiz Git referansı. Etiket, dal veya commit hash kullanın.",
+            "Referencia Git no válida. Use una etiqueta, rama o hash de commit.",
+            "Référence Git invalide. Utilisez une étiquette, une branche ou un hash de commit.",
         )
     }
     pub fn error_bad_scheme(&self) -> &'static str {

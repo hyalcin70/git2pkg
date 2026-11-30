@@ -109,7 +109,7 @@ if [ -d /work/out/etc ]; then
   done
 fi
 (cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO $entries)
-(cd /work/out && bsdtar --zstd --options zstd:compression-level=19 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE $entries)
+(cd /work/out && bsdtar --zstd --options zstd:compression-level=20 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE $entries)
 rm -f /work/out/.PKGINFO /work/out/.MTREE"#,
         name = ctx.name,
         version = version,
@@ -186,7 +186,7 @@ mod tests {
         // /etc, /opt und /var duerfen nicht verloren gehen.
         assert!(script.contains("ls -A | grep -vxE"), "{script}");
         assert!(script.contains("$entries"), "{script}");
-        assert!(script.contains("zstd:compression-level=19"));
+        assert!(script.contains("zstd:compression-level=20"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");
         assert!(script.contains("optdepends = $opt"), "{script}");
         assert!(script.contains("g2p_optional_deps"), "{script}");

@@ -110,7 +110,8 @@ simple GUI.
   Change it in the GUI with the native folder picker (`rfd`) or type a path.
 - Result actions: open the output folder, save the build recipe, and see the
   exact install command before anything is executed.
-- Optional headless mode: `git2pkg --cli <url> [--format=package|binary]`.
+- Optional headless mode: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
+  The GUI exposes the same as "Git ref (optional)"; an empty field builds the default branch.
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 

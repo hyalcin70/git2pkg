@@ -253,12 +253,19 @@ than `0.2.0`. The shared helpers `split_prerelease`/`tilde_version`/
 
 A target can name a release explicitly: `--target=debian:13`,
 `--target=ubuntu:24.04`, `--target=fedora:45`, `--target=opensuse/leap:16.1`.
+
 The part before the colon decides the family (package manager, package format)
 and the whole string is used as the container image, so a package built on any
 host matches that release's ABI. The GUI offers the same choice as "Target
 release" next to the format dropdown and stores it in the settings. Without a
 tag the family default stays (`debian` = Debian stable). Unknown repositories
 are rejected instead of silently guessing an image.
+
+A specific Git ref can be built with `--ref=<tag|branch|commit>` (the GUI field
+is "Git ref (optional)"; empty builds the default branch). The ref is fetched
+shallow and checked out in the build workspace after the cache copy, never in
+the shared repository cache; submodules are updated at that ref. A tag at `HEAD`
+keeps the exact release version, a branch or commit gets the snapshot suffix.
 
 The container image follows the host distribution **and its version**: Debian 13
 builds in `debian:13`, Ubuntu 26.10 in `ubuntu:26.10`, Linux Mint in its upstream
@@ -342,7 +349,7 @@ for them.
 ### Entry points
 
 - `src/main.rs` — application entry point, GUI/CLI dispatch
-- `src/cli.rs` — headless CLI (`--cli <url> --target=...`, `--reset-learning`)
+- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`, `--reset-learning`)
 
 ### Core logic
 
@@ -472,7 +479,8 @@ Additional practical rules:
   The same shadowing happens with a leftover export from a container tool
   (`Exec=/usr/bin/distrobox enter ...`); when a launcher starts an old build,
   check `~/.local/share/applications/git2pkg*.desktop` first.
-- Arch packages use zstd level 19 to stay close to native package sizes.
+- Arch packages use zstd level 20 (32 MiB window), which matches native
+  `makepkg` output; level 19 produced packages about 4 % larger.
 - Parser tests use recorded output of the real tool (`tar -tvf`, `dpkg-deb -c`,
   `rpm -qlp`, `pacman -F`), never a line written to match the code. The column
   layout of `tar` and `bsdtar` differs from what one would assume, and a

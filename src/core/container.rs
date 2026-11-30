@@ -724,6 +724,7 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
 fn prepare_source_workspace(
     url: &str,
     src: &Path,
+    git_ref: Option<&str>,
     tx: &Sender<BuildEvent>,
     texts: &Texts,
 ) -> Result<(), String> {
@@ -745,7 +746,50 @@ fn prepare_source_workspace(
         make_tree_writable(src);
         fs::remove_dir_all(src).map_err(|error| format!("workspace: {error}"))?;
     }
-    copy_tree(&cache, src)
+    copy_tree(&cache, src)?;
+    if let Some(reference) = git_ref {
+        let reference = reference.trim();
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[git] checking out ref '{}'",
+            reference
+        )));
+        let fetch = run_streamed(
+            "git",
+            &[
+                "-C".to_string(),
+                src.to_string_lossy().into_owned(),
+                "fetch".to_string(),
+                "--tags".to_string(),
+                "--depth=1".to_string(),
+                "origin".to_string(),
+                reference.to_string(),
+            ],
+            tx,
+        )?;
+        if !fetch.success {
+            return Err(format!("git ref '{}' not found", reference));
+        }
+        let checkout = run_streamed(
+            "git",
+            &[
+                "-C".to_string(),
+                src.to_string_lossy().into_owned(),
+                "checkout".to_string(),
+                "--detach".to_string(),
+                "FETCH_HEAD".to_string(),
+            ],
+            tx,
+        )?;
+        if !checkout.success {
+            return Err(format!("git ref '{}' could not be checked out", reference));
+        }
+        if src.join(".gitmodules").is_file() {
+            let mut args = vec!["-C".to_string(), src.to_string_lossy().into_owned()];
+            args.extend(submodule_update_args());
+            let _ = run_streamed("git", &args, tx);
+        }
+    }
+    Ok(())
 }
 
 /// True, wenn mindestens ein fehlgeschlagener Build-Cache existiert.
@@ -1188,6 +1232,8 @@ pub fn detect_engine() -> ContainerEngine {
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub url: String,
+    /// Optionaler Git-Ref (Tag, Branch oder Commit). Leer = Standardbranch.
+    pub git_ref: Option<String>,
     pub target: TargetFormat,
     /// Gewähltes Paketziel; `Auto` nutzt die erkannte Host-Distribution.
     pub target_distro: TargetDistro,
@@ -2272,7 +2318,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
 
     let src = work.join("src");
     if reused.is_none() {
-        prepare_source_workspace(&config.url, &src, tx, &texts)?;
+        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), tx, &texts)?;
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
     let family = family_key(&resolved_target_info(config).family);
@@ -4072,6 +4118,21 @@ pub fn is_supported_url(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Ein Git-Ref wird als Argument an `git` gegeben, nie durch eine Shell.
+/// Erlaubt sind Tags, Branches und Commit-Hashes; `..` und ein fuehrendes
+/// `-` wuerden als Bereich bzw. Option interpretiert und sind gesperrt.
+pub fn is_valid_git_ref(reference: &str) -> bool {
+    let reference = reference.trim();
+    !reference.is_empty()
+        && reference.len() <= 255
+        && !reference.starts_with('-')
+        && !reference.contains("..")
+        && !reference.contains(char::is_whitespace)
+        && reference
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._/+@-".contains(c))
+}
+
 fn http_url(value: Option<String>) -> Option<String> {
     value.filter(|url| is_supported_url(url))
 }
@@ -5283,6 +5344,7 @@ mod tests {
         });
         BuildConfig {
             url: "example-app".to_string(),
+            git_ref: None,
             target,
             target_distro: TargetDistro::Auto,
             distro,
@@ -5428,6 +5490,30 @@ mod tests {
         assert!(output.contains("package configuration file"), "{output}");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_refs_werden_validiert() {
+        for valid in [
+            "v0.52.0",
+            "main",
+            "release/2.0",
+            "refs/tags/v1.0.0",
+            "0123abcd",
+        ] {
+            assert!(is_valid_git_ref(valid), "{valid}");
+        }
+        for invalid in [
+            "",
+            " ",
+            "-main",
+            "../main",
+            "main..next",
+            "main branch",
+            "a;b",
+        ] {
+            assert!(!is_valid_git_ref(invalid), "{invalid}");
+        }
     }
 
     #[test]

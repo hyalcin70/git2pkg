@@ -90,6 +90,17 @@ pub fn run_cli(url: &str) {
         },
         None => (TargetDistro::Auto, None),
     };
+    let git_ref = std::env::args().find_map(|arg| {
+        arg.strip_prefix("--ref=")
+            .or_else(|| arg.strip_prefix("--tag="))
+            .map(str::to_string)
+    });
+    if let Some(reference) = &git_ref {
+        if !crate::core::container::is_valid_git_ref(reference) {
+            say_err(&format!("Invalid Git ref '{reference}'."));
+            std::process::exit(2);
+        }
+    }
     let target = std::env::args()
         .find_map(|arg| arg.strip_prefix("--format=").map(TargetFormat::from_key))
         .unwrap_or_else(|| {
@@ -102,6 +113,7 @@ pub fn run_cli(url: &str) {
 
     let config = BuildConfig {
         url: url.to_string(),
+        git_ref,
         target,
         target_distro,
         target_image,

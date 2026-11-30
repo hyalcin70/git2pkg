@@ -115,7 +115,8 @@ kullanılabiliyor.
   değiştirilebilir.
 - Sonuç işlemleri: çıktı klasörünü aç, derleme tarifini kaydet ve bir şey
   çalıştırılmadan önce tam kurulum komutunu gör.
-- İsteğe bağlı başsız mod: `git2pkg --cli <url> [--format=package|binary]`.
+- İsteğe bağlı başsız mod: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
+  Arayüz bunu "Git referansı (isteğe bağlı)" olarak sunar; boş alan varsayılan dalı derler.
 - Öğrenilen eşleştirmeleri `git2pkg --reset-learning` ile sıfırla (Git deposu önbelleği korunur).
 - Öğrenilen bağımlılık eşleştirmelerini `git2pkg --explain-learning` ile görüntüle.
 
