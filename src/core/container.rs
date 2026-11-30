@@ -2176,7 +2176,7 @@ fn package_owner(
 fn owner_command(manager: &str, path: &str) -> String {
     match manager {
         "pacman" => format!("pacman -Qoq {} 2>/dev/null", path),
-        "apt" => format!("dpkg -S {} 2>/dev/null | head -n 1", path),
+        "apt" => format!("dpkg -S {} 2>/dev/null | sed -n '1p'", path),
         "dnf" | "zypper" => format!("rpm -qf {} 2>/dev/null", path),
         _ => String::new(),
     }
@@ -2196,7 +2196,7 @@ fn package_is_installed(
     let command = match package_manager {
         "pacman" => format!("pacman -Q {} 2>/dev/null", shell_quote(package)),
         "apt" => format!(
-            "dpkg -s {} 2>/dev/null | grep -q '^Status: install ok installed'",
+            "dpkg -s {} 2>/dev/null | grep -E '^Status: install ok installed' >/dev/null",
             shell_quote(package)
         ),
         "dnf" | "zypper" => format!("rpm -q {} 2>/dev/null", shell_quote(package)),
@@ -4352,7 +4352,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
                 None
             }
         })
-        .unwrap_or_else(|| "https://github.com/hyalcin70/git2pkg".to_string());
+        .unwrap_or_else(|| "https://example.invalid".to_string());
 
     ProjectIdentity {
         name,
@@ -4379,7 +4379,7 @@ if [ -f build/cmake_install.cmake ]; then DESTDIR="$pkgdir" cmake --install buil
 # Programm; ein Fallback wuerde nur Beispiele/Tests als "Programm" einstufen.
 if [ -z "$(find "$pkgdir/usr" -type f -print -quit 2>/dev/null)" ]; then
   echo '[pkg] no install rules - staging built binaries' >&2
-  find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -q ELF || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
+  find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
 fi"#
             .to_string()
         }
@@ -4387,7 +4387,7 @@ fi"#
             r#"DESTDIR="$pkgdir" ninja -C build install
 if [ -z "$(find "$pkgdir/usr" -type f -print -quit 2>/dev/null)" ]; then
   echo '[pkg] no install rules - staging built binaries' >&2
-  find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -q ELF || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
+  find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
 fi"#
             .to_string()
         }
@@ -4445,11 +4445,11 @@ fn binary_build_step(system: &BuildSystem) -> String {
     match system {
         BuildSystem::Cargo => crate::core::packaging::cargo_build_step(),
         BuildSystem::CMake => {
-            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {} \;"#
+            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Meson => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
@@ -4458,11 +4458,11 @@ fn binary_build_step(system: &BuildSystem) -> String {
         }
         BuildSystem::Python => "python3 -m pip wheel --no-deps -w /work/dist .".to_string(),
         BuildSystem::Autotools => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; if [ ! -x ./configure ]; then if [ -x ./bootstrap ]; then ./bootstrap || exit 1; elif [ -x ./autogen.sh ]; then ./autogen.sh || exit 1; fi; fi; if [ -x ./configure ]; then ./configure --prefix=/usr --libdir="$libdir"; else autoreconf -fi && ./configure --prefix=/usr --libdir="$libdir"; fi && make -j"$(g2p_jobs)" && find . -maxdepth 3 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b "$1" | grep -q ELF && cp "$1" /work/dist/; else cp "$1" /work/dist/; fi' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; if [ ! -x ./configure ]; then if [ -x ./bootstrap ]; then ./bootstrap || exit 1; elif [ -x ./autogen.sh ]; then ./autogen.sh || exit 1; fi; fi; if [ -x ./configure ]; then ./configure --prefix=/usr --libdir="$libdir"; else autoreconf -fi && ./configure --prefix=/usr --libdir="$libdir"; fi && make -j"$(g2p_jobs)" && find . -maxdepth 3 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/; else cp "$1" /work/dist/; fi' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Make => {
-            "make && find . -maxdepth 2 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b \"$1\" | grep -q ELF && cp \"$1\" /work/dist/; else cp \"$1\" /work/dist/; fi' _ {} \\;".to_string()
+            "make && find . -maxdepth 2 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b \"$1\" | grep -E ELF >/dev/null && cp \"$1\" /work/dist/; else cp \"$1\" /work/dist/; fi' _ {} \\;".to_string()
         }
         BuildSystem::Qmake => {
             "(qmake6 . 2>/dev/null || qmake .) && make && find . -maxdepth 2 -type f -perm -u+x -exec cp {} /work/dist/ \\;".to_string()
@@ -4474,7 +4474,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
 fn binary_build_step_with_flags(system: &BuildSystem, flags: &[String]) -> String {
     if *system == BuildSystem::CMake {
         return format!(
-            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {{}} \;"#,
+            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
             cmake_configure_flags(flags)
         );
     }
@@ -4759,7 +4759,7 @@ fn build_step_text_with_flags(
     if strategy == BuildStrategy::DirectStagingFallback {
         if *system == BuildSystem::CMake {
             return format!(
-                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -q ELF && cp "$1" /work/dist/' _ {{}} \;"#,
+                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
                 cmake_configure_flags(flags)
             );
         }
@@ -5965,7 +5965,7 @@ mod tests {
         ] {
             let command = match manager {
                 "pacman" => format!("pacman -Q {} 2>/dev/null", "'example'"),
-                "apt" => "dpkg -s 'example' 2>/dev/null | grep -q '^Status: install ok installed'"
+                "apt" => "dpkg -s 'example' 2>/dev/null | grep -E '^Status: install ok installed' >/dev/null"
                     .to_string(),
                 _ => format!("rpm -q {} 2>/dev/null", "'example'"),
             };
@@ -6431,7 +6431,7 @@ mod tests {
         }
         // Interne CMake-Testprogramme dürfen nicht als Programm gelten.
         let build = binary_build_step(&BuildSystem::CMake);
-        assert!(build.contains("grep -q ELF"), "{build}");
+        assert!(build.contains("grep -E ELF >/dev/null"), "{build}");
         assert!(!build.contains("-exec cp"), "{build}");
     }
 

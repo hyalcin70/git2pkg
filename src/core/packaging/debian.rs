@@ -18,7 +18,7 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     got=0
     for candidate in /work/*.deb; do
       case "$candidate" in *-dbgsym_*|*-dbg_*|*.ddeb) continue;; esac
-      if dpkg-deb -c "$candidate" 2>/dev/null | grep -qE 'usr/(bin|sbin|lib|lib64|share)/'; then
+      if dpkg-deb -c "$candidate" 2>/dev/null | grep -E 'usr/(bin|sbin|lib|lib64|share)/' >/dev/null; then
         cp "$candidate" /work/dist/
         echo "[pkg] native package: $(basename "$candidate")" >&2
         got=1

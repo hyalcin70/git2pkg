@@ -786,10 +786,10 @@ mod tests {
     fn deklarierte_pakete_aus_unterverzeichnissen() {
         let root = std::env::temp_dir().join(format!("g2p-decl2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("src/libslic3r")).unwrap();
+        std::fs::create_dir_all(root.join("src/example-module")).unwrap();
         std::fs::write(root.join("CMakeLists.txt"), "project(x)\n").unwrap();
         std::fs::write(
-            root.join("src/libslic3r/CMakeLists.txt"),
+            root.join("src/example-module/CMakeLists.txt"),
             "find_package(CGAL REQUIRED)\n",
         )
         .unwrap();
