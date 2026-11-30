@@ -90,11 +90,11 @@ pub fn say_err(text: &str) {
 
 fn print_usage() {
     say("git2pkg - isolated package builder from Git repositories");
-    println!();
+    say("");
     say("Usage:");
     say("  git2pkg                         Start the graphical interface");
     say("  git2pkg --cli <URL> [options]   Build without the GUI");
-    println!();
+    say("");
     say("CLI options:");
     say("  --format=package|binary         Package type (default: package)");
     say("  --target=auto|arch|debian|fedora|opensuse");
@@ -136,13 +136,27 @@ fn main() -> eframe::Result<()> {
         cli::reset_learning();
         return Ok(());
     }
-    if args.len() >= 2 && args[1] == "--cli" && args.len() < 3 {
-        say_err("git2pkg: --cli requires a repository URL");
-        print_usage();
-        return Ok(());
-    }
-    if args.len() >= 3 && args[1] == "--cli" {
-        cli::run_cli(&args[2]);
+    // `--cli` darf nicht nur an erster Stelle stehen: `--target=... --cli URL`
+    // ist eine gueltige Eingabe. Ein Aufruffehler endet mit Status 2, damit
+    // Skripte ihn von einem erfolgreichen GUI-Start unterscheiden koennen.
+    if let Some(index) = args
+        .iter()
+        .position(|arg| arg == "--cli" || arg.starts_with("--cli="))
+    {
+        let url = args[index]
+            .strip_prefix("--cli=")
+            .map(str::to_string)
+            .or_else(|| {
+                args.get(index + 1)
+                    .filter(|value| !value.starts_with('-'))
+                    .cloned()
+            });
+        let Some(url) = url.filter(|value| !value.trim().is_empty()) else {
+            say_err("git2pkg: --cli requires a repository URL");
+            print_usage();
+            std::process::exit(2);
+        };
+        cli::run_cli(&url);
         return Ok(());
     }
 

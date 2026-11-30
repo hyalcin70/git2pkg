@@ -65,6 +65,9 @@ fn open_build_log(path: &Path, pending: &mut Vec<String>) -> Option<std::fs::Fil
 }
 
 pub fn run_cli(url: &str) {
+    // `is_supported_url` prueft die getrimmte Form; ohne Trimmen landete der
+    // Leerraum im Clone-Kommando.
+    let url = url.trim();
     if !is_supported_url(url) {
         say_err(&format!(
             "Unsupported repository '{url}'. Please pass an http:// or https:// address."
@@ -101,15 +104,25 @@ pub fn run_cli(url: &str) {
             std::process::exit(2);
         }
     }
-    let target = std::env::args()
-        .find_map(|arg| arg.strip_prefix("--format=").map(TargetFormat::from_key))
-        .unwrap_or_else(|| {
-            if std::env::args().any(|arg| arg == "--binary") {
-                TargetFormat::StandaloneBinary
-            } else {
-                TargetFormat::NativePackage
+    let target =
+        match std::env::args().find_map(|arg| arg.strip_prefix("--format=").map(str::to_string)) {
+            Some(raw) => match raw.to_ascii_lowercase().as_str() {
+                "package" | "native" | "binary" | "standalone" => TargetFormat::from_key(&raw),
+                _ => {
+                    say_err(&format!(
+                        "Unknown format '{raw}'. Allowed: package, native, binary or standalone."
+                    ));
+                    std::process::exit(2);
+                }
+            },
+            None => {
+                if std::env::args().any(|arg| arg == "--binary") {
+                    TargetFormat::StandaloneBinary
+                } else {
+                    TargetFormat::NativePackage
+                }
             }
-        });
+        };
 
     let config = BuildConfig {
         url: url.to_string(),
@@ -192,6 +205,12 @@ pub fn run_cli(url: &str) {
             }
         }
     }
+    // Endet der Kanal ohne Abschlussmeldung, ist der Build-Thread gestorben.
+    // Ohne diesen Zweig waere das ein stiller Erfolg mit Status 0.
+    let line = "[err] build thread ended unexpectedly without a result";
+    say_err(line);
+    record_line(&mut build_log, &mut pending, line);
+    std::process::exit(1);
 }
 
 #[cfg(test)]

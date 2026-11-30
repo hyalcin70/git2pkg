@@ -298,11 +298,12 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
 /// Ein gelerntes Rezept darf den direkten Fallback nur fuer ein Projekt mit
 /// `deps/` erzwingen, wenn dessen Abhaengigkeiten bereits gebaut im Cache
 /// liegen. Sonst fehlen beim Konfigurieren Bibliotheken wie NLopt.
-fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool) -> bool {
+fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool, deps_cached: bool) -> bool {
     // DirectStagingFallback is a last-resort runtime strategy, not a recipe.
     // It skips the deps/ prebuild; with only a partial cache it fails on
-    // libraries such as NLopt.
-    strategy != BuildStrategy::DirectStagingFallback || !has_deps
+    // libraries such as NLopt. A complete deps build in the cache makes the
+    // strategy usable again.
+    strategy != BuildStrategy::DirectStagingFallback || !has_deps || deps_cached
 }
 
 fn retry_state_changed(before: &RetryState, after: &RetryState) -> bool {
@@ -479,7 +480,15 @@ fn ensure_package_database(
     }
     let target = resolved_target_info(config);
     if let Some(command) = package_database_sync(&target.family) {
-        let _ = container.exec(command, tx)?;
+        let output = container.exec(command, tx)?;
+        if !output.success {
+            // Ein fehlgeschlagener Sync darf nicht als erledigt gelten: sonst
+            // bleibt die Dateidatenbank fuer den Rest des Laufs leer.
+            let _ = tx.send(BuildEvent::Log(
+                "[pkg] package database sync failed - file lookups may be incomplete".to_string(),
+            ));
+            return Ok(());
+        }
     }
     *synced = true;
     Ok(())
@@ -777,7 +786,24 @@ fn prepare_source_workspace(
             tx,
         )?;
         if !fetch.success {
-            return Err(format!("git ref '{}' not found", reference));
+            let text = fetch.text.to_ascii_lowercase();
+            let missing = [
+                "couldn't find remote ref",
+                "could not find remote ref",
+                "not our ref",
+                "unadvertised object",
+            ]
+            .iter()
+            .any(|marker| text.contains(marker));
+            mark_failed_build(src.parent().unwrap_or(src));
+            return Err(if missing {
+                format!("git ref '{}' not found", reference)
+            } else {
+                format!(
+                    "git ref '{}' could not be fetched (see the log above)",
+                    reference
+                )
+            });
         }
         let checkout = run_streamed(
             "git",
@@ -796,7 +822,13 @@ fn prepare_source_workspace(
         if src.join(".gitmodules").is_file() {
             let mut args = vec!["-C".to_string(), src.to_string_lossy().into_owned()];
             args.extend(submodule_update_args());
-            let _ = run_streamed("git", &args, tx);
+            let update = run_streamed("git", &args, tx)?;
+            if !update.success {
+                let _ = tx.send(BuildEvent::Log(
+                    "[git] submodule update for the requested ref failed - submodules may still be at the default branch"
+                        .to_string(),
+                ));
+            }
         }
     }
     Ok(())
@@ -1748,7 +1780,9 @@ fn verify_cmake_module(
     if let Some(path) = module_path {
         let manager = detect_package_manager(container, tx);
         let owner = package_owner(container, &manager, &path, tx);
-        if owner.contains("cmake") {
+        // Ohne Besitzer laesst sich nicht belegen, dass ein Paket das Modul
+        // mitbringt; der Fund waere sonst ein falsches "vorhanden".
+        if owner.is_empty() || owner.contains("cmake") {
             return None;
         }
         return Some(path);
@@ -2356,9 +2390,10 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let deps_target = resolved_target_info(config);
     let deps_key = workspace_commit(&src)
         .map(|commit| deps_cache_key(&config.url, &commit, family, &deps_target.base_image));
-    if let Some(key) = deps_key.as_deref() {
-        let _ = restore_deps_cache(&work, key, tx);
-    }
+    let deps_cached = match deps_key.as_deref() {
+        Some(key) => restore_deps_cache(&work, key, tx),
+        None => false,
+    };
     let _deps_cache_guard = DepsCacheGuard {
         key: deps_key,
         work: work.clone(),
@@ -2383,7 +2418,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         mappings.apply_learned_recipe(&config.url, &fingerprint.signature, family)
     {
         if let Some(strategy) = BuildStrategy::from_key(&recipe.strategy) {
-            if recipe_strategy_usable(strategy, has_deps) {
+            if recipe_strategy_usable(strategy, has_deps, deps_cached) {
                 config.strategy = strategy;
             } else {
                 let _ = tx.send(BuildEvent::Log(format!(
@@ -2649,6 +2684,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             ));
             container.stop();
             container = BuildContainer::start(config, &work, tx)?;
+            // Der neue Container kennt weder Paketdatenbank noch installierte
+            // Abhaengigkeiten; der alte Zustand darf nicht weiter gelten.
+            db_synced = false;
+            resolved_deps.clear();
+            failed_candidates.clear();
             continue 'attempt;
         }
 
@@ -2676,6 +2716,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
                 container.stop();
                 container = BuildContainer::start(config, &work, tx)?;
+                // Der neue Container kennt weder Paketdatenbank noch installierte
+                // Abhaengigkeiten; der alte Zustand darf nicht weiter gelten.
+                db_synced = false;
+                resolved_deps.clear();
+                failed_candidates.clear();
                 continue 'attempt;
             }
         }
@@ -4988,6 +5033,10 @@ fn build_script_with_flags(
         lines.extend(newer_gxx_step(&target.family));
     }
 
+    // Strategie-Wiederholungen laufen im selben Container: Reste des vorherigen
+    // Versuchs (Paket, Marker, altes Artefakt) duerfen nicht mitwandern.
+    lines.push("rm -rf /work/out /work/deb /work/pkg /work/dist".to_string());
+    lines.push("rm -f /work/g2p_python /work/g2p_optional_deps".to_string());
     lines.push("mkdir -p /work/out /work/dist".to_string());
 
     if has_pkgbuild
@@ -5062,19 +5111,19 @@ fn build_script_with_flags(
     lines.push(
         r#"case "$artifact" in
   *.pkg.tar.zst|*.tar.zst)
-    if ! (tar -tf "$artifact" 2>/dev/null || tar --zstd -tf "$artifact" 2>/dev/null) | grep -E '(^|/)usr/(bin|lib|lib64)/[^/]' >/dev/null; then
+    if ! (tar -tf "$artifact" 2>/dev/null || tar --zstd -tf "$artifact" 2>/dev/null) | grep -E '(^|/)usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null; then
       echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
       exit 1
     fi
     ;;
   *.deb)
-    if ! dpkg-deb -c "$artifact" 2>/dev/null | grep -E 'usr/(bin|lib|lib64)/[^/]' >/dev/null; then
+    if ! dpkg-deb -c "$artifact" 2>/dev/null | grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null; then
       echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
       exit 1
     fi
     ;;
   *.rpm)
-    if ! rpm -qlp "$artifact" 2>/dev/null | grep -E 'usr/(bin|lib|lib64)/[^/]' >/dev/null; then
+    if ! rpm -qlp "$artifact" 2>/dev/null | grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null; then
       echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
       exit 1
     fi
@@ -5188,7 +5237,7 @@ impl Drop for DepsCacheGuard {
         if target.join("deps-build").is_dir() {
             return;
         }
-        let staging = deps_cache_root().join(format!("{key}.tmp"));
+        let staging = deps_cache_root().join(format!("{key}.{}.tmp", std::process::id()));
         let _ = fs::remove_dir_all(&staging);
         if !copy_tree_fast(&deps, &staging.join("deps-build")) {
             let _ = fs::remove_dir_all(&staging);
@@ -6590,7 +6639,7 @@ mod tests {
             !script.contains("grep -Eq"),
             "grep -q bricht bei pipefail ab"
         );
-        assert!(script.contains("grep -E 'usr/(bin|lib|lib64)/[^/]' >/dev/null"));
+        assert!(script.contains("grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null"));
     }
 
     #[test]
@@ -7702,11 +7751,18 @@ mod tests {
     fn direkter_fallback_wird_nicht_aus_rezept_erzwungen() {
         assert!(!recipe_strategy_usable(
             BuildStrategy::DirectStagingFallback,
-            true
+            true,
+            false
         ));
-        assert!(recipe_strategy_usable(BuildStrategy::Default, true));
         assert!(recipe_strategy_usable(
             BuildStrategy::DirectStagingFallback,
+            true,
+            true
+        ));
+        assert!(recipe_strategy_usable(BuildStrategy::Default, true, false));
+        assert!(recipe_strategy_usable(
+            BuildStrategy::DirectStagingFallback,
+            false,
             false
         ));
     }

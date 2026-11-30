@@ -323,11 +323,18 @@ impl Git2PkgApp {
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(default_output_dir);
         let theme_mode = settings.theme.unwrap_or(ThemeMode::Auto);
+        let target_image = settings.target_image.clone().unwrap_or_default();
+        // Ein gespeichertes Release bestimmt auch die Familie; sonst zeigt die
+        // GUI nach einem Neustart wieder den Host und der Install-Dialog
+        // bietet den falschen Paketmanager an.
+        let target_distro = crate::core::distro::parse_target(target_image.trim())
+            .map(|(distro, _)| distro)
+            .unwrap_or(TargetDistro::Auto);
         Self {
             url: String::new(),
             target: TargetFormat::NativePackage,
-            target_distro: TargetDistro::Auto,
-            target_image: settings.target_image.clone().unwrap_or_default(),
+            target_distro,
+            target_image,
             output_dir: output_dir.clone(),
             output_dir_text: output_dir.to_string_lossy().into_owned(),
             language,
@@ -571,8 +578,10 @@ impl Git2PkgApp {
         self.building = true;
         self.had_build_in_session = true;
         self.build_cancelled = false;
-        self.cancel_flag.store(false, Ordering::Relaxed);
-        *crate::core::container::lock_or_recover(&self.container_id) = None;
+        // Jeder Versuch bekommt eigene Signale: ein abgebrochener Build darf
+        // den naechsten nicht mehr stoppen oder dessen Container entfernen.
+        self.cancel_flag = Arc::new(AtomicBool::new(false));
+        self.container_id = Arc::new(std::sync::Mutex::new(None));
         self.outcome = None;
         self.error = None;
         self.hint = None;
@@ -1087,7 +1096,11 @@ impl eframe::App for Git2PkgApp {
             let question = self.texts().install_question().to_string();
             let now = self.texts().install_now().to_string();
             let later = self.texts().install_later().to_string();
-            let target_family = self.target_distro.family(&self.distro.family);
+            let target_family = effective_target_family(
+                self.target_distro,
+                &self.target_image,
+                &self.distro.family,
+            );
             let is_native = target_family == self.distro.family;
             let target_name = match target_family {
                 DistroFamily::Arch => "Arch Linux / CachyOS",
@@ -1636,8 +1649,11 @@ impl eframe::App for Git2PkgApp {
                                         ui.label(texts.target_format());
                                     },
                                 );
-                                let extension = match self.target_distro.family(&self.distro.family)
-                                {
+                                let extension = match effective_target_family(
+                                    self.target_distro,
+                                    &self.target_image,
+                                    &self.distro.family,
+                                ) {
                                     DistroFamily::Arch => ".pkg.tar.zst",
                                     DistroFamily::Debian => ".deb",
                                     DistroFamily::Fedora | DistroFamily::Suse => ".rpm",
@@ -1683,10 +1699,23 @@ impl eframe::App for Git2PkgApp {
                                             texts.target_suse(),
                                         );
                                     });
-                                if self.target_distro != previous_target
-                                    && is_foreign_target(self.target_distro, &self.distro.family)
-                                {
-                                    self.cross_build_dialog = true;
+                                if self.target_distro != previous_target {
+                                    // Format und Release duerfen sich nicht widersprechen: ein Release
+                                    // aus einer anderen Familie wird verworfen.
+                                    if let Some((image_distro, _)) =
+                                        crate::core::distro::parse_target(self.target_image.trim())
+                                    {
+                                        if image_distro != TargetDistro::Auto
+                                            && image_distro.family(&self.distro.family)
+                                                != self.target_distro.family(&self.distro.family)
+                                        {
+                                            self.target_image.clear();
+                                            self.persist_settings();
+                                        }
+                                    }
+                                    if is_foreign_target(self.target_distro, &self.distro.family) {
+                                        self.cross_build_dialog = true;
+                                    }
                                 }
                             });
 

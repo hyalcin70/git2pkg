@@ -82,6 +82,8 @@ pub fn listing_payload_with_size(
         "usr/lib/",
         "usr/lib64/",
         "usr/share/",
+        "usr/games/",
+        "usr/libexec/",
         "opt/",
         "bin/",
         "lib/",
@@ -130,7 +132,17 @@ pub fn listing_payload_with_size(
 
 /// Liefert alle Dateien unter den ausführbaren Standardpfaden.
 fn listing_program_paths(text: &str, kind: &str) -> Vec<String> {
-    let prefixes = ["usr/bin/", "usr/local/bin/", "bin/", "usr/sbin/", "opt/"];
+    let prefixes = [
+        "usr/bin/",
+        "usr/local/bin/",
+        "bin/",
+        "usr/sbin/",
+        "usr/local/sbin/",
+        "usr/games/",
+        "usr/libexec/",
+        "usr/local/libexec/",
+        "opt/",
+    ];
     let mut paths = Vec::new();
     for line in text.lines() {
         let Some((_, _, raw)) = listing_entry(line, kind) else {
@@ -186,11 +198,35 @@ pub fn desktop_entry_command(kind: &str, path: &str) -> String {
 pub fn desktop_exec_names(text: &str) -> Vec<String> {
     // Huelle-Programme, die selbst nicht im Paket liegen muessen.
     const WRAPPERS: &[&str] = &["env", "sh", "bash", "dash", "zsh", "exec", "nohup"];
+    // Ein Interpreter startet ein Skript aus /usr/share; dessen Dateiname ist
+    // kein Programm im Paket und darf nicht als solches geprueft werden.
+    const INTERPRETERS: &[&str] = &[
+        "python", "python3", "perl", "ruby", "java", "node", "electron", "wine",
+    ];
     let mut names = Vec::new();
     for line in text.lines() {
         let Some(value) = line.trim().strip_prefix("Exec=") else {
             continue;
         };
+        let mut interpreter = false;
+        for raw in value.split_whitespace() {
+            let token = raw
+                .trim_matches(|c| c == '"' || c == '\'')
+                .trim_start_matches('\\');
+            if token == "env" || token.contains('=') {
+                continue;
+            }
+            let name = Path::new(token)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(token)
+                .to_ascii_lowercase();
+            interpreter = INTERPRETERS.contains(&name.as_str());
+            break;
+        }
+        if interpreter {
+            continue;
+        }
         // Eintraege wie `Exec=/bin/sh -c "$SHELL -i -c example-app"` nennen das
         // eigentliche Programm erst hinter der Shell. Deshalb wird der erste
         // plausible Programmtoken gesucht, nicht nur der erste Token.
@@ -399,6 +435,13 @@ mod exec_tests {
 
         let console = "Exec=/bin/sh -c \"\\$SHELL -i -c 'example-app --pause-on-exit=if-error'\"\n";
         assert_eq!(desktop_exec_names(console), vec!["example-app".to_string()]);
+    }
+
+    #[test]
+    fn interpreter_startet_das_eigentliche_programm() {
+        // Ein Python-/Java-Start ist keine Programmdatei im Paket.
+        assert!(desktop_exec_names("Exec=python3 /usr/share/example/app.py\n").is_empty());
+        assert!(desktop_exec_names("Exec=java -jar /usr/share/example/app.jar\n").is_empty());
     }
 
     #[test]

@@ -46,11 +46,12 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
 # Der ldconfig-Cache wird einmal gelesen: eine Pipe, die frueh endet
 # (`awk ... exit`), wuerde unter `pipefail` als SIGPIPE (141) abbrechen.
 ld_cache=$(ldconfig -p 2>/dev/null || true)
-for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib64 -type f -perm -u+x 2>/dev/null); do
+for binary in $(find /work/out/usr/bin /work/out/usr/sbin /work/out/usr/games /work/out/usr/lib /work/out/usr/lib64 /work/out/usr/libexec -type f -perm -u+x 2>/dev/null); do
   for soname in $(readelf -d "$binary" 2>/dev/null | awk '/\(NEEDED\)/ {gsub(/[\[\]]/, "", $NF); print $NF}'); do
-    lib=$(awk -v s="$soname" '$1 == s && !found { print $NF; found = 1 }' <<< "$ld_cache")
+    lib=$(awk -v s="$soname" '$1 == s && $NF !~ /lib32/ && !found { print $NF; found = 1 }' <<< "$ld_cache")
     [ -n "$lib" ] || continue
-    package=$(pacman -Qoq "$lib" 2>/dev/null || true)
+    # Nur ein gueltiger Paketname: `pacman -Qoq` kann mehrere Zeilen liefern.
+    package=$(pacman -Qoq "$lib" 2>/dev/null | awk '!/^lib32-/ && /^[a-zA-Z0-9@._+-]+$/ && !found { print; found = 1 }' || true)
     [ -n "$package" ] && depends+=("$package")
   done
 done
@@ -87,8 +88,8 @@ fi"#.to_string(),
         r#"installed_size=$(du -sb /work/out 2>/dev/null | cut -f1)
 # Alle gestagten Wurzelverzeichnisse einpacken, nicht nur usr/: Projekte legen
 # auch /etc, /opt oder /var ab, die sonst stillschweigend fehlen wuerden.
-entries=$(cd /work/out && ls -A | grep -vxE '\.PKGINFO|\.MTREE' | tr '\n' ' ') || true
-if [ -z "${{entries// /}}" ]; then
+mapfile -t entries < <(cd /work/out && ls -A | grep -vxE '\.PKGINFO|\.MTREE') || true
+if [ ${{#entries[@]}} -eq 0 ]; then
   echo '[pkg] nothing staged in /work/out - the install step produced no files' >&2
   exit 1
 fi
@@ -112,8 +113,8 @@ if [ -d /work/out/etc ]; then
     echo "backup = $conf" >> /work/out/.PKGINFO
   done
 fi
-(cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO $entries)
-(cd /work/out && bsdtar --zstd --options zstd:compression-level=20 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE $entries)
+(cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO "${{entries[@]}}")
+(cd /work/out && bsdtar --zstd --options zstd:compression-level=20 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE "${{entries[@]}}")
 rm -f /work/out/.PKGINFO /work/out/.MTREE"#,
         name = ctx.name,
         version = version,
@@ -189,7 +190,7 @@ mod tests {
         assert!(script.contains("bsdtar --zstd"));
         // /etc, /opt und /var duerfen nicht verloren gehen.
         assert!(script.contains("ls -A | grep -vxE"), "{script}");
-        assert!(script.contains("$entries"), "{script}");
+        assert!(script.contains("${entries[@]}"), "{script}");
         assert!(script.contains("zstd:compression-level=20"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");
         assert!(script.contains("g2p_python"), "{script}");

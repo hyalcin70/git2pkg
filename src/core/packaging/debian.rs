@@ -65,10 +65,23 @@ fi"#
         r#"# Mehrere Binaries nennen oft dieselbe Abhaengigkeit; Duplikate fliegen raus,
 # die Reihenfolge bleibt erhalten (wie beim Arch-Pfad mit sort -u).
 depends=""
-for binary in $(find /work/deb/usr/bin /work/deb/usr/lib /work/deb/usr/lib/* -type f -perm -u+x 2>/dev/null); do
+# Bibliothekspfade einmal sammeln: libexec, lib64 und die Multiarch-Verzeichnisse
+# enthalten ebenfalls Programme und private Bibliotheken.
+deps_libs=""
+for dir in /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/lib/* /work/deb/usr/libexec /work/deb/usr/games; do
+  [ -d "$dir" ] && deps_libs="$deps_libs -l$dir"
+done
+while IFS= read -r -d '' binary; do
   # Nur die echte Substvar-Zeile uebernehmen; Warnungen/Hinweise von
   # dpkg-shlibdeps sind keine Paketnamen.
-  value=$(cd /work && dpkg-shlibdeps -O -e "$binary" -l/work/deb/usr/bin -l/work/deb/usr/lib 2>/dev/null | sed -n 's/^shlibs:Depends=//p' || true)
+  status=0
+  deps_out=$(cd /work && dpkg-shlibdeps -O -e "$binary" $deps_libs 2>&1) || status=$?
+  value=$(printf '%s\n' "$deps_out" | sed -n 's/^shlibs:Depends=//p')
+  if [ "$status" != 0 ] && [ -z "$value" ]; then
+    echo "[warn] dpkg-shlibdeps found no dependencies for $binary - retrying without missing-library errors" >&2
+    deps_out=$(cd /work && dpkg-shlibdeps --ignore-missing-info -O -e "$binary" $deps_libs 2>&1) || status=$?
+    value=$(printf '%s\n' "$deps_out" | sed -n 's/^shlibs:Depends=//p')
+  fi
   [ -n "$value" ] || continue
   old_ifs=$IFS
   IFS=','
@@ -83,7 +96,7 @@ for binary in $(find /work/deb/usr/bin /work/deb/usr/lib /work/deb/usr/lib/* -ty
     esac
   done
   IFS=$old_ifs
-done
+done < <(find /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/libexec /work/deb/usr/games -type f -perm -u+x -print0 2>/dev/null || true)
 # Icons unter hicolor/ brauchen das Icon-Theme-Paket.
 if [ -d /work/deb/usr/share/icons/hicolor ]; then
   case ",$depends," in

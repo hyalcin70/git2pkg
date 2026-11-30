@@ -248,7 +248,16 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
             continue;
         }
         let name = match package_manager {
-            "apt" => line.split(':').next().unwrap_or("").to_string(),
+            // `apt-cache search` liefert "name - Beschreibung", `apt-file search`
+            // dagegen "name: /pfad". Beide Formen muessen parsebar bleiben.
+            "apt" => match line.split_once(": /") {
+                Some((head, _)) => head.trim().to_string(),
+                None => line
+                    .split_once(" - ")
+                    .map(|(head, _)| head.trim())
+                    .unwrap_or(line)
+                    .to_string(),
+            },
             "pacman" => {
                 if let Some((head, _)) = line.split_once(':') {
                     head.rsplit('/').next().unwrap_or(head).to_string()
@@ -2819,6 +2828,22 @@ mod tests {
         assert_eq!(
             packages_from_search(table, "example-tool", "zypper"),
             vec!["example-tool".to_string(), "example-tool-extra".to_string()]
+        );
+    }
+
+    #[test]
+    fn apt_suche_und_dateidatenbank_liefern_paketnamen() {
+        // apt-cache search: "name - Beschreibung".
+        let cache = "example-tool - an example tool\nlibexample-dev - development files\n";
+        assert_eq!(
+            packages_from_search(cache, "example", "apt"),
+            vec!["example-tool".to_string(), "libexample-dev".to_string()]
+        );
+        // apt-file search: "name: /pfad".
+        let file = "example-tool: /usr/bin/example-tool\n";
+        assert_eq!(
+            packages_from_search(file, "example", "apt"),
+            vec!["example-tool".to_string()]
         );
     }
 

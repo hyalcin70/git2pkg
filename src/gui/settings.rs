@@ -37,10 +37,21 @@ impl GuiSettings {
                 return false;
             }
         }
-        serde_json::to_string_pretty(self)
-            .ok()
-            .and_then(|json| fs::write(path, json).ok())
-            .is_some()
+        let Some(json) = serde_json::to_string_pretty(self).ok() else {
+            return false;
+        };
+        // Erst daneben schreiben, dann ersetzen: ein Abbruch oder eine volle
+        // Platte darf die einzige Einstellungsdatei nicht zerstören.
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, json).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return false;
+        }
+        if fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return false;
+        }
+        true
     }
 
     pub fn load() -> Self {

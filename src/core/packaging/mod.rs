@@ -238,7 +238,10 @@ pub fn split_prerelease(version: &str) -> Option<(&str, &str)> {
             let start = from + index;
             let end = start + marker.len();
             let ends_ok = end == bytes.len() || bytes[end] == b'.' || bytes[end].is_ascii_digit();
-            if start > 0 && bytes[start - 1] == b'.' && ends_ok {
+            // `1.2.0.beta1` und `1.2.0beta1` sind beide Vorabversionen.
+            let boundary =
+                start > 0 && (bytes[start - 1] == b'.' || bytes[start - 1].is_ascii_digit());
+            if boundary && ends_ok {
                 cut = Some(cut.map_or(start, |current: usize| current.min(start)));
                 break;
             }
@@ -246,7 +249,12 @@ pub fn split_prerelease(version: &str) -> Option<(&str, &str)> {
         }
     }
     let start = cut?;
-    Some((&version[..start - 1], &version[start..]))
+    let core_end = if start > 0 && bytes[start - 1] == b'.' {
+        start - 1
+    } else {
+        start
+    };
+    Some((&version[..core_end], &version[start..]))
 }
 
 /// Paketversion fuer Debian und RPM: die Tilde sortiert Vorabversionen
@@ -467,6 +475,10 @@ mod tests {
         assert_eq!(arch_version("1.2.0.dev"), "1.2.0dev");
         assert_eq!(arch_version("1.2.0.nightly"), "1.2.0nightly");
         // Ein Name, der nur zufaellig mit einem Kennzeichen beginnt, bleibt.
+        assert_eq!(split_prerelease("1.2.0beta1"), Some(("1.2.0", "beta1")));
+        assert_eq!(split_prerelease("2.0.0rc2"), Some(("2.0.0", "rc2")));
+        assert_eq!(tilde_version("1.2.0beta1"), "1.2.0~beta1");
+        assert_eq!(arch_version("2.0.0rc2"), "2.0.0rc2");
         assert_eq!(split_prerelease("1.0.0.rcs"), None);
         assert_eq!(split_prerelease("1.0.0"), None);
         assert_eq!(
