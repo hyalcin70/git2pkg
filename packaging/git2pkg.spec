@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.47}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.48}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.48-1
+- Try every candidate from the generic package search until one verifies.
+- Verify CMake modules backed by programs via command -v (clang-tidy).
+- Detect "requested but executable not found" inside CMake error blocks.
+- Add curated names for httplib and clang-tidy.
+
 * Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.47-1
 - Run the CMake/Meson binary fallback only when no files were staged.
 - Keep headers and static libraries of library installs intact.

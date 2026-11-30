@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.48) unstable; urgency=medium
+
+  * Try every candidate from the generic package search until one verifies.
+  * Verify CMake modules backed by programs via command -v (clang-tidy).
+  * Detect "requested but executable not found" inside CMake error blocks.
+  * Add curated names for httplib and clang-tidy.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 30 Nov 2026 14:12:00 +0100
+
 git2pkg (0.2.0~alpha.47) unstable; urgency=medium
 
   * Run the CMake/Meson binary fallback only when no files were staged.
