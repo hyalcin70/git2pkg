@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.45}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.46}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.46-1
+- Ignore harness error markers in file lookups (fixes false ECM evidence).
+- Never force DirectStagingFallback from a recipe for projects with deps/.
+- Stage the Debian tree before dpkg-shlibdeps and parse only shlibs lines.
+- Document that the GUI builds the default branch; --ref is CLI-only.
+
 * Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.45-1
 - Build a specific Git tag, branch or commit with --ref/--tag.
 - Checkout the ref in the workspace and update submodules.

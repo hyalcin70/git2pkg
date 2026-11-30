@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.46) unstable; urgency=medium
+
+  * Ignore harness error markers in file lookups (fixes false ECM evidence).
+  * Never force DirectStagingFallback from a recipe for projects with deps/.
+  * Stage the Debian tree before dpkg-shlibdeps and parse only shlibs lines.
+  * Document that the GUI builds the default branch; --ref is CLI-only.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 30 Nov 2026 04:45:00 +0100
+
 git2pkg (0.2.0~alpha.45) unstable; urgency=medium
 
   * Build a specific Git tag, branch or commit with --ref/--tag.
