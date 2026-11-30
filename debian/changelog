@@ -1,3 +1,11 @@
+git2pkg (0.2.0~alpha.49) unstable; urgency=medium
+
+  * Rewrite Python script shebangs to /usr/bin/env python3.
+  * Add the Python interpreter as a runtime dependency (python/python3).
+  * Validate a Python CLI package end to end.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 30 Nov 2026 14:25:00 +0100
+
 git2pkg (0.2.0~alpha.48) unstable; urgency=medium
 
   * Try every candidate from the generic package search until one verifies.

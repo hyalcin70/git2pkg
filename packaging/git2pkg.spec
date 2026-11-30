@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.48}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.49}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,11 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.49-1
+- Rewrite Python script shebangs to /usr/bin/env python3.
+- Add the Python interpreter as a runtime dependency (python/python3).
+- Validate a Python CLI package end to end.
+
 * Mon Nov 30 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.48-1
 - Try every candidate from the generic package search until one verifies.
 - Verify CMake modules backed by programs via command -v (clang-tidy).
