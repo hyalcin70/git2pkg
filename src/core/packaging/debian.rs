@@ -91,6 +91,13 @@ if [ -d /work/deb/usr/share/icons/hicolor ]; then
     *) depends="${depends:+$depends, }hicolor-icon-theme" ;;
   esac
 fi
+# Ein Python-CLI-Paket braucht den Interpreter.
+if [ -f /work/g2p_python ]; then
+  case ",$depends," in
+    *",python3,"*|*", python3,"*) ;;
+    *) depends="${depends:+$depends, }python3" ;;
+  esac
+fi
 # dlopen-Kandidaten sind Vorschlaege, keine harten Abhaengigkeiten.
 recommends=""
 if [ -s /work/g2p_optional_deps ]; then
@@ -230,6 +237,7 @@ mod tests {
         assert!(script.contains("if [ -n \"$depends\" ]"));
         assert!(script.contains("Depends: $depends"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");
+        assert!(script.contains("g2p_python"), "{script}");
         assert!(script.contains("Recommends: $recommends"), "{script}");
         assert!(script.contains("g2p_optional_deps"), "{script}");
         assert!(script.contains("Architecture: amd64"));

@@ -4395,7 +4395,12 @@ fi"#
             "for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done".to_string()
         }
         BuildSystem::Python => {
-            "python3 -m pip install --no-deps --prefix=\"$pkgdir/usr\" .".to_string()
+            r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
+# pip schreibt den Shebang des Build-Python hinein (z. B. /usr/sbin/python3).
+# Der Paketpfad ist /usr/bin/python3; fuer beide Familien ist env portabel.
+find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in *python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
+touch /work/g2p_python"#
+                .to_string()
         }
         BuildSystem::Autotools => {
             "if ! make DESTDIR=\"$pkgdir\" install; then echo '[pkg] make install unavailable - staging built binaries' >&2; for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done; fi".to_string()

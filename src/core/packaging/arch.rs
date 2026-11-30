@@ -59,6 +59,10 @@ done
 if [ -d /work/out/usr/share/icons/hicolor ]; then
   depends+=("hicolor-icon-theme")
 fi
+# Ein Python-CLI-Paket braucht den Interpreter.
+if [ -f /work/g2p_python ]; then
+  depends+=("python")
+fi
 mapfile -t depends < <(printf '%s\n' "${depends[@]}" | sort -u)
 dep_line=""
 for package in "${depends[@]}"; do
@@ -188,6 +192,7 @@ mod tests {
         assert!(script.contains("$entries"), "{script}");
         assert!(script.contains("zstd:compression-level=20"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");
+        assert!(script.contains("g2p_python"), "{script}");
         assert!(script.contains("optdepends = $opt"), "{script}");
         assert!(script.contains("g2p_optional_deps"), "{script}");
         assert!(script.contains("pkgver = 1.0.0_beta.1-1"));

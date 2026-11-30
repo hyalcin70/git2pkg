@@ -63,6 +63,7 @@ fi"#,
     lines.push(format!(
         r#": > /tmp/g2p-extra
 if [ -d /work/out/usr/share/icons/hicolor ]; then echo 'Requires: hicolor-icon-theme' >> /tmp/g2p-extra; fi
+if [ -f /work/g2p_python ]; then echo 'Requires: python3' >> /tmp/g2p-extra; fi
 # Schwache Abhaengigkeiten gibt es erst ab RPM 4.12. Aeltere Ziele bauen
 # weiter, ohne den Vorschlag zu uebernehmen.
 if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" {{ found = 1 }} END {{ exit(found ? 0 : 1) }}'; then
@@ -158,6 +159,7 @@ mod tests {
             // /etc-Dateien bleiben bei Upgrades erhalten.
             assert!(script.contains("%config(noreplace)"), "{script}");
             assert!(script.contains("hicolor-icon-theme"), "{script}");
+            assert!(script.contains("g2p_python"), "{script}");
             assert!(script.contains("Recommends: $pkg"), "{script}");
             assert!(script.contains("g2p_optional_deps"), "{script}");
         }
