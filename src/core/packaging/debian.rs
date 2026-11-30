@@ -45,7 +45,14 @@ fi"#
         super::build_path_warning_step()
     ));
     lines.push(super::dlopen_optional_step().to_string());
-    lines.push("mkdir -p /work/deb/DEBIAN /work/debian".to_string());
+    lines.push("mkdir -p /work/deb/DEBIAN /work/debian /work/deb/usr/bin /work/deb/usr/lib /work/deb/usr/share".to_string());
+    // Erst stagen, dann Abhaengigkeiten ermitteln: `dpkg-shlibdeps` braucht
+    // das DEBIAN-Verzeichnis, sonst kann es `$ORIGIN` nicht aufloesen.
+    lines.push("cp -a /work/out/. /work/deb/".to_string());
+    lines.push(
+        "pkgdir=/work/deb && strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
+            .to_string(),
+    );
     lines.push(format!(
         "cat > /work/debian/control <<CONTROL_EOF\nSource: {name}\nPackage: {name}\nVersion: {version}\nSection: utils\nPriority: optional\nArchitecture: {arch}\nMaintainer: git2pkg <noreply@example.invalid>\nHomepage: {url}\nDescription: {description}\nCONTROL_EOF",
         name = ctx.name,
@@ -58,14 +65,18 @@ fi"#
         r#"# Mehrere Binaries nennen oft dieselbe Abhaengigkeit; Duplikate fliegen raus,
 # die Reihenfolge bleibt erhalten (wie beim Arch-Pfad mit sort -u).
 depends=""
-for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib/* -type f -perm -u+x 2>/dev/null); do
-  value=$(cd /work && dpkg-shlibdeps -O -e "$binary" 2>/dev/null | sed 's/^shlibs:Depends=//' || true)
+for binary in $(find /work/deb/usr/bin /work/deb/usr/lib /work/deb/usr/lib/* -type f -perm -u+x 2>/dev/null); do
+  # Nur die echte Substvar-Zeile uebernehmen; Warnungen/Hinweise von
+  # dpkg-shlibdeps sind keine Paketnamen.
+  value=$(cd /work && dpkg-shlibdeps -O -e "$binary" -l/work/deb/usr/bin -l/work/deb/usr/lib 2>/dev/null | sed -n 's/^shlibs:Depends=//p' || true)
   [ -n "$value" ] || continue
   old_ifs=$IFS
   IFS=','
   for entry in $value; do
     entry=$(printf '%s' "$entry" | sed 's/^ *//; s/ *$//')
     [ -n "$entry" ] || continue
+    valid=$(printf '%s\n' "$entry" | grep -E '^[a-z0-9][a-z0-9+.:-]*( \([<>=~]+ [^)]+\))?( \| [a-z0-9][a-z0-9+.:-]*( \([<>=~]+ [^)]+\))?)?$' || true)
+    [ -n "$valid" ] || continue
     case ",$depends," in
       *",$entry,"*) ;;
       *) depends="${depends:+$depends, }$entry" ;;
@@ -74,9 +85,9 @@ for binary in $(find /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib/* -ty
   IFS=$old_ifs
 done
 # Icons unter hicolor/ brauchen das Icon-Theme-Paket.
-if [ -d /work/out/usr/share/icons/hicolor ]; then
+if [ -d /work/deb/usr/share/icons/hicolor ]; then
   case ",$depends," in
-    *",hicolor-icon-theme,"*|*", hicolor-icon-theme,"*) ;;
+    *",hicolor-icon-theme,"*|*", hicolor-icon-theme,"*|*",hicolor-icon-theme ("*) ;;
     *) depends="${depends:+$depends, }hicolor-icon-theme" ;;
   esac
 fi
@@ -88,7 +99,7 @@ if [ -s /work/g2p_optional_deps ]; then
     # Versionierte Abhaengigkeiten wie `libc6 (>= 2.34)` ebenfalls erkennen.
     # dpkg-shlibdeps trennt mit ", ", der erste Eintrag hat kein fuehrendes
     # Leerzeichen. Beide Formen muessen als bereits vorhanden gelten.
-    case ",$depends," in *",$pkg,"*|*", $pkg,"*|*", $pkg ("*) continue ;; esac
+    case ",$depends," in *",$pkg,"*|*", $pkg,"*|*",$pkg ("*|*", $pkg ("*) continue ;; esac
     case ",$recommends," in *",$pkg,"*|*", $pkg,"*) continue ;; esac
     recommends="${recommends:+$recommends, }$pkg"
   done < /work/g2p_optional_deps
@@ -102,12 +113,6 @@ fi"#.to_string(),
         url = metadata_line(ctx.url),
         description = metadata_line(ctx.description),
     ));
-    lines.push("mkdir -p /work/deb/usr/bin /work/deb/usr/lib /work/deb/usr/share".to_string());
-    lines.push("cp -a /work/out/. /work/deb/".to_string());
-    lines.push(
-        "pkgdir=/work/deb && strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
-            .to_string(),
-    );
     // Konfigurationsdateien unter /etc gehoeren in `conffiles`, damit dpkg sie
     // bei einem Upgrade nicht ueberschreibt.
     lines.push(
