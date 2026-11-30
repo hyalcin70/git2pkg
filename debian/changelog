@@ -1,3 +1,11 @@
+git2pkg (0.2.0~alpha.47) unstable; urgency=medium
+
+  * Run the CMake/Meson binary fallback only when no files were staged.
+  * Keep headers and static libraries of library installs intact.
+  * Avoid staging examples/tests as the package program.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 30 Nov 2026 13:25:00 +0100
+
 git2pkg (0.2.0~alpha.46) unstable; urgency=medium
 
   * Ignore harness error markers in file lookups (fixes false ECM evidence).
