@@ -295,6 +295,16 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
     flags
 }
 
+/// Ein gelerntes Rezept darf den direkten Fallback nur fuer ein Projekt mit
+/// `deps/` erzwingen, wenn dessen Abhaengigkeiten bereits gebaut im Cache
+/// liegen. Sonst fehlen beim Konfigurieren Bibliotheken wie NLopt.
+fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool) -> bool {
+    // DirectStagingFallback is a last-resort runtime strategy, not a recipe.
+    // It skips the deps/ prebuild; with only a partial cache it fails on
+    // libraries such as NLopt.
+    strategy != BuildStrategy::DirectStagingFallback || !has_deps
+}
+
 fn retry_state_changed(before: &RetryState, after: &RetryState) -> bool {
     before != after
 }
@@ -1682,7 +1692,9 @@ fn first_output_line(output: &CommandOutput) -> Option<String> {
         .text
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())
+        .find(|line| {
+            !line.is_empty() && !line.starts_with("[err] exit code ") && !line.starts_with("[out] ")
+        })
         .map(str::to_string)
 }
 
@@ -2328,7 +2340,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let deps_key = workspace_commit(&src)
         .map(|commit| deps_cache_key(&config.url, &commit, family, &deps_target.base_image));
     if let Some(key) = deps_key.as_deref() {
-        restore_deps_cache(&work, key, tx);
+        let _ = restore_deps_cache(&work, key, tx);
     }
     let _deps_cache_guard = DepsCacheGuard {
         key: deps_key,
@@ -2348,12 +2360,20 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     )));
 
     let fingerprint = ProjectFingerprint::from_root(&src);
+    let has_deps = has_local_dependencies(&src);
     let mut learned_packages: Vec<String> = Vec::new();
     if let Some((recipe, _exact)) =
         mappings.apply_learned_recipe(&config.url, &fingerprint.signature, family)
     {
         if let Some(strategy) = BuildStrategy::from_key(&recipe.strategy) {
-            config.strategy = strategy;
+            if recipe_strategy_usable(strategy, has_deps) {
+                config.strategy = strategy;
+            } else {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[learn] saved recipe wants '{}' but no built dependencies are cached - starting with the default strategy",
+                    strategy.label()
+                )));
+            }
         }
         config.skip_deps = recipe.skip_deps;
         config.cmake_compat |= recipe.cmake_compat;
@@ -2393,8 +2413,6 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     if system == BuildSystem::Unknown {
         let _ = tx.send(BuildEvent::Log(texts.unknown_system().to_string()));
     }
-
-    let has_deps = has_local_dependencies(&src);
 
     // Ein Container fuer den gesamten Build inklusive Suche und Nachinstallation.
     let mut container = BuildContainer::start(config, &work, tx)?;
@@ -7647,6 +7665,36 @@ mod tests {
         assert!(!cache.exists());
         assert!(mappings.is_file());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn direkter_fallback_wird_nicht_aus_rezept_erzwungen() {
+        assert!(!recipe_strategy_usable(
+            BuildStrategy::DirectStagingFallback,
+            true
+        ));
+        assert!(recipe_strategy_usable(BuildStrategy::Default, true));
+        assert!(recipe_strategy_usable(
+            BuildStrategy::DirectStagingFallback,
+            false
+        ));
+    }
+
+    #[test]
+    fn fehlermarker_ist_kein_dateitrefper() {
+        let output = CommandOutput {
+            success: false,
+            text: "[err] exit code 1\n".to_string(),
+        };
+        assert_eq!(first_output_line(&output), None);
+        let found = CommandOutput {
+            success: false,
+            text: "/usr/share/ECM/cmake/ECMConfig.cmake\n[err] exit code 1\n".to_string(),
+        };
+        assert_eq!(
+            first_output_line(&found).as_deref(),
+            Some("/usr/share/ECM/cmake/ECMConfig.cmake")
+        );
     }
 
     #[test]
