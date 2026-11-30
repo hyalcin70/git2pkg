@@ -116,6 +116,7 @@ kullanılabiliyor.
 - Sonuç işlemleri: çıktı klasörünü aç, derleme tarifini kaydet ve bir şey
   çalıştırılmadan önce tam kurulum komutunu gör.
 - İsteğe bağlı başsız mod: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
+  Arayüz her zaman deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
 - Öğrenilen eşleştirmeleri `git2pkg --reset-learning` ile sıfırla (Git deposu önbelleği korunur).
 - Öğrenilen bağımlılık eşleştirmelerini `git2pkg --explain-learning` ile görüntüle.
 

@@ -119,6 +119,7 @@ utilizable desde una interfaz gráfica sencilla.
 - Acciones de resultado: abrir la carpeta de salida, guardar la receta de
   compilación y ver el comando exacto de instalación antes de ejecutarlo.
 - Modo headless opcional: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
+  La interfaz compila siempre la rama predeterminada del repositorio; `--ref` solo está disponible en la CLI headless.
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
 
