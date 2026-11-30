@@ -3835,7 +3835,7 @@ fn git_version(src: &Path) -> Option<String> {
 }
 
 /// Haengt an eine Version den Stand hinter dem letzten Tag: `.r<count>.g<hash>`.
-/// `git describe --long` liefert `v0.52.0-1249-g3758ded`.
+/// `git describe --long` liefert `v1.2.3-1249-gabc1234`.
 fn snapshot_suffix(describe: &str) -> Option<String> {
     let (left, hash) = describe.rsplit_once("-g")?;
     let (_, count) = left.rsplit_once('-')?;
@@ -3850,7 +3850,7 @@ fn snapshot_suffix(describe: &str) -> Option<String> {
 }
 
 /// Kennzeichnet einen Stand, der nicht genau auf einem Tag liegt. Ein Paket
-/// `0.52.0` aus einem 1249 Commits entfernten `main` waere sonst nicht vom
+/// `1.2.3` aus einem 1249 Commits entfernten `main` waere sonst nicht vom
 /// echten Release zu unterscheiden.
 fn snapshot_version(src: &Path, base: String) -> String {
     if src.as_os_str().is_empty() {
@@ -5538,7 +5538,7 @@ mod tests {
     #[test]
     fn git_refs_werden_validiert() {
         for valid in [
-            "v0.52.0",
+            "v1.2.3",
             "main",
             "release/2.0",
             "refs/tags/v1.0.0",
@@ -5581,11 +5581,11 @@ mod tests {
     #[test]
     fn snapshot_version_zaehlt_commits_seit_dem_tag() {
         assert_eq!(
-            snapshot_suffix("v0.52.0-1249-g3758ded").as_deref(),
-            Some(".r1249.g3758ded")
+            snapshot_suffix("v1.2.3-1249-gabc1234").as_deref(),
+            Some(".r1249.gabc1234")
         );
-        assert_eq!(snapshot_suffix("v0.52.0"), None);
-        assert_eq!(snapshot_suffix("v0.52.0-abc-g3758ded"), None);
+        assert_eq!(snapshot_suffix("v1.2.3"), None);
+        assert_eq!(snapshot_suffix("v1.2.3-abc-gabc1234"), None);
 
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-snapshot-{}-{}",
