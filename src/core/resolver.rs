@@ -2504,7 +2504,7 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let shell_cmd_re = compiled_regex(r"(?i)([A-Za-z0-9_.\-]+):\s*command not found");
     let tool_quoted_re =
         compiled_regex(r#"(?i)(?:tool|executable|program)\s+['\"]([A-Za-z0-9_+.\-]+)['\"]"#);
-    // CMake: "Clang-Tidy requested but executable not found".
+    // CMake: "Example-Tool requested but executable not found".
     let requested_tool_re =
         compiled_regex(r"(?i)\b([A-Za-z0-9_+\-]+)\s+requested\s+but\s+executable\s+not\s+found");
     // CMake-Module melden fehlende Datenpakete z. B. als
@@ -2814,21 +2814,19 @@ mod tests {
 
     #[test]
     fn generische_suche_probiert_alle_zypper_kandidaten() {
-        let table = "S | Name | Summary | Type\n--+--+--+--\n  | perl-Pod-AsciiDoctor | Perl converter | package\n  | ruby3.4-rubygem-asciidoctor | AsciiDoc processor | package\n";
+        // Gleiches Tabellenformat wie zypper, neutrale Paketnamen.
+        let table = "S | Name | Summary | Type\n--+--+--+--\n  | example-tool | First candidate | package\n  | example-tool-extra | Second candidate | package\n";
         assert_eq!(
-            packages_from_search(table, "asciidoctor", "zypper"),
-            vec![
-                "perl-pod-asciidoctor".to_string(),
-                "ruby3.4-rubygem-asciidoctor".to_string()
-            ]
+            packages_from_search(table, "example-tool", "zypper"),
+            vec!["example-tool".to_string(), "example-tool-extra".to_string()]
         );
     }
 
     #[test]
-    fn clang_tidy_wird_als_tool_erkannt() {
-        let deps = analyze_output("Clang-Tidy requested but executable not found\n");
+    fn angefordertes_programm_wird_als_tool_erkannt() {
+        let deps = analyze_output("Example-Tool requested but executable not found\n");
         assert!(deps.iter().any(
-            |dep| matches!(dep, MissingDep::Tool(name) if name.eq_ignore_ascii_case("clang-tidy"))
+            |dep| matches!(dep, MissingDep::Tool(name) if name.eq_ignore_ascii_case("example-tool"))
         ), "{deps:?}");
     }
 

@@ -1631,7 +1631,7 @@ fn verify_dependency(
                 return None;
             }
             // Fehlermeldungen nennen Programme oft in Anzeigeschreibweise
-            // (`Clang-Tidy`); der Befehl selbst ist kleingeschrieben.
+            // (`Example-Tool`); der Befehl selbst ist kleingeschrieben.
             for name in [tool.clone(), tool.to_ascii_lowercase()] {
                 let command = format!("command -v {} 2>/dev/null", shell_quote(&name));
                 if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
@@ -1777,7 +1777,7 @@ fn verify_cmake_module(
             return Some(found);
         }
     }
-    // Manche Find-Module suchen nur ein Programm (`find_program(Asciidoctor)`).
+    // Manche Find-Module suchen nur ein Programm (`find_program(Example)`).
     // Dann ist der Befehl im PATH der Beweis, nicht eine Config-Datei.
     for command_name in [lower.clone(), lower.replace('_', "-")] {
         let command = format!("command -v {} 2>/dev/null", shell_quote(&command_name));
