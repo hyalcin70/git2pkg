@@ -118,5 +118,13 @@
   "arch:OSMesa": "mesa-amber",
   "debian:OSMesa": "libosmesa6-dev",
   "fedora:OSMesa": "mesa-libOSMesa-devel",
-  "suse:OSMesa": "Mesa-libOSMesa-devel"
+  "suse:OSMesa": "Mesa-libOSMesa-devel",
+  "arch:HTTPLIB": "cpp-httplib",
+  "debian:HTTPLIB": "libcpp-httplib-dev",
+  "fedora:HTTPLIB": "cpp-httplib-devel",
+  "suse:HTTPLIB": "cpp-httplib-devel",
+  "arch:clang-tidy": "clang",
+  "debian:clang-tidy": "clang-tidy",
+  "fedora:clang-tidy": "clang-tools",
+  "suse:clang-tidy": "clang-tools"
 }

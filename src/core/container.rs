@@ -10,8 +10,8 @@ use crate::core::resolver::{
     cmake_option_flags_from_text, dependency_id, detect_abi_mismatch, detect_build_fixes,
     detect_repo_script_distro_rejection, detect_source_group_error, dso_missing_libraries,
     family_key, file_database_packages, is_cmake_policy_error, is_compiled_build_system,
-    is_compiler_too_old, is_transient_network_error, last_build_error, package_from_search,
-    packages_from_file_database, probe_commands, search_command, should_penalize_mapping,
+    is_compiler_too_old, is_transient_network_error, last_build_error, packages_from_file_database,
+    packages_from_search, probe_commands, search_command, should_penalize_mapping,
     tool_file_database_commands, valid_package_name, BuildRecipe, FailureKind, MappingStore,
     MissingDep, SourceGroupError,
 };
@@ -1630,8 +1630,15 @@ fn verify_dependency(
             if !valid_package_name(tool) {
                 return None;
             }
-            let command = format!("command -v {} 2>/dev/null", shell_quote(tool));
-            first_line(container.exec(&command, tx).ok()?)
+            // Fehlermeldungen nennen Programme oft in Anzeigeschreibweise
+            // (`Clang-Tidy`); der Befehl selbst ist kleingeschrieben.
+            for name in [tool.clone(), tool.to_ascii_lowercase()] {
+                let command = format!("command -v {} 2>/dev/null", shell_quote(&name));
+                if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
+                    return Some(found);
+                }
+            }
+            None
         }
         MissingDep::FinderBroken(_) => None,
         MissingDep::Library(lib) => {
@@ -1767,6 +1774,14 @@ fn verify_cmake_module(
             continue;
         };
         if let Some(found) = first_output_line(&output) {
+            return Some(found);
+        }
+    }
+    // Manche Find-Module suchen nur ein Programm (`find_program(Asciidoctor)`).
+    // Dann ist der Befehl im PATH der Beweis, nicht eine Config-Datei.
+    for command_name in [lower.clone(), lower.replace('_', "-")] {
+        let command = format!("command -v {} 2>/dev/null", shell_quote(&command_name));
+        if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
             return Some(found);
         }
     }
@@ -1993,8 +2008,8 @@ fn resolve_dependency(
     let search = search_command(manager, dep);
     if !search.is_empty() && ensure_package_database(config, container, tx, db_synced).is_ok() {
         if let Ok(found) = container.exec(&search, tx) {
-            if let Some(candidate) = package_from_search(&found.text, &term, manager) {
-                return try_candidate(
+            for candidate in packages_from_search(&found.text, &term, manager) {
+                if let Some(result) = try_candidate(
                     config,
                     container,
                     dep,
@@ -2005,7 +2020,9 @@ fn resolve_dependency(
                     db_synced,
                     tx,
                     &texts,
-                );
+                ) {
+                    return Some(result);
+                }
             }
         }
     }

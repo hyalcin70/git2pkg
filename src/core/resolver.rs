@@ -240,7 +240,8 @@ pub fn distro_package_name(name: &str, package_manager: &str) -> Option<&'static
 }
 
 /// Aus der Ausgabe eines Paket-Suchbefehls den ersten brauchbaren Paketnamen ziehen.
-pub fn package_from_search(output: &str, term: &str, package_manager: &str) -> Option<String> {
+pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> Vec<String> {
+    let mut packages: Vec<String> = Vec::new();
     for line in output.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -268,14 +269,23 @@ pub fn package_from_search(output: &str, term: &str, package_manager: &str) -> O
             _ => line.split_whitespace().next().unwrap_or("").to_string(),
         };
         let name = name.trim().to_ascii_lowercase();
-        if !valid_package_name(&name) {
-            continue;
-        }
-        if package_name_matches(&name, term) {
-            return Some(name);
+        if valid_package_name(&name)
+            && package_name_matches(&name, term)
+            && !packages.contains(&name)
+        {
+            packages.push(name);
         }
     }
-    None
+    packages
+}
+
+/// Erster Treffer der generischen Suche. Die vollstaendige Liste liefert
+/// `packages_from_search`; mehrere Pakete koennen denselben Namensteil tragen.
+#[cfg(test)]
+pub fn package_from_search(output: &str, term: &str, package_manager: &str) -> Option<String> {
+    packages_from_search(output, term, package_manager)
+        .into_iter()
+        .next()
 }
 
 /// Paketnamen aus einer `zypper`-Tabellenzeile lesen
@@ -2494,6 +2504,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let shell_cmd_re = compiled_regex(r"(?i)([A-Za-z0-9_.\-]+):\s*command not found");
     let tool_quoted_re =
         compiled_regex(r#"(?i)(?:tool|executable|program)\s+['\"]([A-Za-z0-9_+.\-]+)['\"]"#);
+    // CMake: "Clang-Tidy requested but executable not found".
+    let requested_tool_re =
+        compiled_regex(r"(?i)\b([A-Za-z0-9_+\-]+)\s+requested\s+but\s+executable\s+not\s+found");
     // CMake-Module melden fehlende Datenpakete z. B. als
     // "Missing wayland-protocols pkgdatadir".
     let pkgdata_re = compiled_regex(r"(?i)missing\s+([A-Za-z0-9_+.\-]+)\s+pkgdatadir");
@@ -2665,6 +2678,13 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
                 }
             }
         }
+        // Auch in einem CMake-Fehlerblock ist ein fehlendes Programm ein Tool.
+        for caps in requested_tool_re.captures_iter(trimmed) {
+            let name = &caps[1];
+            if !is_generic_tool_word(name) {
+                push_unique(&mut deps, MissingDep::Tool(name.to_string()));
+            }
+        }
         // Explizite Shell-Fehler bleiben auch in CMake-Blöcken Tool-Fehler.
         for caps in cmd_tool_re.captures_iter(trimmed) {
             let name = &caps[1];
@@ -2790,6 +2810,26 @@ mod tests {
             package_from_search("---+----+-----+----\n", "libiniparser", "zypper"),
             None
         );
+    }
+
+    #[test]
+    fn generische_suche_probiert_alle_zypper_kandidaten() {
+        let table = "S | Name | Summary | Type\n--+--+--+--\n  | perl-Pod-AsciiDoctor | Perl converter | package\n  | ruby3.4-rubygem-asciidoctor | AsciiDoc processor | package\n";
+        assert_eq!(
+            packages_from_search(table, "asciidoctor", "zypper"),
+            vec![
+                "perl-pod-asciidoctor".to_string(),
+                "ruby3.4-rubygem-asciidoctor".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn clang_tidy_wird_als_tool_erkannt() {
+        let deps = analyze_output("Clang-Tidy requested but executable not found\n");
+        assert!(deps.iter().any(
+            |dep| matches!(dep, MissingDep::Tool(name) if name.eq_ignore_ascii_case("clang-tidy"))
+        ), "{deps:?}");
     }
 
     #[test]
