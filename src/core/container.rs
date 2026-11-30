@@ -4357,7 +4357,10 @@ fn project_install_step(system: &BuildSystem, name: &str, repo_script: bool) -> 
         BuildSystem::CMake => {
             r#"cmake --build build -j"$(g2p_jobs)"
 if [ -f build/cmake_install.cmake ]; then DESTDIR="$pkgdir" cmake --install build; fi
-if [ -z "$(find "$pkgdir/usr" -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
+# Entscheidend ist, ob die Install-Regeln ueberhaupt Dateien abgelegt haben.
+# Eine Bibliothek installiert Header und .a/.so, aber kein ausfuehrbares
+# Programm; ein Fallback wuerde nur Beispiele/Tests als "Programm" einstufen.
+if [ -z "$(find "$pkgdir/usr" -type f -print -quit 2>/dev/null)" ]; then
   echo '[pkg] no install rules - staging built binaries' >&2
   find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -q ELF || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
 fi"#
@@ -4365,7 +4368,7 @@ fi"#
         }
         BuildSystem::Meson => {
             r#"DESTDIR="$pkgdir" ninja -C build install
-if [ -z "$(find "$pkgdir/usr" -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
+if [ -z "$(find "$pkgdir/usr" -type f -print -quit 2>/dev/null)" ]; then
   echo '[pkg] no install rules - staging built binaries' >&2
   find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -q ELF || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
 fi"#
@@ -6397,6 +6400,12 @@ mod tests {
             let install = project_install_step(&system, "example-app", false);
             assert!(install.contains("no install rules"), "{install}");
             assert!(install.contains("pkgdir/usr/bin"), "{install}");
+            // Eine Bibliothek ohne Programm darf nicht als "keine Install-Regeln"
+            // gelten; sonst werden Header/lib als Dev-Artefakte entfernt.
+            assert!(
+                install.contains("find \"$pkgdir/usr\" -type f -print -quit"),
+                "{install}"
+            );
         }
         // Interne CMake-Testprogramme dürfen nicht als Programm gelten.
         let build = binary_build_step(&BuildSystem::CMake);
