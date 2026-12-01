@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.53}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.54}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,10 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.54-1
+- Relocate Debian/Ubuntu Python installs from usr/local to dist-packages.
+- Fix RPM file lists with spaces, RECORD and Fedora bytecode brp.
+
 * Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.53-1
 - Map Python runtime requirements to distribution packages.
 - Take the package name from pyproject.toml.

@@ -64,7 +64,12 @@ is mapped to distribution packages through `assets/python_packages.json`
 weak dependencies (Arch optdepends, Debian/RPM Recommends). A distribution with
 no package for the family is logged and skipped; nothing is installed from
 PyPI. Native companions that no Python metadata names (for example ffmpeg or a
-CLI tool) are not inferred.
+CLI tool) are not inferred. On Debian/Ubuntu, `pip --prefix=/usr` installs
+under `usr/local`; the Python install step relocates the package tree to
+`/usr/lib/python3/dist-packages` and scripts to `/usr/bin`. RPM file lists
+quote every path (asset names contain spaces), drop pip's `RECORD`, and disable
+Fedora's automatic bytecode brp, whose `opt-1` files are created after the list
+and would otherwise make `rpmbuild` fail.
 
 Generic search candidates are ranked (exact name, prefix, suffix) and limited
 to five attempts per dependency. A container that stops answering during
@@ -376,7 +381,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.53`)
+## 3. Repository Map (as of `v0.2.0-alpha.54`)
 
 ### Entry points
 
@@ -590,11 +595,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.53`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.54`)
 
-Current release: `v0.2.0-alpha.53`.
+Current release: `v0.2.0-alpha.54`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.53`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.54`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

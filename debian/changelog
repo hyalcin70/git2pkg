@@ -1,3 +1,10 @@
+git2pkg (0.2.0~alpha.54) unstable; urgency=medium
+
+  * Relocate Debian/Ubuntu Python installs from usr/local to dist-packages.
+  * Fix RPM file lists with spaces, RECORD and Fedora bytecode brp.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 01 Dec 2026 18:30:00 +0100
+
 git2pkg (0.2.0~alpha.53) unstable; urgency=medium
 
   * Map Python runtime requirements to distribution packages.

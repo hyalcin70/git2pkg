@@ -58,7 +58,7 @@ fi"#,
     }
     lines.push("mkdir -p /root/rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}".to_string());
     lines.push(format!(
-        "cat > /root/rpmbuild/SPECS/{name}.spec <<'SPEC_EOF'\n%define debug_package %{{nil}}\nName: {name}\nVersion: {version}\nRelease: 1\nSummary: {description}\nLicense: {license}\nURL: {url}\nBuildArch: {arch}\nAutoReqProv: yes\n%description\n{description}\n%install\nmkdir -p %{{buildroot}}/usr/bin %{{buildroot}}/usr/lib %{{buildroot}}/usr/share\ncp -a /work/out/. %{{buildroot}}/\nstrip --strip-unneeded %{{buildroot}}/usr/bin/* 2>/dev/null || true\nfind %{{buildroot}} -name '*.la' -delete\n[ -x /usr/lib/rpm/brp-compress ] && /usr/lib/rpm/brp-compress || true\n(cd %{{buildroot}} && find . \\( -type f -o -type l \\) | sed 's|^\\.||' | sed 's|^/etc/|%config(noreplace) /etc/|') > /tmp/package-files.list\n%files -f /tmp/package-files.list\n%defattr(-,root,root,-)\nSPEC_EOF",
+        "cat > /root/rpmbuild/SPECS/{name}.spec <<'SPEC_EOF'\n%define debug_package %{{nil}}\n%global _python_bytecompile_extra 0\n%global __brp_python_bytecompile %{{nil}}\nName: {name}\nVersion: {version}\nRelease: 1\nSummary: {description}\nLicense: {license}\nURL: {url}\nBuildArch: {arch}\nAutoReqProv: yes\n%description\n{description}\n%install\nmkdir -p %{{buildroot}}/usr/bin %{{buildroot}}/usr/lib %{{buildroot}}/usr/share\ncp -a /work/out/. %{{buildroot}}/\nstrip --strip-unneeded %{{buildroot}}/usr/bin/* 2>/dev/null || true\nfind %{{buildroot}} -name '*.la' -delete\nfind %{{buildroot}} -path '*dist-info/RECORD' -delete\n[ -x /usr/lib/rpm/brp-compress ] && /usr/lib/rpm/brp-compress || true\n(cd %{{buildroot}} && find . \\( -type f -o -type l \\) | sed 's|^\\.||') > /tmp/package-paths.list\nwhile IFS= read -r path; do\ncase \"$path\" in\n*dist-info/RECORD) continue ;;\n/etc/*) printf '%%config(noreplace) \"%s\"\\n' \"$path\" ;;\n*) printf '\"%s\"\\n' \"$path\" ;;\nesac\ndone < /tmp/package-paths.list > /tmp/package-files.list\n%files -f /tmp/package-files.list\n%defattr(-,root,root,-)\nSPEC_EOF",
         name = ctx.name,
         version = package_version,
         description = metadata_line(ctx.description),
@@ -172,6 +172,8 @@ mod tests {
             assert!(script.contains("brp-compress"));
             assert!(script.contains("%defattr(-,root,root,-)"));
             assert!(script.contains("%files -f /tmp/package-files.list"));
+            assert!(script.contains("*dist-info/RECORD) continue"), "{script}");
+            assert!(script.contains("__brp_python_bytecompile"), "{script}");
             assert!(script.contains("--strip-unneeded"));
             assert!(script.contains("> /tmp/package-files.list"));
             // /etc-Dateien bleiben bei Upgrades erhalten.

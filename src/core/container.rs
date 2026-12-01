@@ -4605,6 +4605,38 @@ fi"#
         }
         BuildSystem::Python => {
             r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
+# Debian/Ubuntu: pip --prefix=/usr legt unter usr/local ab. Das ist weder auf
+# sys.path noch im Paketlayout; in die Distributionspfade verschieben.
+if [ -d "$pkgdir/usr/local" ]; then
+  if command -v dpkg >/dev/null 2>&1; then
+    python_target="$pkgdir/usr/lib/python3/dist-packages"
+  else
+    python_target=""
+  fi
+  for dir in "$pkgdir"/usr/local/lib/python3.*/dist-packages "$pkgdir"/usr/local/lib/python3.*/site-packages; do
+    [ -d "$dir" ] || continue
+    if [ -n "$python_target" ]; then
+      target="$python_target"
+    else
+      version=$(basename "$(dirname "$dir")")
+      target="$pkgdir/usr/lib/$version/site-packages"
+    fi
+    mkdir -p "$target"
+    cp -a "$dir"/. "$target"/
+    rm -rf "$dir"
+  done
+  if [ -d "$pkgdir/usr/local/bin" ]; then
+    mkdir -p "$pkgdir/usr/bin"
+    cp -a "$pkgdir/usr/local/bin"/. "$pkgdir/usr/bin"/
+    rm -rf "$pkgdir/usr/local/bin"
+  fi
+  if [ -d "$pkgdir/usr/local/share" ]; then
+    mkdir -p "$pkgdir/usr/share"
+    cp -a "$pkgdir/usr/local/share"/. "$pkgdir/usr/share"/
+    rm -rf "$pkgdir/usr/local/share"
+  fi
+  find "$pkgdir/usr/local" -depth -type d -empty -delete 2>/dev/null || true
+fi
 # pip schreibt den Shebang des Build-Python hinein (z. B. /usr/sbin/python3).
 # Der Paketpfad ist /usr/bin/python3; fuer beide Familien ist env portabel.
 find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
@@ -5758,6 +5790,21 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let step = project_install_step(&BuildSystem::Python, "example", false);
+        assert!(step.contains("usr/lib/python3/dist-packages"), "{step}");
+        assert!(step.contains("usr/local/bin"), "{step}");
+        let syntax = std::env::temp_dir().join(format!("g2p-py-step-{}.sh", std::process::id()));
+        std::fs::write(&syntax, format!("pkgdir=/tmp\n{step}\n")).unwrap();
+        let ok = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&syntax)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        let _ = std::fs::remove_file(&syntax);
+        assert!(
+            ok,
+            "Python-Installationsschritt ist kein gueltiges Bash: {step}"
+        );
         let rewrite = step
             .lines()
             .find(|line| line.contains("first=$(head -n1"))
