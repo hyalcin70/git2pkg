@@ -234,12 +234,13 @@ debian/              empaquetado Debian/Ubuntu (dpkg-buildpackage)
 
 ## CI / Releases
 
-Al subir una etiqueta `v*` se ejecuta `.github/workflows/release.yml`: compila
-el binario Linux `x86_64` en `ubuntu-latest`, genera
+Al subir una etiqueta `v*` se ejecuta `.github/workflows/release.yml`. El job
+compila el binario Linux `x86_64` en `ubuntu-24.04`, genera
 `git2pkg-linux-x86_64.tar.gz` y su `.sha256`, y adjunta ambos al release de
-GitHub. `.gitlab-ci.yml` genera el mismo tarball en GitLab y lo publica como
-artefacto del trabajo. Las etiquetas alfa, beta y release candidate se publican
-como pre-releases de GitHub.
+GitHub. Las etiquetas alpha son instantáneas internas y se omiten; las
+etiquetas beta, release candidate y estables se publican (beta/RC como
+pre-releases). `.gitlab-ci.yml` genera el mismo tarball en GitLab y lo publica
+como artefacto del trabajo.
 
 ## Contribuciones y traducciones
 

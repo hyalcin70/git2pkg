@@ -233,12 +233,12 @@ debian/              Debian/Ubuntu-Paketierung (dpkg-buildpackage)
 
 ## CI / Releases
 
-Ein Tag `v*` löst `.github/workflows/release.yml` aus: Auf `ubuntu-latest` wird
-die Linux-`x86_64`-Binary gebaut, `git2pkg-linux-x86_64.tar.gz` samt `.sha256`
-erzeugt und beides am GitHub-Release angehängt. Alpha-, Beta- und
-Release-Candidate-Tags werden als GitHub-Pre-Releases veröffentlicht.
-`.gitlab-ci.yml` baut dasselbe Archiv auf GitLab und stellt es als Job-Artefakt
-bereit.
+Ein Tag `v*` löst `.github/workflows/release.yml` aus. Der Job baut die
+Linux-`x86_64`-Binary auf `ubuntu-24.04`, erzeugt `git2pkg-linux-x86_64.tar.gz`
+samt `.sha256` und hängt beides an das GitHub-Release. Alpha-Tags sind interne
+Zwischenstände und werden übersprungen; Beta-, Release-Candidate- und stabile
+Tags werden veröffentlicht (Beta/RC als Pre-Releases). `.gitlab-ci.yml` baut
+dasselbe Archiv auf GitLab und stellt es als Job-Artefakt bereit.
 
 ## Mitwirken & Übersetzungen
 

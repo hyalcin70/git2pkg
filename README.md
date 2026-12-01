@@ -226,12 +226,13 @@ debian/              Debian/Ubuntu packaging (dpkg-buildpackage)
 
 ## CI / Releases
 
-Pushing a tag matching `v*` triggers `.github/workflows/release.yml`, which
-builds the Linux `x86_64` binary on `ubuntu-latest`, produces
-`git2pkg-linux-x86_64.tar.gz` plus a `.sha256` file, and attaches both to the
-GitHub release. Alpha, beta and release-candidate tags are published as GitHub
-pre-releases. `.gitlab-ci.yml` builds the same tarball on GitLab and exposes it
-as a job artifact.
+Pushing a tag matching `v*` triggers `.github/workflows/release.yml`. The job
+builds the Linux `x86_64` binary on `ubuntu-24.04`, produces
+`git2pkg-linux-x86_64.tar.gz` plus a `.sha256` file and attaches both to the
+GitHub release. Alpha tags are internal snapshots and are skipped; beta,
+release-candidate and stable tags are published (beta/RC as pre-releases).
+`.gitlab-ci.yml` builds the same tarball on GitLab and exposes it as a job
+artifact.
 
 ## Contributing & Translations
 

@@ -602,6 +602,13 @@ Version bumps happen **only when cutting a release**:
   back to a generated commit list when it is missing.
 - Do not push tags unless the maintainer asks explicitly.
 
+**Release policy.** Public GitHub Releases are for beta, rc and stable
+milestones only. Alpha tags are internal snapshots: they may be pushed for
+history, but the release workflow skips them, so no public Release is created.
+Never create a tag or Release without an explicit maintainer request; batch
+fixes instead of releasing each one. Deleting a Release entry does not delete
+its Git tag.
+
 `--reset-learning` deletes `learned_mappings.json` without touching the Git
 repository cache and prints a confirmation.
 

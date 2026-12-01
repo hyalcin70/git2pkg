@@ -241,12 +241,12 @@ debian/              empaquetage Debian/Ubuntu (dpkg-buildpackage)
 
 ## CI / Releases
 
-Un tag `v*` déclenche `.github/workflows/release.yml` : le binaire Linux
-`x86_64` est compilé sur `ubuntu-latest`, `git2pkg-linux-x86_64.tar.gz` et son
-`.sha256` sont générés, puis les deux sont joints à la release GitHub.
-`.gitlab-ci.yml` construit la même archive sur GitLab et l'expose comme artefact
-de tâche. Les étiquettes alpha, bêta et release candidate sont publiées comme
-pré-releases GitHub.
+Un tag `v*` déclenche `.github/workflows/release.yml`. Le job compile le binaire
+Linux `x86_64` sur `ubuntu-24.04`, génère `git2pkg-linux-x86_64.tar.gz` et son
+`.sha256`, puis les joint à la release GitHub. Les tags alpha sont des
+instantanés internes et sont ignorés ; les tags beta, release candidate et
+stables sont publiés (beta/RC en pré-release). `.gitlab-ci.yml` construit la
+même archive sur GitLab et l'expose comme artefact de tâche.
 
 ## Contribuer et traductions
 

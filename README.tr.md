@@ -230,12 +230,12 @@ debian/              Debian/Ubuntu paketleme (dpkg-buildpackage)
 
 ## CI / Sürümler
 
-`v*` ile eşleşen bir etiket `.github/workflows/release.yml` akışını tetikler:
-`ubuntu-latest` üzerinde Linux `x86_64` ikilisi derlenir,
-`git2pkg-linux-x86_64.tar.gz` ve `.sha256` dosyası oluşturulur ve ikisi de
-GitHub sürümüne eklenir. `.gitlab-ci.yml` aynı arşivi GitLab'da derler ve iş
-çıktısı olarak sunar. Alfa, beta ve sürüm adayı etiketleri GitHub ön sürümü
-olarak yayımlanır.
+`v*` ile eşleşen bir etiket `.github/workflows/release.yml` akışını tetikler.
+İş akışı Linux `x86_64` ikilisini `ubuntu-24.04` üzerinde derler,
+`git2pkg-linux-x86_64.tar.gz` ve `.sha256` dosyasını oluşturur ve ikisini de
+GitHub sürümüne ekler. Alpha etiketleri dahili anlık görüntülerdir ve atlanır;
+beta, sürüm adayı ve kararlı etiketler yayımlanır (beta/RC ön sürüm olarak).
+`.gitlab-ci.yml` aynı arşivi GitLab'da derler ve iş çıktısı olarak sunar.
 
 ## Katkı ve çeviriler
 
