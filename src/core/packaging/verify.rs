@@ -271,15 +271,39 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
 }
 
 /// Ein Paket mit Desktop-Eintrag muss die dort genannte Binary enthalten.
+///
+/// Verglichen wird gegen *alle* Dateien im Paket, nicht nur gegen die
+/// Standard-Bin-Verzeichnisse: ein Desktop-Eintrag darf auf ein Startskript
+/// unter `/usr/share/...` zeigen. Mit der engeren Pruefung wurde ein solches
+/// Paket als unvollstaendig verworfen, obwohl die Datei enthalten war.
 fn desktop_binary_missing(listing: &str, kind: &str, desktop_text: &str) -> bool {
     let execs = desktop_exec_names(desktop_text);
     if execs.is_empty() {
         return false;
     }
-    let programs = listing_program_names(listing, kind);
+    let mut names = listing_program_names(listing, kind);
+    names.extend(listing_all_names(listing, kind));
     !execs
         .iter()
-        .any(|exec| programs.iter().any(|program| program == exec))
+        .any(|exec| names.iter().any(|program| program == exec))
+}
+
+/// Basisnamen aller Dateien im Paket (Kleinschreibung), ohne Verzeichnisse.
+fn listing_all_names(text: &str, kind: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let Some((_, _, raw)) = listing_entry(line, kind) else {
+            continue;
+        };
+        let path = raw.trim_start_matches("./").trim_start_matches('/');
+        if path.is_empty() || path.ends_with('/') {
+            continue;
+        }
+        if let Some(name) = path.rsplit('/').next() {
+            names.push(name.to_ascii_lowercase());
+        }
+    }
+    names
 }
 
 /// Ergebnis der Paketprüfung. Der Aufrufer entscheidet anhand dieses
@@ -564,6 +588,33 @@ drwxr-xr-x root/root         0 2026-11-29 13:38 ./
             "Exec=sample-tool\n"
         ));
         assert!(!desktop_binary_missing("/usr/bin/sample-tool\n", "pkg", ""));
+    }
+
+    /// Aufgezeichnete Ausgabe von `tar -tvf` fuer ein Paket, dessen
+    /// Desktop-Eintrag auf ein Startskript unter `/usr/share` zeigt. Das
+    /// Skript ist im Paket enthalten und darf nicht als fehlend gelten; vorher
+    /// wurde ein solches Paket als unvollstaendig verworfen.
+    #[test]
+    fn desktop_eintrag_darf_auf_startskript_unter_share_zeigen() {
+        let listing = "\
+drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/
+drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/bin/
+-rwxr-xr-x root/root         1 2026-12-01 20:55 ./usr/bin/example-app
+drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/share/example/
+-rwxr-xr-x root/root        10 2026-12-01 20:55 ./usr/share/example/example-app.sh
+-rw-r--r-- root/root        36 2026-12-01 20:55 ./usr/share/applications/example-app.desktop
+";
+        assert!(!desktop_binary_missing(
+            listing,
+            "pkg",
+            "Exec=/usr/share/example/example-app.sh\n"
+        ));
+        // Ein wirklich fehlendes Programm bleibt ein Fehler.
+        assert!(desktop_binary_missing(
+            listing,
+            "pkg",
+            "Exec=/usr/libexec/example-app-helper\n"
+        ));
     }
 
     #[test]
