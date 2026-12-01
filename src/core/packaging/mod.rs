@@ -169,6 +169,12 @@ if command -v strings >/dev/null 2>&1; then
                 *) continue ;;
               esac
               path=${line#*: }
+              # 32-Bit-Kompatibilitaetspakete liefern dieselbe Soname unter
+              # /lib32 bzw. i386-linux-gnu - oft mit dem kuerzeren Pfad. Nach
+              # Tiefe gewann dadurch `libc6-i386` fuer `libc.so.6` auf einem
+              # 64-Bit-Ziel. Solche Treffer werden verworfen.
+              case "$path" in */lib32/*|*/i386-linux-gnu/*|*/i686-linux-gnu/*) continue ;; esac
+              case "${line%%:*}" in *-i386|*-i686|lib32-*) continue ;; esac
               depth=$(printf '%s\n' "$path" | awk -F/ '{ print NF }')
               if [ "${depth:-99}" -lt "$best_depth" ]; then
                 best=${line%%:*}
@@ -799,5 +805,17 @@ mod tests {
         // Die Abfrage bleibt beim vorhandenen Muster: mehrere Treffer werden
         // ueber den kuerzesten Pfad aufgeloest.
         assert!(step.contains("apt-file search"), "{step}");
+    }
+
+    /// `apt-file` liefert fuer `libc.so.6` auch `libc6-i386`: das
+    /// 32-Bit-Kompatibilitaetspaket steht mit dem kuerzeren Pfad
+    /// `/lib32/libc.so.6` und gewann dadurch die Auswahl nach Pfadtiefe. Ein
+    /// 64-Bit-Paket bekam so `Recommends: libc6-i386`.
+    #[test]
+    fn dlopen_stufe_ignoriert_32_bit_treffer() {
+        let step = dlopen_optional_step();
+        assert!(step.contains("*/lib32/*"), "{step}");
+        assert!(step.contains("i386-linux-gnu"), "{step}");
+        assert!(step.contains("*-i386"), "{step}");
     }
 }
