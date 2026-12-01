@@ -4,6 +4,10 @@ This file is the authoritative, durable instruction set for any AI coding agent
 working on `git2pkg`. Read it before changing anything. Keep it accurate when
 the repository structure or the workflow changes.
 
+> **Think first, then answer.** Every reply must be grounded in the repository,
+> a file or an observed command output. If a statement cannot be verified, mark
+> it as unverified instead of guessing. Details: rule 7 in section 4.
+
 > User-facing documentation is maintained in five languages: `README.md`
 > (EN), `README.de.md` (DE), `README.tr.md` (TR), `README.es.md` (ES) and
 > `README.fr.md` (FR). This agent guide is intentionally written in English.
