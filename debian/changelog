@@ -1,3 +1,10 @@
+git2pkg (0.2.0~alpha.51) unstable; urgency=medium
+
+  * Add data-driven build-only stubs for libraries a distribution removed.
+  * Keep stubs outside the package and out of learned dependencies.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 01 Dec 2026 09:00:00 +0100
+
 git2pkg (0.2.0~alpha.50) unstable; urgency=medium
 
   * Fix generic package search parsing on Debian/Ubuntu.
