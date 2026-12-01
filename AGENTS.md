@@ -57,6 +57,10 @@ are cached per distro family too, never globally. Defaults and legacy flat
 mappings remain as fallbacks.
 `git2pkg --explain-learning` prints the learned table.
 
+Generic search candidates are ranked (exact name, prefix, suffix) and limited
+to five attempts per dependency. A container that stops answering during
+verification does not penalize the mapping; only a real missing artifact does.
+
 Healing rounds start at 5 per strategy and extend while dependencies are actually
 resolved, up to `GIT2PKG_MAX_HEAL_ROUNDS` (default 20, clamped to 1-200). A round
 without progress switches to the next strategy instead of looping. Each round
@@ -362,12 +366,13 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.51`)
+## 3. Repository Map (as of `v0.2.0-alpha.52`)
 
 ### Entry points
 
 - `src/main.rs` — application entry point, GUI/CLI dispatch
-- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`, `--reset-learning`)
+- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`, `--reset-learning`); Ctrl-C
+  cancels the build through the normal cancel flag and removes its container
 
 ### Core logic
 
@@ -573,11 +578,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.51`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.52`)
 
-Current release: `v0.2.0-alpha.51`.
+Current release: `v0.2.0-alpha.52`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.51`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.52`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

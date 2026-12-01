@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.51}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~alpha.52}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.52-1
+- Recognise Autoconf's missing-library message (ncurses on clean Ubuntu).
+- Cancel the CLI on Ctrl-C and remove the build container.
+- Rank and limit generic package-search candidates.
+- Do not penalise a mapping when the container stops answering.
+
 * Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~alpha.51-1
 - Add data-driven build-only stubs for libraries a distribution removed.
 - Keep stubs outside the package and out of learned dependencies.

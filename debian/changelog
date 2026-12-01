@@ -1,3 +1,12 @@
+git2pkg (0.2.0~alpha.52) unstable; urgency=medium
+
+  * Recognise Autoconf's missing-library message (ncurses on clean Ubuntu).
+  * Cancel the CLI on Ctrl-C and remove the build container.
+  * Rank and limit generic package-search candidates.
+  * Do not penalise a mapping when the container stops answering.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 01 Dec 2026 15:30:00 +0100
+
 git2pkg (0.2.0~alpha.51) unstable; urgency=medium
 
   * Add data-driven build-only stubs for libraries a distribution removed.
