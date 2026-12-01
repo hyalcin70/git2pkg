@@ -10,7 +10,10 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # Pin the runner to the oldest supported glibc (Ubuntu 24.04 = glibc 2.39).
+    # ubuntu-latest moved to a newer release and produced a tarball that could
+    # not start on Mint 22.3 / Ubuntu 24.04 (GLIBC_2.43).
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
