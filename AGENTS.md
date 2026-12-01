@@ -349,7 +349,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.49`)
+## 3. Repository Map (as of `v0.2.0-alpha.50`)
 
 ### Entry points
 
@@ -558,11 +558,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.49`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.50`)
 
-Current release: `v0.2.0-alpha.49`.
+Current release: `v0.2.0-alpha.50`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.49`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.50`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

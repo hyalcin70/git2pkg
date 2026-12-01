@@ -1,3 +1,14 @@
+git2pkg (0.2.0~alpha.50) unstable; urgency=medium
+
+  * Fix generic package search parsing on Debian/Ubuntu.
+  * Fix Python script shebangs and add the interpreter dependency.
+  * Do not recommend a library that the package itself ships.
+  * Harden CLI exit codes, ref error messages and GUI target handling.
+  * Remove stale staging trees between strategy attempts.
+  * Classify git fetch failures with a fixed C locale.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 01 Dec 2026 07:10:00 +0100
+
 git2pkg (0.2.0~alpha.49) unstable; urgency=medium
 
   * Rewrite Python script shebangs to /usr/bin/env python3.
