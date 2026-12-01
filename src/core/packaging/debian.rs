@@ -59,7 +59,9 @@ fi"#
         super::build_path_warning_step()
     ));
     lines.push(super::dlopen_optional_step().to_string());
-    lines.push("mkdir -p /work/deb/DEBIAN /work/debian /work/deb/usr/bin /work/deb/usr/lib /work/deb/usr/share".to_string());
+    lines.push(
+        "mkdir -p /work/deb/DEBIAN /work/debian /work/deb/usr/bin /work/deb/usr/share".to_string(),
+    );
     // Erst stagen, dann Abhaengigkeiten ermitteln: `dpkg-shlibdeps` braucht
     // das DEBIAN-Verzeichnis, sonst kann es `$ORIGIN` nicht aufloesen.
     lines.push("cp -a /work/out/. /work/deb/".to_string());

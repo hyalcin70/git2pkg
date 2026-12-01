@@ -151,7 +151,7 @@ if command -v strings >/dev/null 2>&1; then
           pkg=${pkg%%:*}
           if [ -z "$pkg" ] && [ -z "$aptfile_tried" ]; then
             aptfile_tried=1
-            command -v apt-file >/dev/null 2>&1 || apt-get install -y -qq apt-file >/dev/null 2>&1 || true
+            command -v apt-file >/dev/null 2>&1 || timeout 300 apt-get install -y -qq apt-file >/dev/null 2>&1 || true
             if command -v apt-file >/dev/null 2>&1 && ! timeout 300 apt-file update >/dev/null 2>&1; then
               echo "[warn] apt-file update failed - optional dependencies for this target stay incomplete" >&2
             fi
