@@ -20,12 +20,18 @@ pub struct PythonDependencies {
     pub optional: Vec<String>,
     /// Namen ohne Distributionspaket oder mit fremdem Marker.
     pub skipped: Vec<String>,
+    /// Verteilungen ohne Distributionspaket, die ins Paket gebundelt werden.
+    pub vendor: Vec<String>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
 struct Table {
     #[serde(default)]
     optional: Vec<String>,
+    #[serde(default)]
+    vendor: Vec<String>,
+    #[serde(default)]
+    native: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
     extras: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(flatten)]
@@ -81,6 +87,33 @@ pub fn runtime_dependencies_from_pyproject(
                 None => conventional(&distribution, family_key),
             };
             if packages.is_empty() {
+                if table
+                    .vendor
+                    .iter()
+                    .any(|name| normalize(name) == distribution)
+                {
+                    // Kein Distributionspaket: die Verteilung selbst ins Paket
+                    // legen. pip bekommt den Original-Spec (ohne Marker).
+                    let spec = requirement
+                        .split(';')
+                        .next()
+                        .unwrap_or(&requirement)
+                        .trim()
+                        .to_string();
+                    push_unique(&mut result.vendor, spec);
+                    if let Some(natives) = table
+                        .native
+                        .get(family_key)
+                        .and_then(|m| m.get(&distribution))
+                    {
+                        for native in natives {
+                            if valid_package_name(native) {
+                                push_unique(&mut result.required, native.clone());
+                            }
+                        }
+                    }
+                    continue;
+                }
                 push_unique(&mut result.skipped, distribution);
                 continue;
             }
@@ -296,9 +329,22 @@ dependencies = [
         assert!(arch.optional.contains(&"python-nvidia-ml-py".to_string()));
         assert!(arch.required.contains(&"uvicorn".to_string()));
         assert!(arch.required.contains(&"python-websockets".to_string()));
-        assert!(arch.skipped.contains(&"sounddevice".to_string()));
+        assert!(arch.vendor.contains(&"sounddevice>=0.4".to_string()));
+        assert!(arch.required.contains(&"portaudio".to_string()));
         let debian = deps(text, DistroFamily::Debian);
         assert!(debian.optional.contains(&"python3-pynvml".to_string()));
+        assert!(debian.optional.contains(&"python3-sounddevice".to_string()));
+    }
+
+    #[test]
+    fn vendort_verteilungen_ohne_distributionspaket() {
+        let text = "[project]\ndependencies = [\"sounddevice>=0.4.6\"]\n";
+        let arch = deps(text, DistroFamily::Arch);
+        assert_eq!(arch.vendor, vec!["sounddevice>=0.4.6".to_string()]);
+        assert!(arch.required.contains(&"portaudio".to_string()));
+        assert!(!arch.skipped.contains(&"sounddevice".to_string()));
+        let debian = deps(text, DistroFamily::Debian);
+        assert!(debian.vendor.is_empty());
         assert!(debian.optional.contains(&"python3-sounddevice".to_string()));
     }
 

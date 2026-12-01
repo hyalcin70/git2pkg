@@ -4573,7 +4573,28 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
 }
 
 /// Paketinstallationsschritt mit dem echten Projektnamen.
-fn project_install_step(system: &BuildSystem, name: &str, repo_script: bool) -> String {
+fn project_install_step(
+    system: &BuildSystem,
+    name: &str,
+    repo_script: bool,
+    vendored: &[String],
+) -> String {
+    let vendor_step = if vendored.is_empty() {
+        String::new()
+    } else {
+        let list = vendored
+            .iter()
+            .map(|spec| shell_quote(spec))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            r#"for vendor_spec in {list}; do
+  echo "[python] vendoring $vendor_spec" >&2
+  python3 -m pip install --no-deps --no-cache-dir --prefix="$pkgdir/usr" "$vendor_spec" || {{ echo "[python] vendoring failed: $vendor_spec" >&2; exit 1; }}
+done
+"#
+        )
+    };
     let step = match system {
         BuildSystem::Cargo => format!(
             "{}{}",
@@ -4604,7 +4625,8 @@ fi"#
             "for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done".to_string()
         }
         BuildSystem::Python => {
-            r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
+            let mut step = r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
+# __GIT2PKG_VENDOR__
 # Debian/Ubuntu: pip --prefix=/usr legt unter usr/local ab. Das ist weder auf
 # sys.path noch im Paketlayout; in die Distributionspfade verschieben.
 if [ -d "$pkgdir/usr/local" ]; then
@@ -4641,7 +4663,9 @@ fi
 # Der Paketpfad ist /usr/bin/python3; fuer beide Familien ist env portabel.
 find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
 touch /work/g2p_python"#
-                .to_string()
+                .to_string();
+            step = step.replace("# __GIT2PKG_VENDOR__\n", &vendor_step);
+            step
         }
         BuildSystem::Autotools => {
             "if ! make DESTDIR=\"$pkgdir\" install; then echo '[pkg] make install unavailable - staging built binaries' >&2; for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done; fi".to_string()
@@ -5277,6 +5301,7 @@ fn build_script_full(
         system,
         &identity.name,
         strategy == BuildStrategy::RepoScript,
+        &python_deps.vendor,
     );
     let asset_step = asset_staging_step(&identity.name, &identity.version);
     let pkg_ctx = crate::core::packaging::PackageContext {
@@ -5703,7 +5728,7 @@ mod tests {
 
     #[test]
     fn install_schritt_entfaellt_nach_projekt_skript_aber_strip_bleibt() {
-        let step = project_install_step(&BuildSystem::CMake, "example-app", true);
+        let step = project_install_step(&BuildSystem::CMake, "example-app", true, &[]);
         assert!(step.contains("/work/.g2p_repo_staged"), "{step}");
         assert!(step.contains("install step skipped"), "{step}");
         // Aufraeumen und Strippen laufen weiterhin.
@@ -5789,9 +5814,17 @@ mod tests {
             std::fs::write(&path, content).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let step = project_install_step(&BuildSystem::Python, "example", false);
+        let step = project_install_step(
+            &BuildSystem::Python,
+            "example",
+            false,
+            &["sounddevice>=0.4.6".to_string()],
+        );
         assert!(step.contains("usr/lib/python3/dist-packages"), "{step}");
         assert!(step.contains("usr/local/bin"), "{step}");
+        assert!(step.contains("vendoring $vendor_spec"), "{step}");
+        assert!(step.contains("sounddevice>=0.4.6"), "{step}");
+        assert!(!step.contains("__GIT2PKG_VENDOR__"), "{step}");
         let syntax = std::env::temp_dir().join(format!("g2p-py-step-{}.sh", std::process::id()));
         std::fs::write(&syntax, format!("pkgdir=/tmp\n{step}\n")).unwrap();
         let ok = std::process::Command::new("bash")
@@ -6372,7 +6405,7 @@ mod tests {
 
     #[test]
     fn anwendungspakete_verlieren_entwicklungsdateien() {
-        let step = project_install_step(&BuildSystem::CMake, "example-app", false);
+        let step = project_install_step(&BuildSystem::CMake, "example-app", false, &[]);
         assert!(step.contains("rm -rf \"$pkgdir/usr/include\""));
         assert!(step.contains("-name '*.a' -type f -delete"));
         assert!(step.contains("-name '*.pc' -type f -delete"));
@@ -6795,14 +6828,14 @@ mod tests {
         let step = binary_build_step(&BuildSystem::Go);
         assert!(step.contains("go list -f"), "{step}");
         assert!(step.contains("/work/dist/$name"), "{step}");
-        let install = project_install_step(&BuildSystem::Go, "example-app", false);
+        let install = project_install_step(&BuildSystem::Go, "example-app", false, &[]);
         assert!(install.contains("for binary in /work/dist/*"), "{install}");
     }
 
     #[test]
     fn make_und_autotools_haben_binary_fallback() {
         for system in [BuildSystem::Make, BuildSystem::Autotools] {
-            let install = project_install_step(&system, "example-app", false);
+            let install = project_install_step(&system, "example-app", false, &[]);
             assert!(install.contains("staging built binaries"), "{install}");
         }
     }
@@ -6810,7 +6843,7 @@ mod tests {
     #[test]
     fn cmake_und_meson_stagen_binaries_ohne_install_regeln() {
         for system in [BuildSystem::CMake, BuildSystem::Meson] {
-            let install = project_install_step(&system, "example-app", false);
+            let install = project_install_step(&system, "example-app", false, &[]);
             assert!(install.contains("no install rules"), "{install}");
             assert!(install.contains("pkgdir/usr/bin"), "{install}");
             // Eine Bibliothek ohne Programm darf nicht als "keine Install-Regeln"
@@ -7806,7 +7839,7 @@ mod tests {
             BuildSystem::Make,
             BuildSystem::Qmake,
         ] {
-            let step = project_install_step(&system, "app", false);
+            let step = project_install_step(&system, "app", false, &[]);
             assert!(
                 step.contains("mkdir -p \"$pkgdir/usr/bin\""),
                 "Install-Schritt für {system:?} legt usr/bin nicht an"

@@ -62,9 +62,15 @@ is mapped to distribution packages through `assets/python_packages.json`
 (family overrides) and a naming convention (`python-<name>` on Arch,
 `python3-<name>` on Debian/Fedora/SUSE). Names listed as optional/heavy become
 weak dependencies (Arch optdepends, Debian/RPM Recommends). A distribution with
-no package for the family is logged and skipped; nothing is installed from
-PyPI. Native companions that no Python metadata names (for example ffmpeg or a
-CLI tool) are not inferred. On Debian/Ubuntu, `pip --prefix=/usr` installs
+no package for the family is logged and skipped. A distribution listed under
+`vendor` in the table is instead installed from PyPI **into the package** with
+`pip install --no-deps`; native companions listed under `native` become hard
+dependencies (for example `sounddevice` -> `portaudio` on Arch). This is the
+only PyPI access: the resolved version is whatever the requirement allows at
+build time, so such packages are not byte-reproducible. Nothing here is
+project-specific - the lists are generic library metadata. Native companions
+that no Python metadata names (for example ffmpeg or a CLI tool) are not
+inferred. On Debian/Ubuntu, `pip --prefix=/usr` installs
 under `usr/local`; the Python install step relocates the package tree to
 `/usr/lib/python3/dist-packages` and scripts to `/usr/bin`. RPM file lists
 quote every path (asset names contain spaces), drop pip's `RECORD`, and disable
@@ -381,7 +387,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.54`)
+## 3. Repository Map (as of `v0.2.0-alpha.55`)
 
 ### Entry points
 
@@ -595,11 +601,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.54`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.55`)
 
-Current release: `v0.2.0-alpha.54`.
+Current release: `v0.2.0-alpha.55`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.54`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

@@ -1,17 +1,33 @@
 {
-  "optional": ["nvidia-ml-py", "sounddevice", "hidapi"],
+  "optional": [
+    "nvidia-ml-py",
+    "sounddevice",
+    "hidapi"
+  ],
   "extras": {
     "uvicorn": {
-      "standard": ["websockets"]
+      "standard": [
+        "websockets"
+      ]
     }
   },
   "arch": {
-    "pyside6": ["pyside6"],
-    "pyside2": ["pyside2"],
-    "prompt-toolkit": ["python-prompt_toolkit"],
-    "uvicorn": ["uvicorn"],
+    "pyside6": [
+      "pyside6"
+    ],
+    "pyside2": [
+      "pyside2"
+    ],
+    "prompt-toolkit": [
+      "python-prompt_toolkit"
+    ],
+    "uvicorn": [
+      "uvicorn"
+    ],
     "sounddevice": [],
-    "nvidia-ml-py": ["python-nvidia-ml-py"]
+    "nvidia-ml-py": [
+      "python-nvidia-ml-py"
+    ]
   },
   "debian": {
     "pyside6": [
@@ -24,18 +40,47 @@
       "python3-pyside2.qtgui",
       "python3-pyside2.qtwidgets"
     ],
-    "pyusb": ["python3-usb"],
-    "hidapi": ["python3-hid"],
-    "python-multipart": ["python3-multipart"],
-    "nvidia-ml-py": ["python3-pynvml"],
-    "sounddevice": ["python3-sounddevice"]
+    "pyusb": [
+      "python3-usb"
+    ],
+    "hidapi": [
+      "python3-hid"
+    ],
+    "python-multipart": [
+      "python3-multipart"
+    ],
+    "nvidia-ml-py": [
+      "python3-pynvml"
+    ],
+    "sounddevice": [
+      "python3-sounddevice"
+    ]
   },
   "fedora": {
     "nvidia-ml-py": [],
-    "sounddevice": ["python3-sounddevice"],
-    "hidapi": ["python3-hidapi"]
+    "sounddevice": [
+      "python3-sounddevice"
+    ],
+    "hidapi": [
+      "python3-hidapi"
+    ]
   },
   "suse": {
-    "hidapi": ["python3-hidapi"]
+    "hidapi": [
+      "python3-hidapi"
+    ]
+  },
+  "vendor": [
+    "sounddevice"
+  ],
+  "native": {
+    "arch": {
+      "sounddevice": [
+        "portaudio"
+      ]
+    },
+    "debian": {},
+    "fedora": {},
+    "suse": {}
   }
 }
