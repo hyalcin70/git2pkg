@@ -119,6 +119,18 @@ if command -v strings >/dev/null 2>&1; then
   elif command -v dnf >/dev/null 2>&1; then manager=dnf
   elif command -v zypper >/dev/null 2>&1; then manager=zypper
   fi
+  # 32-Bit-Kompatibilitaetspakete (libc6-i386) liefern dieselben Sonames unter
+  # /lib32 und stehen in `dpkg -S` wie in `apt-file` vor der 64-Bit-Variante.
+  # Fuer die unterstuetzten 64-Bit-Ziele sind sie falsch.
+  g2p_is_32bit() {
+    case "$1" in
+      */lib32/*|*/i386-linux-gnu/*|*/i686-linux-gnu/*) return 0 ;;
+    esac
+    case "${1%%:*}" in
+      *-i386|*-i686|lib32-*) return 0 ;;
+    esac
+    return 1
+  }
   # zypper bietet keine verlaessliche Datei-zu-Paket-Abfrage; dort bleibt es
   # bei den harten Abhaengigkeiten.
   if [ -n "$manager" ] && [ "$manager" != zypper ]; then
@@ -146,9 +158,15 @@ if command -v strings >/dev/null 2>&1; then
           case "$pkg" in lib32-*) pkg="" ;; esac
           ;;
         apt)
-          owners=$(dpkg -S "*/$soname" 2>/dev/null || true)
-          pkg=$(printf '%s\n' "$owners" | awk 'NF && !found { print; found = 1 }')
-          pkg=${pkg%%:*}
+          # `dpkg -S` kennt nur installierte Dateien und nennt das
+          # 32-Bit-Paket vor der 64-Bit-Variante.
+          pkg=""
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            if g2p_is_32bit "$line"; then continue; fi
+            pkg=${line%%:*}
+            break
+          done <<< "$(dpkg -S "*/$soname" 2>/dev/null || true)"
           if [ -z "$pkg" ] && [ -z "$aptfile_tried" ]; then
             aptfile_tried=1
             command -v apt-file >/dev/null 2>&1 || timeout 300 apt-get install -y -qq apt-file >/dev/null 2>&1 || true
@@ -169,12 +187,7 @@ if command -v strings >/dev/null 2>&1; then
                 *) continue ;;
               esac
               path=${line#*: }
-              # 32-Bit-Kompatibilitaetspakete liefern dieselbe Soname unter
-              # /lib32 bzw. i386-linux-gnu - oft mit dem kuerzeren Pfad. Nach
-              # Tiefe gewann dadurch `libc6-i386` fuer `libc.so.6` auf einem
-              # 64-Bit-Ziel. Solche Treffer werden verworfen.
-              case "$path" in */lib32/*|*/i386-linux-gnu/*|*/i686-linux-gnu/*) continue ;; esac
-              case "${line%%:*}" in *-i386|*-i686|lib32-*) continue ;; esac
+              if g2p_is_32bit "$line"; then continue; fi
               depth=$(printf '%s\n' "$path" | awk -F/ '{ print NF }')
               if [ "${depth:-99}" -lt "$best_depth" ]; then
                 best=${line%%:*}
@@ -807,15 +820,23 @@ mod tests {
         assert!(step.contains("apt-file search"), "{step}");
     }
 
-    /// `apt-file` liefert fuer `libc.so.6` auch `libc6-i386`: das
-    /// 32-Bit-Kompatibilitaetspaket steht mit dem kuerzeren Pfad
-    /// `/lib32/libc.so.6` und gewann dadurch die Auswahl nach Pfadtiefe. Ein
-    /// 64-Bit-Paket bekam so `Recommends: libc6-i386`.
+    /// `dpkg -S` und `apt-file` nennen fuer `libc.so.6` auch `libc6-i386` -
+    /// das 32-Bit-Kompatibilitaetspaket, in `dpkg -S` sogar zuerst. Beide
+    /// Zweige muessen solche Treffer verwerfen, sonst traegt ein 64-Bit-Paket
+    /// `Recommends: libc6-i386`.
     #[test]
     fn dlopen_stufe_ignoriert_32_bit_treffer() {
         let step = dlopen_optional_step();
+        assert!(step.contains("g2p_is_32bit()"), "{step}");
         assert!(step.contains("*/lib32/*"), "{step}");
         assert!(step.contains("i386-linux-gnu"), "{step}");
         assert!(step.contains("*-i386"), "{step}");
+        // Ein Treffer im dpkg-Zweig und einer im apt-file-Zweig.
+        assert_eq!(
+            step.matches("if g2p_is_32bit \"$line\"; then continue; fi")
+                .count(),
+            2,
+            "{step}"
+        );
     }
 }
