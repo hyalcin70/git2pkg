@@ -21,330 +21,327 @@ the repository structure or the workflow changes.
 
 ## 1. Project Overview & Architecture
 
-`git2pkg` is a **100 % deterministic, local Rust application**. It has an
-`egui`/`eframe` desktop GUI and a headless CLI. It builds public Git
-repositories inside ephemeral `docker` or `podman` containers and produces
-native Linux packages (`.pkg.tar.zst`, `.deb`, `.rpm`) or a standalone binary.
-The host system needs no compiler toolchain and no build libraries.
+### Application & Supported Inputs
 
-Supported input projects are native Linux desktop and CLI applications using
-C/C++, Rust, Go, Python CLI tools, Meson, CMake, Cargo, Make or Autotools.
-Build decisions are rule-based: file detection, regular expressions over
-compiler output, and the package manager inside the container. There are no AI
-APIs, no LLM calls and no external services inside the shipped program.
+- `git2pkg` is a **100 % deterministic, local Rust application**. It has an
+  `egui`/`eframe` desktop GUI and a headless CLI.
+- It builds public Git repositories inside ephemeral `docker` or `podman`
+  containers and produces native Linux packages (`.pkg.tar.zst`, `.deb`,
+  `.rpm`) or a standalone binary. The host system needs no compiler toolchain
+  and no build libraries.
+- Supported input projects are native Linux desktop and CLI applications using
+  C/C++, Rust, Go, Python CLI tools, Meson, CMake, Cargo, Make, qmake or
+  Autotools.
+- Build decisions are rule-based: file detection, regular expressions over
+  compiler output, and the package manager inside the container. There are no
+  AI APIs, no LLM calls and no external services inside the shipped program.
 
-Dependency resolution is deterministic and self-learning. It lives in
-`src/core/resolver.rs` (NOT `src/resolver.rs`). Learned mappings, repository
-profiles and build recipes are persisted under
-`~/.config/git2pkg/learned_mappings.json`.
+### Code Layout & Orchestration
 
-The learning store is safe against concurrent writers (GUI + CLI): every save
-merges the on-disk state under a short-lived lock file and replaces the file
-atomically. All sections are bounded by deterministic LRU eviction
-(`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
-`MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
+- The container build orchestration, retry strategies, cache handling and
+  cleanup live in `src/core/container.rs`. Packaging backends are modular under
+  `src/core/packaging/`. The GUI lives in `src/gui/app.rs`.
+- GUI strategy retries reuse the existing build workspace
+  (`BuildConfig::workspace`) instead of cloning again and auto-save the previous
+  failed log before clearing the live log.
 
-Dependency learnings are stored per kind and distro family
-(`family|kind|name`) with `package`, `verified`, `evidence`, `score` and
-`last_seen`. A package is learned only after it really provides the missing
-artifact (header, pkg-config module, CMake module, tool, linker library),
-verified inside the container - CMake modules via a minimal `find_package`
-probe, so built-in modules such as `ZLIB` are covered without a config file.
-Mappings that fail verification are scored down and blocked after two strikes;
-a mapping whose package is still missing in the next round is scored down as
-well ("install success is not a fix"). Package names that cannot be installed
-are cached per distro family too, never globally. Defaults and legacy flat
-mappings remain as fallbacks.
-`git2pkg --explain-learning` prints the learned table.
+### Dependency Resolution & Learning Store
 
-**Python runtime dependencies:** `[project].dependencies` in `pyproject.toml`
-is mapped to distribution packages through `assets/python_packages.json`
-(family overrides) and a naming convention (`python-<name>` on Arch,
-`python3-<name>` on Debian/Fedora/SUSE). Names listed as optional/heavy become
-weak dependencies (Arch optdepends, Debian/RPM Recommends). A distribution with
-no package for the family is logged and skipped. A distribution listed under
-`vendor` in the table is instead installed from PyPI **into the package** with
-`pip install --no-deps`; native companions listed under `native` become hard
-dependencies (for example `sounddevice` -> `portaudio` on Arch). This is the
-only PyPI access: the resolved version is whatever the requirement allows at
-build time, so such packages are not byte-reproducible. Nothing here is
-project-specific - the lists are generic library metadata. Native companions
-that no Python metadata names (for example ffmpeg or a CLI tool) are not
-inferred. On Debian/Ubuntu, `pip --prefix=/usr` installs
-under `usr/local`; the Python install step relocates the package tree to
-`/usr/lib/python3/dist-packages` and scripts to `/usr/bin`. RPM file lists
-quote every path (asset names contain spaces), drop pip's `RECORD`, and disable
-Fedora's automatic bytecode brp, whose `opt-1` files are created after the list
-and would otherwise make `rpmbuild` fail.
+- Dependency resolution is deterministic and self-learning. It lives in
+  `src/core/resolver.rs` (NOT `src/resolver.rs`). Learned mappings, repository
+  profiles and build recipes are persisted under
+  `~/.config/git2pkg/learned_mappings.json`.
+- The learning store is safe against concurrent writers (GUI + CLI): every save
+  merges the on-disk state under a short-lived lock file and replaces the file
+  atomically. All sections are bounded by deterministic LRU eviction
+  (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
+  `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
+- Dependency learnings are stored per kind and distro family
+  (`family|kind|name`) with `package`, `verified`, `evidence`, `score` and
+  `last_seen`. A package is learned only after it really provides the missing
+  artifact (header, pkg-config module, CMake module, tool, linker library),
+  verified inside the container - CMake modules via a minimal `find_package`
+  probe, so built-in modules such as `ZLIB` are covered without a config file.
+  Mappings that fail verification are scored down and blocked after two strikes;
+  a mapping whose package is still missing in the next round is scored down as
+  well ("install success is not a fix"). Package names that cannot be installed
+  are cached per distro family too, never globally. Defaults and legacy flat
+  mappings remain as fallbacks. `git2pkg --explain-learning` prints the learned
+  table.
+- Generic search candidates are ranked (exact name, prefix, suffix) and limited
+  to five attempts per dependency. A container that stops answering during
+  verification does not penalize the mapping; only a real missing artifact does.
+- CMake dependency analysis is context-aware. `find_package`, header and library
+  errors inside a CMake error block become CMakeModule/Header/Library entries,
+  while `find_program`, explicit `command not found` and shell failures stay
+  tools. A broken or empty version probe (`FinderBroken`) never penalizes a
+  verified mapping: it switches to CMake config mode and sets `<Module>_DIR`
+  when an installed config is found, without guessing package names. A
+  `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
+  missing dependency; a finder installed by a package (OpenVDB ships one there)
+  is valid evidence for that package. `CMAKE_PREFIX_PATH` is assembled at
+  configure time from existing superbuild prefixes only; a nonexistent path
+  must never be passed to CMake. An install counts as successful when the
+  package is in the package database afterwards, even if a post-transaction
+  hook returned a non-zero exit code.
+- **Generic include fallback:** when a compiler reports a missing header, the
+  dependency resolution looks for the header below `/usr/include` /
+  `/usr/local/include` and adds that directory via `BuildConfig::include_dirs`
+  (exported as `CFLAGS`/`CXXFLAGS`). For pkg-config dependencies the `cflags`
+  from `pkg-config` are added the same way. This is intentionally generic: never
+  add project-specific include paths or macro definitions by name.
+- A linker error is never turned into a package guess. `DSO missing from
+  command line` names the missing library, which is added for the retry as
+  `-Wl,--no-as-needed -l<name>` in `CMAKE_EXE_LINKER_FLAGS` and
+  `CMAKE_SHARED_LINKER_FLAGS`. `*_DIR-NOTFOUND` from subproject caches counts
+  only when the name appears in an error line of the current run; `Found Git:
+  ...` is not an error. CMake configs installed by the superbuild
+  (`deps-build/destdir`) are searched before `/usr`, so a system package cannot
+  silently replace the version the project built. The generic package search
+  ignores `golang-`, `librust-`, `libghc-`, `elpa-`, `r-bioc-` and `node-`
+  packages for C/C++ dependencies; the curated mapping table carries the common
+  module names (`Freetype`, `Git`, `GTK3`, `LIBSECRET`, ...).
+- **Python runtime dependencies:** `[project].dependencies` in `pyproject.toml`
+  is mapped to distribution packages through `assets/python_packages.json`
+  (family overrides) and a naming convention (`python-<name>` on Arch,
+  `python3-<name>` on Debian/Fedora/SUSE). Names listed as optional/heavy become
+  weak dependencies (Arch optdepends, Debian/RPM Recommends). A distribution with
+  no package for the family is logged and skipped. A distribution listed under
+  `vendor` in the table is instead installed from PyPI **into the package** with
+  `pip install --no-deps`; native companions listed under `native` become hard
+  dependencies (for example `sounddevice` -> `portaudio` on Arch). This is the
+  only PyPI access: the resolved version is whatever the requirement allows at
+  build time, so such packages are not byte-reproducible. Nothing here is
+  project-specific - the lists are generic library metadata. Native companions
+  that no Python metadata names (for example ffmpeg or a CLI tool) are not
+  inferred. On Debian/Ubuntu, `pip --prefix=/usr` installs
+  under `usr/local`; the Python install step relocates the package tree to
+  `/usr/lib/python3/dist-packages` and scripts to `/usr/bin`. RPM file lists
+  quote every path (asset names contain spaces), drop pip's `RECORD`, and disable
+  Fedora's automatic bytecode brp, whose `opt-1` files are created after the list
+  and would otherwise make `rpmbuild` fail.
+- **Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
+  distribution no longer provides (`family:linker_name` → archive name). Only
+  after every package attempt for that `MissingDep::Library` failed does git2pkg
+  create an empty static archive in `/usr/local/lib` **inside the container**. A
+  static archive satisfies `-l<name>` and `find_library` without adding a
+  `DT_NEEDED` entry; a shared stub would leave the packaged binary unstartable on
+  a target that has no such library. The archive is never staged into the package
+  and never learned as a dependency. If the project really uses a symbol, the
+  link fails with `undefined reference` and the build stops; each library is
+  stubbed at most once per run. Libraries not listed for the target family are
+  never stubbed.
 
-Generic search candidates are ranked (exact name, prefix, suffix) and limited
-to five attempts per dependency. A container that stops answering during
-verification does not penalize the mapping; only a real missing artifact does.
+### Build Orchestration & Healing
 
-Healing rounds start at 5 per strategy and extend while dependencies are actually
-resolved, up to `GIT2PKG_MAX_HEAL_ROUNDS` (default 20, clamped to 1-200). A round
-without progress switches to the next strategy instead of looping. Each round
-with progress logs `[retry] round X/Y - N new dependencies resolved`.
+- Healing rounds start at 5 per strategy and extend while dependencies are
+  actually resolved, up to `GIT2PKG_MAX_HEAL_ROUNDS` (default 20, clamped to
+  1-200). A round without progress switches to the next strategy instead of
+  looping. Each round with progress logs
+  `[retry] round X/Y - N new dependencies resolved`.
+- Failures are classified (dependency, version/ABI, bundled dependency,
+  source/compiler, packaging, no artifact, empty package, toolchain). If no
+  dependency pattern remains and the failure is a source or packaging error, the
+  build stops with a clear diagnosis instead of trying more packages. The
+  generated scripts set the markers `__GIT2PKG_NO_ARTIFACT__` and
+  `__GIT2PKG_EMPTY_PACKAGE__`, which take precedence over text patterns, and a
+  failed `cargo build` aborts explicitly instead of leaving the install step to
+  report "no binaries". When the distro `rustc` is older than the project's MSRV
+  (`rustc X is not supported`, `requires rustc`, or an unreadable lock file
+  version 4), the build is retried once in the same run with a current stable
+  toolchain via rustup. The same applies to C++: a compiler that rejects a C++23
+  feature (`compiler doesn't support std::...`, missing
+  `__cpp_lib_ranges_to_container`) makes git2pkg install the newest `g++` the
+  distribution offers (Ubuntu 24.04: `g++-14`) and export `CC`/`CXX` before the
+  retry.
+- Strategy profiles marked "incomplete" are skipped, but if every strategy is
+  marked for a repository the markers are cleared and one real attempt runs
+  instead of failing without a build. CMake and Meson projects without install
+  rules (or with empty install rules) stage their built ELF programs to
+  `/usr/bin` and shared libraries to `/usr/lib` as a generic fallback; internal
+  CMake probe binaries in `CMakeFiles/` are never treated as programs.
+- Before a CMake build starts, the `find_package(...)` names in the project's own
+  CMakeLists are translated through the package table and installed up front
+  (`[pre] declared dependencies ...`). Healing is otherwise reactive: the first
+  useful error only appears after the dependency build, which costs minutes.
+- For CMake projects the `-D` switches are also read from the project's own build
+  scripts (any `*.sh` in the root that names neither another platform nor another
+  distribution; container and CI helpers are ignored, and a switch that appears
+  with different values in different branches is dropped rather than guessed).
+  Many projects document their intended configuration only there; flags that set
+  install paths, the build type or `DESTDIR` stay with git2pkg, and values that
+  need shell variables are skipped. The same switches are also read from the
+  project's CI files (`.github/workflows`, `.gitlab-ci.yml`); jobs whose
+  `runs-on` names another platform are skipped, so only Linux intent is used.
+- A local superbuild (`deps/`, `third_party/`) installs into its own staging
+  tree. On a healing round only `CMakeCache.txt` is deleted there, never
+  `CMakeFiles/`: the cache holds "not found" results, while `CMakeFiles/` holds
+  the compiled objects, so deleting it would rebuild every dependency from
+  scratch. Those paths are handed to the main project as `CMAKE_PREFIX_PATH`,
+  and a `destdir` staging tree is additionally overlaid onto the container root,
+  because the generated CMake package files reference absolute `/usr/local/...`
+  paths. Without this the main project silently falls back to system libraries
+  and then fails on its own `Find` module, while the correctly built library
+  lies unused next to it.
+- Autotools projects without a pre-generated `configure` run their own
+  `./bootstrap` or `./autogen.sh` first (GNU projects fetch gnulib there), then
+  `autoreconf -fi`. The rustup healing only applies to Cargo projects - learned
+  build fixes must never install a Rust toolchain for a C/C++ build.
+- When the project's own build script runs (`RepoScript`), it is given
+  `DESTDIR=/work/out`, `PREFIX=/usr` and `CMAKE_INSTALL_PREFIX=/usr` so that it
+  installs into the staging tree. If it produced an install tree (`destdir`,
+  `staging`, `install` with `usr/`), that tree becomes the package content;
+  harvesting loose executables is only the fallback. A test runs the generated
+  step through `bash -n`, because it is a heredoc-heavy snippet.
+- Repositories that ship their own upstream bootstrap (`x.py` plus
+  `src/bootstrap` in the repository root, for example the Rust compiler) are not
+  normal Cargo projects: a plain `cargo build` fails on nightly features and a
+  missing bootstrap configuration. Such trees are configured with
+  `./configure --prefix=/usr --set llvm.download-ci-llvm=true` and built /
+  installed through `./x.py build|install --stage <n>`; the stage defaults to 1
+  and can be overridden with `GIT2PKG_BOOTSTRAP_STAGE`. The extra packages they
+  need (curl, xz, zlib, OpenSSL) are installed only when those marker files
+  actually exist.
+- Parallelism is bound to memory (`g2p_jobs`): at most one compile job per 2 GB
+  of RAM, never more than CPU cores. Sixteen parallel C++ compilations on an
+  8 GB machine end in the OOM killer, which looks like a compiler error in the
+  log.
+- After package installs `CMakeCache.txt`/`CMakeFiles` are reset; missing CLI
+  tools are resolved through the package manager file database; `option(...)`
+  flags in `CMakeLists.txt` are applied to system-lib and shared-lib strategies.
+- Unresolvable (often optional) CMake modules do not abort a build when other
+  dependencies were resolved in the same round; the build is retried.
 
-Failures are classified (dependency, version/ABI, bundled dependency,
-source/compiler, packaging, no artifact, empty package, toolchain). If no
-dependency pattern remains and the failure is a source or packaging error, the
-build stops with a clear diagnosis instead of trying more packages. The
-generated scripts set the markers `__GIT2PKG_NO_ARTIFACT__` and
-`__GIT2PKG_EMPTY_PACKAGE__`, which take precedence over text patterns, and a
-failed `cargo build` aborts explicitly instead of leaving the install step to
-report "no binaries". When the distro `rustc` is older than the project's MSRV
-(`rustc X is not supported`, `requires rustc`, or an unreadable lock file
-version 4), the build is retried once in the same run with a current stable
-toolchain via rustup. The same applies to C++: a compiler that rejects a C++23
-feature (`compiler doesn't support std::...`, missing
-`__cpp_lib_ranges_to_container`) makes git2pkg install the newest `g++` the
-distribution offers (Ubuntu 24.04: `g++-14`) and export `CC`/`CXX` before the
-retry.
+### Shell Scripting & Container Invariants
 
-CMake dependency analysis is context-aware. `find_package`, header and library
-errors inside a CMake error block become CMakeModule/Header/Library entries,
-while `find_program`, explicit `command not found` and shell failures stay
-tools. A broken or empty version probe (`FinderBroken`) never penalizes a
-verified mapping: it switches to CMake config mode and sets `<Module>_DIR` when
-an installed config is found, without guessing package names. A
-`Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
-missing dependency; a finder installed by a package (OpenVDB ships one there)
-is valid evidence for that package. `CMAKE_PREFIX_PATH`
-is assembled at configure time from existing superbuild prefixes only; a
-nonexistent path must never be passed to CMake. An install counts as successful
-when the package is in the package database afterwards, even if a
-post-transaction hook returned a non-zero exit code.
+- Generated scripts run with `set -e` and `set -o pipefail`; never end a pipeline
+  with `head` (`find … | head -1` dies with SIGPIPE/141). The same applies to
+  every stage that stops reading early - `awk … exit`, `grep -q`, `sed … q`: the
+  writer gets SIGPIPE and `pipefail` turns it into a failed step (measured: up
+  to 7 % of runs under load). Read the whole input
+  (`awk '$1 == s && !found {…; found = 1}'`) or feed the consumer from a
+  variable instead of a pipe. Use `find … -print -quit` or `grep -m1`. Probes
+  that may legitimately find nothing - for example the `.desktop` files of a
+  package that has none - end with `|| true`; `tar` and `cpio` otherwise exit 2
+  and the log shows a false `[err] exit code 2` even though the check passed.
+- **Log language policy:** static UI text is localized in five languages
+  (`src/gui/i18n.rs`), but live build logs are English technical diagnostics
+  (`[learn]`, `[warn]`, `[strategy]`, `[retry]`, `[cmake]`, ...). Do not add new
+  German log strings; the strategy display names in the GUI come from
+  `Texts::strategy_label`, while `BuildStrategy::label()` is the English
+  canonical name used in logs and stored profiles.
+- Generated CMake PKGBUILDs use `set -eo pipefail` in `build()` so
+  configure/compile errors abort immediately.
 
-Strategy profiles marked "incomplete" are skipped, but if every strategy is
-marked for a repository the markers are cleared and one real attempt runs
-instead of failing without a build. CMake and Meson projects without install
-rules (or with empty install rules) stage their built ELF programs to
-`/usr/bin` and shared libraries to `/usr/lib` as a generic fallback; internal
-CMake probe binaries in `CMakeFiles/` are never treated as programs.
+### Packaging, Assets & Versioning
 
-Before a CMake build starts, the `find_package(...)` names in the project's own
-CMakeLists are translated through the package table and installed up front
-(`[pre] declared dependencies ...`). Healing is otherwise reactive: the first
-useful error only appears after the dependency build, which costs minutes.
+- **Asset staging:** the project's own `.desktop`, `.metainfo.xml`/
+  `.appdata.xml` and `.mime.xml` files are installed, `.in` templates lose the
+  suffix and `@VERSION@` and `@DATE@` are replaced from the project version and
+  the build date; any remaining `@NAME@` placeholder is reported as a warning.
+  Icons are placed in the `hicolor/<W>x<H>` directory measured from the file; an
+  image is never copied into a differently named size directory (a 1024x1024
+  icon in `128x128` is a wrong statement, not a fallback). A failed build also
+  reads `*-err.log`/`CMakeFiles/CMakeError.log` of ExternalProject subprojects
+  and `*_DIR-NOTFOUND` from their `CMakeCache.txt`, because the main log often
+  ends at `Error 1` without the actual cause. The headless CLI writes the
+  complete run to `builds/<id>/build.log` before the workspace is cleaned up.
+- **Runtime dependency metadata:** a package that stages files under
+  `usr/share/icons/hicolor/` depends on `hicolor-icon-theme`. Libraries that a
+  program only loads with `dlopen` are found by scanning the staged ELF files
+  for complete sonames; they are resolved through the target's package database
+  and emitted only as optional dependencies (`optdepends`, `Recommends`), never
+  as hard `Depends` - a heuristic must not make a package uninstallable.
+  `zypper` has no reliable file-to-package lookup, so the scan stays with the
+  hard dependencies there. In Debian containers `apt-file update` must run
+  without `-qq`: the quiet form leaves an empty cache and every later lookup
+  fails.
+- Generated Arch packages (`.pkg.tar.zst`) are assembled directly with `bsdtar`
+  from `.PKGINFO`/`.MTREE`, because `makepkg`'s `fakeroot` step is unreliable
+  inside root containers. In-tree `PKGBUILD` files still use `makepkg`. Debian
+  packages compute `Depends` via `dpkg-shlibdeps` (the temporary
+  `debian/control` needs a `Source:` stanza or the parser refuses to run); RPM
+  packages use `AutoReqProv`, ignore standard RPATHs (`QA_RPATHS=0x0001`) and
+  compress man pages before the `%files` list is generated. The target libdir
+  and `CMAKE_INSTALL_PREFIX=/usr` are passed explicitly (`/usr/lib64` on
+  Fedora/openSUSE) so installed files land where packages expect them and
+  binaries can find their libraries. Packages that contain executables under
+  `usr/bin` drop development-only artifacts afterwards (`usr/include`, `*.a`,
+  `*.pc`); such files almost always come from vendored libraries (for example an
+  embedded test framework) and belong in a separate -dev package. Projects that
+  ship their own `debian/` directory are packaged with `dpkg-buildpackage` using
+  that recipe - package name and version come from `debian/control` and
+  `debian/changelog`, and `dh` handles layout, `Depends` and documentation. If
+  that fails (for example missing build dependencies), the generated path runs
+  unchanged. The same applies to a project-provided `*.spec`: RPM packaging then
+  runs `rpmbuild` with that spec (name and version are read from it), and falls
+  back to the generated spec when the native run fails.
+- Project versions are read from Cargo, CMake, `pyproject.toml`,
+  `AC_INIT`/`PACKAGE_VERSION`, then Git tags. The clone is shallow, so tags are
+  fetched separately (`git fetch --tags --depth=1`); a tag directly at `HEAD`
+  wins, otherwise the newest version tag is used (stable releases before
+  alpha/beta/rc). If `HEAD` is not exactly at a tag, the version gets a snapshot
+  suffix (`.r<commits>.g<hash>`, or `.g<hash>` when the shallow history cannot
+  count), so an untagged `main` is never mistaken for the release. Untagged
+  checkouts without a manifest fall back to `0.1.0`. Prerelease versions must
+  sort *below* the final release in every package format, otherwise the later
+  final version counts as a downgrade: Debian and RPM use the tilde
+  (`0.2.0~alpha.39`), Arch appends the marker without a separator
+  (`0.2.0alpha.39`), because `pacman` rates `0.2.0.alpha.39` as newer than
+  `0.2.0`. The shared helpers `split_prerelease`/`tilde_version`/
+  `arch_version` in `src/core/packaging/mod.rs` handle this.
+- For local Arch builds use `makepkg -sc`: `-c` removes the `src/` and `pkg/`
+  work directories after a successful build, so only the finished package
+  remains. `makepkg -sic` additionally installs it.
 
-For CMake projects the `-D` switches are also read from the project's own build
-scripts (any `*.sh` in the root that names neither another platform nor another
-distribution; container and CI helpers are ignored, and a switch that appears
-with different values in different branches is dropped rather than guessed). Many
-projects document their intended configuration only there; flags that set
-install paths, the build type or `DESTDIR` stay with git2pkg, and values that
-need shell variables are skipped. The same switches are also read from the
-project's CI files (`.github/workflows`, `.gitlab-ci.yml`); jobs whose
-`runs-on` names another platform are skipped, so only Linux intent is used.
+### Targets, Images & Caching
 
-A local superbuild (`deps/`, `third_party/`) installs into its own staging tree.
-On a healing round only `CMakeCache.txt` is deleted there, never `CMakeFiles/`:
-the cache holds "not found" results, while `CMakeFiles/` holds the compiled
-objects, so deleting it would rebuild every dependency from scratch.
-Those paths are handed to the main project as `CMAKE_PREFIX_PATH`, and a
-`destdir` staging tree is additionally overlaid onto the container root, because
-the generated CMake package files reference absolute `/usr/local/...` paths.
-Without this the main project silently falls back to system libraries and then
-fails on its own `Find` module, while the correctly built library lies unused
-next to it.
-
-Autotools projects without a pre-generated `configure` run their own
-`./bootstrap` or `./autogen.sh` first (GNU projects fetch gnulib there), then
-`autoreconf -fi`. The rustup healing only applies to Cargo projects - learned
-build fixes must never install a Rust toolchain for a C/C++ build.
-
-When the project's own build script runs (`RepoScript`), it is given
-`DESTDIR=/work/out`, `PREFIX=/usr` and `CMAKE_INSTALL_PREFIX=/usr` so that it
-installs into the staging tree. If it produced an install tree (`destdir`,
-`staging`, `install` with `usr/`), that tree becomes the package content;
-harvesting loose executables is only the fallback. A test runs the generated
-step through `bash -n`, because it is a heredoc-heavy snippet.
-
-Repositories that ship their own upstream bootstrap (`x.py` plus
-`src/bootstrap` in the repository root, for example the Rust compiler) are not
-normal Cargo projects: a plain `cargo build` fails on nightly features and a
-missing bootstrap configuration. Such trees are configured with
-`./configure --prefix=/usr --set llvm.download-ci-llvm=true` and built /
-installed through `./x.py build|install --stage <n>`; the stage defaults to 1
-and can be overridden with `GIT2PKG_BOOTSTRAP_STAGE`. The extra packages they
-need (curl, xz, zlib, OpenSSL) are installed only when those marker files
-actually exist.
-
-Parallelism is bound to memory (`g2p_jobs`): at most one compile job per 2 GB of
-RAM, never more than CPU cores. Sixteen parallel C++ compilations on an 8 GB
-machine end in the OOM killer, which looks like a compiler error in the log.
-
-**Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
-distribution no longer provides (`family:linker_name` → archive name). Only
-after every package attempt for that `MissingDep::Library` failed does git2pkg
-create an empty static archive in `/usr/local/lib` **inside the container**. A
-static archive satisfies `-l<name>` and `find_library` without adding a
-`DT_NEEDED` entry; a shared stub would leave the packaged binary unstartable on
-a target that has no such library. The archive is never staged into the package
-and never learned as a dependency. If the project really uses a symbol, the
-link fails with `undefined reference` and the build stops; each library is
-stubbed at most once per run. Libraries not listed for the target family are
-never stubbed.
-
-Generated scripts run with `set -e` and `set -o pipefail`; never end a pipeline
-with `head` (`find … | head -1` dies with SIGPIPE/141). The same applies to every
-stage that stops reading early - `awk … exit`, `grep -q`, `sed … q`: the writer
-gets SIGPIPE and `pipefail` turns it into a failed step (measured: up to 7 % of
-runs under load). Read the whole input (`awk '$1 == s && !found {…; found = 1}'`)
-or feed the consumer from a variable instead of a pipe. Use `find … -print -quit`
-or `grep -m1`. Probes that may legitimately find nothing - for example the
-`.desktop` files of a package that has none - end with `|| true`; `tar` and
-`cpio` otherwise exit 2 and the log shows a false `[err] exit code 2` even
-though the check passed.
-
-**Asset staging:** the project's own `.desktop`, `.metainfo.xml`/`.appdata.xml`
-and `.mime.xml` files are installed, `.in` templates lose the suffix and
-`@VERSION@` and `@DATE@` are replaced from the project version and the build
-date; any remaining `@NAME@` placeholder is reported as a warning. Icons are placed in the
-`hicolor/<W>x<H>` directory measured from the file; an image is never copied
-into a differently named size directory (a 1024x1024 icon in `128x128` is a
-wrong statement, not a fallback). A failed build also reads
-`*-err.log`/`CMakeFiles/CMakeError.log` of ExternalProject subprojects and
-`*_DIR-NOTFOUND` from their `CMakeCache.txt`, because the main log often ends
-at `Error 1` without the actual cause. The headless CLI writes the complete run
-to `builds/<id>/build.log` before the workspace is cleaned up.
-
-**Runtime dependencies:** a package that stages files under
-`usr/share/icons/hicolor/` depends on `hicolor-icon-theme`. Libraries that a
-program only loads with `dlopen` are found by scanning the staged ELF files for
-complete sonames; they are resolved through the target's package database and
-emitted only as optional dependencies (`optdepends`, `Recommends`), never as
-hard `Depends` - a heuristic must not make a package uninstallable. `zypper`
-has no reliable file-to-package lookup, so the scan stays with the hard
-dependencies there. In Debian containers `apt-file update` must run without
-`-qq`: the quiet form leaves an empty cache and every later lookup fails.
-
-A linker error is never turned into a package guess. `DSO missing from command
-line` names the missing library, which is added for the retry as
-`-Wl,--no-as-needed -l<name>` in `CMAKE_EXE_LINKER_FLAGS` and
-`CMAKE_SHARED_LINKER_FLAGS`. `*_DIR-NOTFOUND` from subproject caches counts only
-when the name appears in an error line of the current run; `Found Git: ...` is
-not an error. CMake configs installed by the superbuild (`deps-build/destdir`)
-are searched before `/usr`, so a system package cannot silently replace the
-version the project built. The generic package search ignores `golang-`,
-`librust-`, `libghc-`, `elpa-`, `r-bioc-` and `node-` packages for C/C++
-dependencies; the curated mapping table carries the common module names
-(`Freetype`, `Git`, `GTK3`, `LIBSECRET`, ...).
-
-**Log language policy:** static UI text is localized in five languages
-(`src/gui/i18n.rs`), but live build logs are English technical diagnostics
-(`[learn]`, `[warn]`, `[strategy]`, `[retry]`, `[cmake]`, ...). Do not add new
-German log strings; the strategy display names in the GUI come from
-`Texts::strategy_label`, while `BuildStrategy::label()` is the English
-canonical name used in logs and stored profiles.
-
-**Generic include fallback:** when a compiler reports a missing header, the
-dependency resolution looks for the header below `/usr/include` /
-`/usr/local/include` and adds that directory via `BuildConfig::include_dirs`
-(exported as `CFLAGS`/`CXXFLAGS`). For pkg-config dependencies the `cflags`
-from `pkg-config` are added the same way. This is intentionally generic: never
-add project-specific include paths or macro definitions by name.
-
-The container build orchestration, retry strategies, cache handling and
-cleanup live in `src/core/container.rs`. Packaging backends are modular under
-`src/core/packaging/`. The GUI lives in `src/gui/app.rs`. GUI strategy retries reuse the
-existing build workspace (`BuildConfig::workspace`) instead of cloning again and
-auto-save the previous failed log before clearing the live log.
-
-For local Arch builds use `makepkg -sc`: `-c` removes the `src/` and `pkg/`
-work directories after a successful build, so only the finished package
-remains. `makepkg -sic` additionally installs it.
-
-Generated Arch packages (`.pkg.tar.zst`) are assembled directly with
-`bsdtar` from `.PKGINFO`/`.MTREE`, because `makepkg`'s `fakeroot` step is
-unreliable inside root containers. In-tree `PKGBUILD` files still use
-`makepkg`. Debian packages compute `Depends` via `dpkg-shlibdeps` (the
-temporary `debian/control` needs a `Source:` stanza or the parser refuses to
-run); RPM
-packages use `AutoReqProv`, ignore standard RPATHs (`QA_RPATHS=0x0001`) and
-compress man pages before the `%files` list is generated. The target libdir and
-`CMAKE_INSTALL_PREFIX=/usr` are passed explicitly (`/usr/lib64` on
-Fedora/openSUSE) so installed files land where packages expect them and
-binaries can find their libraries. Packages that contain executables under
-`usr/bin` drop development-only artifacts afterwards (`usr/include`, `*.a`,
-`*.pc`); such files almost always come from vendored libraries (for example an
-embedded test framework) and belong in a separate -dev package. Projects that ship their own `debian/`
-directory are packaged with `dpkg-buildpackage` using that recipe - package
-name and version come from `debian/control` and `debian/changelog`, and
-`dh` handles layout, `Depends` and documentation. If that fails (for example
-missing build dependencies), the generated path runs unchanged. The same
-applies to a project-provided `*.spec`: RPM packaging then runs `rpmbuild`
-with that spec (name and version are read from it), and falls back to the
-generated spec when the native run fails. Project versions are read from Cargo, CMake,
-`pyproject.toml`, `AC_INIT`/`PACKAGE_VERSION`, then Git tags. The clone is
-shallow, so tags are fetched separately (`git fetch --tags --depth=1`); a tag
-directly at `HEAD` wins, otherwise the newest version tag is used (stable
-releases before alpha/beta/rc). If `HEAD` is not exactly at a tag, the version
-gets a snapshot suffix (`.r<commits>.g<hash>`, or `.g<hash>` when the shallow
-history cannot count), so an untagged `main` is never mistaken for the release.
-Untagged checkouts without a manifest fall back to `0.1.0`.
-Prerelease versions must sort *below* the final release in every package
-format, otherwise the later final version counts as a downgrade: Debian and
-RPM use the tilde (`0.2.0~alpha.39`), Arch appends the marker without a
-separator (`0.2.0alpha.39`), because `pacman` rates `0.2.0.alpha.39` as newer
-than `0.2.0`. The shared helpers `split_prerelease`/`tilde_version`/
-`arch_version` in `src/core/packaging/mod.rs` handle this.
-
-A target can name a release explicitly: `--target=debian:13`,
-`--target=ubuntu:24.04`, `--target=fedora:45`, `--target=opensuse/leap:16.1`.
-
-The part before the colon decides the family (package manager, package format)
-and the whole string is used as the container image, so a package built on any
-host matches that release's ABI. The GUI offers the same choice as "Target
-release" next to the format dropdown and stores it in the settings. Without a
-tag the family default stays (`debian` = Debian stable). Unknown repositories
-are rejected instead of silently guessing an image.
-
-A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it the
-default branch is used. The GUI builds the default branch and keeps no ref field.
-The ref is fetched shallow and checked out in the build workspace after the cache
-copy, never in the shared repository cache; submodules are updated at that ref.
-A tag at `HEAD` keeps the exact release version, a branch or commit gets the
-snapshot suffix.
-
-The container image follows the host distribution **and its version**: Debian 13
-builds in `debian:13`, Ubuntu 26.10 in `ubuntu:26.10`, Linux Mint in its upstream
-Ubuntu release (`/etc/upstream-release/lsb-release`), Fedora in `fedora:<version>`,
-openSUSE Leap in `opensuse/leap:<version>`. Rolling releases stay on `latest`.
-Otherwise a package built against a newer glibc cannot be installed on the host
-(Mint 22.3 = Ubuntu 24.04, while `ubuntu:latest` already had glibc 2.43).
-Version-pinned images are never replaced by a family builder image.
-
-Optional prebuilt builder images (`git2pkg-builder:arch`, `:debian`,
-`:fedora`, `:suse`) carry the complete toolchain and are built with
-`packaging/builders/build.sh`. When one exists locally, git2pkg uses it
-instead of the bare base image and skips the package installation at the
-start of the build; project-specific extra packages are still installed. The
-images are optional - without them everything works as before.
-
-Persistent Git clones live in `~/.cache/git2pkg/repos/repo-<repo_hash>/` and
-are refreshed to the remote default branch (`origin/HEAD`) and updated in place;
-submodules are initialized shallow and in parallel (`git submodule update
---init --recursive --depth=1 --jobs=4`) because only the working tree is
-needed - the Rust compiler clone drops from roughly 15 GB to 5 GB and the
-clone time from about 15 to 8 minutes. Tags are fetched separately for the
-shallow clone. Build workspaces use the separate prefix
-`~/.cache/git2pkg/builds/build-<unix_millis>-<pid>/src/` and are complete
-independent copies (no symlink or shared clone). The exit dialog option
-"Delete everything" first cancels the active build and stops build containers,
-then wipes the complete `~/.cache/git2pkg/` tree (including `repos/`), using a
-short-lived container if root-owned artifacts remain. Learned mappings in
-`~/.config/git2pkg/learned_mappings.json` are never touched by cache cleanup;
-only verified build recipes are reused. Recipes and their saved package names
-are scoped to the target distro family, so an Arch recipe never leaks into a
-Debian build. Unresolvable (often optional) CMake modules do not abort a build
-when other dependencies were resolved in the same round; the build is retried. The GUI has no learning-reset button;
-the CLI flag `--reset-learning` remains available. After package installs
-`CMakeCache.txt`/`CMakeFiles` are reset; missing CLI tools are resolved through
-the package manager file database; `option(...)` flags in `CMakeLists.txt` are
-applied to system-lib and shared-lib strategies. Generated CMake PKGBUILDs use
-`set -eo pipefail` in `build()` so configure/compile errors abort immediately.
+- A target can name a release explicitly: `--target=debian:13`,
+  `--target=ubuntu:24.04`, `--target=fedora:45`, `--target=opensuse/leap:16.1`.
+- The part before the colon decides the family (package manager, package
+  format) and the whole string is used as the container image, so a package
+  built on any host matches that release's ABI. The GUI offers the same choice
+  as "Target release" next to the format dropdown and stores it in the
+  settings. Without a tag the family default stays (`debian` = Debian stable).
+  Unknown repositories are rejected instead of silently guessing an image.
+- A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it
+  the default branch is used. The GUI builds the default branch and keeps no ref
+  field. The ref is fetched shallow and checked out in the build workspace after
+  the cache copy, never in the shared repository cache; submodules are updated
+  at that ref. A tag at `HEAD` keeps the exact release version, a branch or
+  commit gets the snapshot suffix.
+- The container image follows the host distribution **and its version**: Debian
+  13 builds in `debian:13`, Ubuntu 26.10 in `ubuntu:26.10`, Linux Mint in its
+  upstream Ubuntu release (`/etc/upstream-release/lsb-release`), Fedora in
+  `fedora:<version>`, openSUSE Leap in `opensuse/leap:<version>`. Rolling
+  releases stay on `latest`. Otherwise a package built against a newer glibc
+  cannot be installed on the host (Mint 22.3 = Ubuntu 24.04, while
+  `ubuntu:latest` already had glibc 2.43). Version-pinned images are never
+  replaced by a family builder image.
+- Optional prebuilt builder images (`git2pkg-builder:arch`, `:debian`,
+  `:fedora`, `:suse`) carry the complete toolchain and are built with
+  `packaging/builders/build.sh`. When one exists locally, git2pkg uses it
+  instead of the bare base image and skips the package installation at the
+  start of the build; project-specific extra packages are still installed. The
+  images are optional - without them everything works as before.
+- Persistent Git clones live in `~/.cache/git2pkg/repos/repo-<repo_hash>/` and
+  are refreshed to the remote default branch (`origin/HEAD`) and updated in
+  place; submodules are initialized shallow and in parallel
+  (`git submodule update --init --recursive --depth=1 --jobs=4`) because only
+  the working tree is needed - the Rust compiler clone drops from roughly 15 GB
+  to 5 GB and the clone time from about 15 to 8 minutes. Tags are fetched
+  separately for the shallow clone. Build workspaces use the separate prefix
+  `~/.cache/git2pkg/builds/build-<unix_millis>-<pid>/src/` and are complete
+  independent copies (no symlink or shared clone). The exit dialog option
+  "Delete everything" first cancels the active build and stops build
+  containers, then wipes the complete `~/.cache/git2pkg/` tree (including
+  `repos/`), using a short-lived container if root-owned artifacts remain.
+  Learned mappings in `~/.config/git2pkg/learned_mappings.json` are never
+  touched by cache cleanup; only verified build recipes are reused. Recipes and
+  their saved package names are scoped to the target distro family, so an Arch
+  recipe never leaks into a Debian build.
+- The GUI has no learning-reset button; the CLI flag `--reset-learning` remains
+  available.
 
 ---
 
@@ -387,7 +384,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.55`)
+## 3. Repository Map (see Cargo.toml for current version)
 
 ### Entry points
 
@@ -515,7 +512,8 @@ Additional practical rules:
   release binary and commit locally. Do not push unless the maintainer asks
   explicitly.
 - Create physical backups under `/home/hakan/Privat/projects/` when a backup
-  folder is requested; never delete old backups.
+  folder is requested and work is happening locally on the maintainer's machine;
+  never delete old backups.
 - Cargo staging prefers the binary list from a project packaging manifest
   (`packaging/linux/nfpm.yaml`, `nfpm.yaml`), then the Cargo package matching
   the project name, then a project-name prefix; only when none match does it
