@@ -618,6 +618,14 @@ Never create a tag or Release without an explicit maintainer request; batch
 fixes instead of releasing each one. Deleting a Release entry does not delete
 its Git tag.
 
+**Version semantics.** A pre-release chain belongs to the next stable release:
+`0.2.0-alpha.N` → `-beta.N` → `-rc.N` are all candidates for `0.2.0`, so
+`0.2.0-rc.1` is never a candidate for a later major version. While the version
+is `0.x`, the CLI, the package layout and the settings format may still change
+without a major bump; `1.0.0` is a promise about interface and scope, not a
+progress bar, and is set only when the deferred roadmap list is empty and the
+VM matrix stands.
+
 `--reset-learning` deletes `learned_mappings.json` without touching the Git
 repository cache and prints a confirmation.
 
@@ -650,6 +658,12 @@ Current release: `v0.2.0-beta.2`.
   target, timestamp; for example `example-app-1.2.3-debian13-2026-12-01_20-45.log`)
   instead of `git2pkg-build-<attempt>.log`, and copy the CLI log into the output
   directory before the workspace is removed.
-- **`v0.2.0-rc.1` → `v1.0.0`**: release candidate, then official support start.
+- **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
+  release. `0.2.0` means "the first release that is usable"; the whole
+  `alpha.N` → `beta.N` → `rc.N` chain belongs to it.
+- **`v0.3.0`**: the deferred scope - source archives and local source
+  directories in addition to Git URLs (CLI first).
+- **`v0.4.0`**: the deferred UX work and whatever else is still open.
+- **`v1.0.0`**: only when the deferred list is empty and the VM matrix stands.
 
 When updating this roadmap, keep the current version at the top accurate.
