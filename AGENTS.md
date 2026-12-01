@@ -450,6 +450,15 @@ for them.
    until after `v1.0.0`.** Bug fixes, robustness, tests, documentation
    corrections and packaging fixes are not new features. Only proceed after an
    explicit "yes" and only when the change is stability-neutral.
+7. **Verify before answering.** Before answering any question, check the
+   statement instead of reciting it from memory. Read the code, file or
+   documentation, or run the read-only command that settles the question, and
+   name the evidence (`file:line`, command output, official documentation).
+   Never present a guess as a fact: if something cannot be verified, say so
+   explicitly and mark it as unverified or open. This applies to every answer,
+   not only to code changes, and also to the agent's own earlier statements -
+   correct them as soon as evidence contradicts them. A quick check is always
+   cheaper than a wrong answer.
 
 Additional practical rules:
 
