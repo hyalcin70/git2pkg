@@ -57,6 +57,15 @@ are cached per distro family too, never globally. Defaults and legacy flat
 mappings remain as fallbacks.
 `git2pkg --explain-learning` prints the learned table.
 
+**Python runtime dependencies:** `[project].dependencies` in `pyproject.toml`
+is mapped to distribution packages through `assets/python_packages.json`
+(family overrides) and a naming convention (`python-<name>` on Arch,
+`python3-<name>` on Debian/Fedora/SUSE). Names listed as optional/heavy become
+weak dependencies (Arch optdepends, Debian/RPM Recommends). A distribution with
+no package for the family is logged and skipped; nothing is installed from
+PyPI. Native companions that no Python metadata names (for example ffmpeg or a
+CLI tool) are not inferred.
+
 Generic search candidates are ranked (exact name, prefix, suffix) and limited
 to five attempts per dependency. A container that stops answering during
 verification does not penalize the mapping; only a real missing artifact does.
@@ -350,7 +359,8 @@ scripts are selected by target distribution family (`arch`, `debian`, `fedora`,
 `suse`); scripts naming another distribution or a foreign OS are ignored. Tests,
 scripts and documentation must not use real application names as fixtures or
 examples. The dependency table in `assets/default_mappings.json`, the stub table in
-`assets/stub_libraries.json` and `distro_package_name` are generic library
+`assets/stub_libraries.json`, the Python table in
+`assets/python_packages.json` and `distro_package_name` are generic library
 metadata (CMake module names, pkg-config identifiers and removed libraries
 mapped to distro packages or build-only stubs) and are explicitly allowed;
 they apply to every project and never special-case one.
@@ -366,7 +376,7 @@ for them.
 
 ---
 
-## 3. Repository Map (as of `v0.2.0-alpha.52`)
+## 3. Repository Map (as of `v0.2.0-alpha.53`)
 
 ### Entry points
 
@@ -382,6 +392,7 @@ for them.
 - `src/core/resolver.rs` — deterministic dependency analysis, package mappings,
   learned profiles and build recipes
 - `src/core/detector.rs` — build-system detection and project fingerprinting
+- `src/core/python.rs` — Python runtime requirements from `pyproject.toml`, mapped to distro packages
 - `src/core/distro.rs` — host/target distribution detection and package-manager
   metadata
 
@@ -414,6 +425,7 @@ for them.
 - `assets/badges/` — badge assets (currently `opencode-deepseek.svg`, built from the
   official OpenCode mark and the DeepSeek wordmark)
 - `assets/default_mappings.json`
+- `assets/python_packages.json` — Python distribution → distro package overrides, optional/heavy names and extras; generic library metadata
 - `assets/stub_libraries.json` — build-only stub candidates per family
   (`family:linker_name` → archive name); generic library metadata.
 - `assets/NotoSans-Regular.ttf`
@@ -578,11 +590,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.52`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.53`)
 
-Current release: `v0.2.0-alpha.52`.
+Current release: `v0.2.0-alpha.53`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.52`**: hardening tests on CachyOS —
+- **`v0.2.0-alpha.21` → `v0.2.0-alpha.53`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
 - **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —

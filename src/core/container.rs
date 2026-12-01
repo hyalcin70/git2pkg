@@ -2536,6 +2536,32 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     )));
 
     let system = detect_build_system(&src);
+    // Laufzeitabhaengigkeiten eines Python-Projekts: die Distributionen aus
+    // pyproject.toml werden auf Distributionspakete abgebildet. Sie werden
+    // nicht in den Build-Container installiert, sondern nur deklariert.
+    let python_deps = if system == BuildSystem::Python {
+        crate::core::python::runtime_dependencies(&src, &resolved_target_info(config).family)
+    } else {
+        crate::core::python::PythonDependencies::default()
+    };
+    if !python_deps.required.is_empty() {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[python] runtime dependencies: {}",
+            python_deps.required.join(" ")
+        )));
+    }
+    if !python_deps.optional.is_empty() {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[python] optional dependencies: {}",
+            python_deps.optional.join(" ")
+        )));
+    }
+    if !python_deps.skipped.is_empty() {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[python] no distribution package for: {}",
+            python_deps.skipped.join(" ")
+        )));
+    }
     step(tx, texts.step_build_system(system.label()));
     if system == BuildSystem::Unknown {
         let _ = tx.send(BuildEvent::Log(texts.unknown_system().to_string()));
@@ -2716,7 +2742,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         for flag in cmake_option_flags(&src, effective_strategy) {
             push_unique_string(&mut cmake_flags, flag);
         }
-        let mut script = build_script_with_flags(
+        let mut script = build_script_full(
             config,
             &system,
             &extra_packages,
@@ -2725,6 +2751,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             effective_strategy,
             repo_pkgbuild,
             &cmake_flags,
+            &python_deps,
         );
         if deps_first
             && effective_strategy != BuildStrategy::DirectStagingFallback
@@ -5015,6 +5042,31 @@ fn build_script_with_flags(
     has_pkgbuild: bool,
     cmake_flags: &[String],
 ) -> String {
+    build_script_full(
+        config,
+        system,
+        extra,
+        repo_script,
+        identity,
+        strategy,
+        has_pkgbuild,
+        cmake_flags,
+        &crate::core::python::PythonDependencies::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_script_full(
+    config: &BuildConfig,
+    system: &BuildSystem,
+    extra: &[String],
+    repo_script: Option<&str>,
+    identity: &ProjectIdentity,
+    strategy: BuildStrategy,
+    has_pkgbuild: bool,
+    cmake_flags: &[String],
+    python_deps: &crate::core::python::PythonDependencies,
+) -> String {
     let texts = Texts::new(config.language);
     let target = resolved_target_info(config);
     let mut cmake_flags: Vec<String> = cmake_flags.to_vec();
@@ -5208,6 +5260,8 @@ fn build_script_with_flags(
         build_step: &build_step,
         install_step: &install_step,
         asset_step: &asset_step,
+        runtime_deps: &python_deps.required,
+        optional_deps: &python_deps.optional,
     };
 
     match &config.target {

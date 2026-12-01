@@ -61,10 +61,30 @@ fi"#
         url = metadata_line(ctx.url),
         description = metadata_line(ctx.description),
     ));
+    if !ctx.optional_deps.is_empty() {
+        let list = ctx
+            .optional_deps
+            .iter()
+            .map(|dep| format!("\"{dep}\""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(format!("printf '%s\\n' {list} >> /work/g2p_optional_deps"));
+    }
+    lines.push("depends=\"\"".to_string());
+    if !ctx.runtime_deps.is_empty() {
+        let list = ctx
+            .runtime_deps
+            .iter()
+            .map(|dep| format!("\"{dep}\""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(format!(
+            "for entry in {list}; do case \",$depends,\" in *\",$entry,\"*) ;; *) depends=\"${{depends:+$depends, }}$entry\" ;; esac; done"
+        ));
+    }
     lines.push(
         r#"# Mehrere Binaries nennen oft dieselbe Abhaengigkeit; Duplikate fliegen raus,
 # die Reihenfolge bleibt erhalten (wie beim Arch-Pfad mit sort -u).
-depends=""
 # Bibliothekspfade einmal sammeln: libexec, lib64 und die Multiarch-Verzeichnisse
 # enthalten ebenfalls Programme und private Bibliotheken.
 deps_libs=""
@@ -192,6 +212,8 @@ mod tests {
             build_step: "true",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
         };
         let script = script(&ctx).join("\n");
         assert!(
@@ -218,6 +240,8 @@ mod tests {
             build_step: "true",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
         };
         let script = script(&ctx).join("\n");
         assert!(script.contains("[ -f /work/src/debian/control ]"));
@@ -240,6 +264,8 @@ mod tests {
             build_step: "true",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -271,6 +297,8 @@ mod tests {
             build_step: "true",
             install_step: &install,
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",

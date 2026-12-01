@@ -47,6 +47,15 @@ fi"#,
         super::build_path_warning_step()
     ));
     lines.push(super::dlopen_optional_step().to_string());
+    if !ctx.optional_deps.is_empty() {
+        let list = ctx
+            .optional_deps
+            .iter()
+            .map(|dep| format!("\"{dep}\""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(format!("printf '%s\\n' {list} >> /work/g2p_optional_deps"));
+    }
     lines.push("mkdir -p /root/rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}".to_string());
     lines.push(format!(
         "cat > /root/rpmbuild/SPECS/{name}.spec <<'SPEC_EOF'\n%define debug_package %{{nil}}\nName: {name}\nVersion: {version}\nRelease: 1\nSummary: {description}\nLicense: {license}\nURL: {url}\nBuildArch: {arch}\nAutoReqProv: yes\n%description\n{description}\n%install\nmkdir -p %{{buildroot}}/usr/bin %{{buildroot}}/usr/lib %{{buildroot}}/usr/share\ncp -a /work/out/. %{{buildroot}}/\nstrip --strip-unneeded %{{buildroot}}/usr/bin/* 2>/dev/null || true\nfind %{{buildroot}} -name '*.la' -delete\n[ -x /usr/lib/rpm/brp-compress ] && /usr/lib/rpm/brp-compress || true\n(cd %{{buildroot}} && find . \\( -type f -o -type l \\) | sed 's|^\\.||' | sed 's|^/etc/|%config(noreplace) /etc/|') > /tmp/package-files.list\n%files -f /tmp/package-files.list\n%defattr(-,root,root,-)\nSPEC_EOF",
@@ -60,13 +69,13 @@ fi"#,
     // Icons unter hicolor/ brauchen das Icon-Theme-Paket; dlopen-Treffer
     // werden nur empfohlen. Der Spec wird nach dem Staging erzeugt, die
     // Verzeichnispruefung ist also aktuell.
-    lines.push(format!(
+    lines.push(
         r#": > /tmp/g2p-extra
 if [ -d /work/out/usr/share/icons/hicolor ]; then echo 'Requires: hicolor-icon-theme' >> /tmp/g2p-extra; fi
 if [ -f /work/g2p_python ]; then echo 'Requires: python3' >> /tmp/g2p-extra; fi
 # Schwache Abhaengigkeiten gibt es erst ab RPM 4.12. Aeltere Ziele bauen
 # weiter, ohne den Vorschlag zu uebernehmen.
-if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" {{ found = 1 }} END {{ exit(found ? 0 : 1) }}'; then
+if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" { found = 1 } END { exit(found ? 0 : 1) }'; then
   if [ -s /work/g2p_optional_deps ]; then
     while IFS= read -r pkg; do
       [ -n "$pkg" ] || continue
@@ -74,8 +83,13 @@ if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" {{ found = 1 }} END {{ 
       echo "Recommends: $pkg" >> /tmp/g2p-extra
     done < /work/g2p_optional_deps
   fi
-fi
-sed -i '/^AutoReqProv: yes$/r /tmp/g2p-extra' /root/rpmbuild/SPECS/{}.spec"#,
+fi"#.to_string()
+    );
+    for dep in ctx.runtime_deps {
+        lines.push(format!("echo 'Requires: {dep}' >> /tmp/g2p-extra"));
+    }
+    lines.push(format!(
+        "sed -i '/^AutoReqProv: yes$/r /tmp/g2p-extra' /root/rpmbuild/SPECS/{}.spec",
         ctx.name
     ));
     lines.push(format!(
@@ -123,6 +137,8 @@ mod tests {
             build_step: "true",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
         };
         let script = script(&ctx).join("\n");
         assert!(script.contains("[pkg] in-tree RPM spec detected"));
@@ -144,6 +160,8 @@ mod tests {
                 build_step: "true",
                 install_step: "true",
                 asset_step: "true",
+                runtime_deps: &[],
+                optional_deps: &[],
                 description: "Test package",
                 license: "MIT",
                 url: "https://example.invalid",
@@ -179,6 +197,8 @@ mod tests {
             build_step: "true",
             install_step: &install,
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -201,6 +221,8 @@ mod tests {
                 build_step: "true",
                 install_step: "true",
                 asset_step: "true",
+                runtime_deps: &[],
+                optional_deps: &[],
                 description: "Test package",
                 license: "MIT",
                 url: "https://example.invalid",

@@ -39,9 +39,24 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         super::build_path_warning_step()
     ));
     lines.push(super::dlopen_optional_step().to_string());
+    if !ctx.optional_deps.is_empty() {
+        let list = ctx
+            .optional_deps
+            .iter()
+            .map(|dep| format!("\"{dep}\""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(format!("printf '%s\\n' {list} >> /work/g2p_optional_deps"));
+    }
+    let runtime = ctx
+        .runtime_deps
+        .iter()
+        .map(|dep| format!("\"{dep}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    lines.push(format!("depends=({runtime})"));
     lines.push(
-        r#"depends=()
-# Nur direkte Abhaengigkeiten (DT_NEEDED) auffuehren: `ldd` liefert auch
+        r#"# Nur direkte Abhaengigkeiten (DT_NEEDED) auffuehren: `ldd` liefert auch
 # transitive Bibliotheken, die native Pakete nicht als Abhaengigkeit nennen.
 # Der ldconfig-Cache wird einmal gelesen: eine Pipe, die frueh endet
 # (`awk ... exit`), wuerde unter `pipefail` als SIGPIPE (141) abbrechen.
@@ -146,6 +161,8 @@ mod tests {
             build_step: "true",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -175,6 +192,8 @@ mod tests {
             build_step: "true",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -213,6 +232,8 @@ mod tests {
             build_step: "cmake -S . -B build && cmake --build build",
             install_step: "true",
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -236,6 +257,8 @@ mod tests {
             build_step: "true",
             install_step: &install,
             asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",

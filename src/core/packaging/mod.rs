@@ -77,6 +77,10 @@ pub struct PackageContext<'a> {
     pub build_step: &'a str,
     pub install_step: &'a str,
     pub asset_step: &'a str,
+    /// Harte Laufzeitabhaengigkeiten aus dem Python-Projekt.
+    pub runtime_deps: &'a [String],
+    /// Optionale/schwere Laufzeitabhaengigkeiten (weak dependencies).
+    pub optional_deps: &'a [String],
 }
 
 /// Debug-Symbole aus installierten Binaries entfernen, wenn `strip` vorhanden ist.
@@ -630,6 +634,66 @@ mod tests {
     }
 
     #[test]
+    fn python_abhaengigkeiten_landen_im_paketskript() {
+        let runtime = vec!["python-example".to_string()];
+        let optional = vec!["python-example-extra".to_string()];
+        for family in [
+            DistroFamily::Arch,
+            DistroFamily::Debian,
+            DistroFamily::Fedora,
+            DistroFamily::Suse,
+        ] {
+            let ctx = PackageContext {
+                name: "example-app",
+                version: "1.0.0",
+                family: &family,
+                strategy: BuildStrategy::Default,
+                has_pkgbuild: false,
+                arch: PackageArch::Amd64,
+                build_step: "true",
+                install_step: "true",
+                asset_step: "true",
+                runtime_deps: &runtime,
+                optional_deps: &optional,
+                description: "Example",
+                license: "MIT",
+                url: "https://example.invalid",
+            };
+            let script = generate(&ctx).join("\n");
+            match family {
+                DistroFamily::Arch => {
+                    assert!(script.contains("depends=(\"python-example\")"), "{script}")
+                }
+                DistroFamily::Debian => {
+                    assert!(
+                        script.contains("for entry in \"python-example\""),
+                        "{script}"
+                    )
+                }
+                DistroFamily::Fedora | DistroFamily::Suse => {
+                    assert!(script.contains("Requires: python-example"), "{script}")
+                }
+                DistroFamily::Unknown => {}
+            }
+            assert!(script.contains("python-example-extra"), "{script}");
+            let path = std::env::temp_dir().join(format!(
+                "git2pkg-pydeps-{:?}-{}.sh",
+                family,
+                std::process::id()
+            ));
+            std::fs::write(&path, format!("{script}\n")).unwrap();
+            let ok = std::process::Command::new("bash")
+                .arg("-n")
+                .arg(&path)
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false);
+            let _ = std::fs::remove_file(&path);
+            assert!(ok, "ungueltiges Paketskript fuer {:?}", family);
+        }
+    }
+
+    #[test]
     fn alle_zielformate_erzeugen_syntaktisch_gueltige_paketskripte() {
         let install = "mkdir -p \"$pkgdir/usr/bin\"";
         let asset = "true";
@@ -649,6 +713,8 @@ mod tests {
                 build_step: "true",
                 install_step: install,
                 asset_step: asset,
+                runtime_deps: &[],
+                optional_deps: &[],
                 description: "Test package",
                 license: "MIT",
                 url: "https://example.invalid",
