@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.1}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.2}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,10 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.2-1
+- Stage man pages and standardized packaging/ system files.
+- Skip systemd units whose Exec path is not packaged or provided.
+
 * Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.1-1
 - First beta: release tarball built on Ubuntu 24.04 (glibc 2.39).
 - VM matrix: Mint 22.3, Ubuntu 26.10, Fedora 45, openSUSE Tumbleweed.
