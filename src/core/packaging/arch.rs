@@ -121,7 +121,10 @@ arch = {arch}
 license = {license}
 PKGINFO_EOF
 for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
-for opt in $opt_line; do echo "optdepends = $opt" >> /work/out/.PKGINFO; done
+# Das Feld im .PKGINFO heisst `optdepend` (Singular). Mit `optdepends` schreibt
+# man zwar den PKGBUILD-Namen, pacman ignoriert die Zeile aber stillschweigend:
+# die Empfehlung fehlt dann in der lokalen Datenbank und in `pacman -Qip`.
+for opt in $opt_line; do echo "optdepend = $opt" >> /work/out/.PKGINFO; done
 # Konfigurationsdateien als `backup` markieren (Arch-Gegenstueck zu conffiles).
 if [ -d /work/out/etc ]; then
   for conf in $(cd /work/out && find etc -type f 2>/dev/null); do
@@ -213,7 +216,12 @@ mod tests {
         assert!(script.contains("zstd:compression-level=20"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");
         assert!(script.contains("g2p_python"), "{script}");
-        assert!(script.contains("optdepends = $opt"), "{script}");
+        // `.PKGINFO` schreibt das Feld im Singular: `optdepend`. Ein echtes
+        // Arch-Paket belegt es (aufgezeichnet aus ark-26.08.3:
+        // "optdepend = arj: ARJ format support"); `optdepends` ignoriert pacman
+        // stillschweigend, die Empfehlung fehlt dann in der lokalen Datenbank.
+        assert!(script.contains("optdepend = $opt"), "{script}");
+        assert!(!script.contains("optdepends = $opt"), "{script}");
         assert!(script.contains("g2p_optional_deps"), "{script}");
         assert!(script.contains("pkgver = 1.0.0_beta.1-1"));
         assert!(!script.contains("makepkg -s --noconfirm"));

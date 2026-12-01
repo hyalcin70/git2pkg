@@ -2,6 +2,20 @@
 
 use super::{line_echo, metadata_line, PackageContext};
 
+/// Haengt einen Abhaengigkeitseintrag ohne Duplikat an `$depends` an.
+///
+/// Eintraege werden mit `", "` verbunden, also muss die Pruefung beide Formen
+/// kennen: `",x,"` (erster Eintrag) und `", x,"` (alle folgenden). Wer nur die
+/// erste prueft, verdoppelt jeden Eintrag ab dem zweiten - genau so kam
+/// `libgcc-s1` doppelt in das Feld `Depends` eines echten Pakets, weil
+/// `libc6` immer an erster Stelle steht und `libgcc-s1` an zweiter.
+const ADD_DEP: &str = r#"add_dep() {
+  case ",$depends," in
+    *",$1,"*|*", $1,"*) ;;
+    *) depends="${depends:+$depends, }$1" ;;
+  esac
+}"#;
+
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     let package_version = super::tilde_version(ctx.version);
     let mut lines = vec![line_echo("[pkg] building Debian package")];
@@ -71,6 +85,7 @@ fi"#
         lines.push(format!("printf '%s\\n' {list} >> /work/g2p_optional_deps"));
     }
     lines.push("depends=\"\"".to_string());
+    lines.push(ADD_DEP.to_string());
     if !ctx.runtime_deps.is_empty() {
         let list = ctx
             .runtime_deps
@@ -78,9 +93,7 @@ fi"#
             .map(|dep| format!("\"{dep}\""))
             .collect::<Vec<_>>()
             .join(" ");
-        lines.push(format!(
-            "for entry in {list}; do case \",$depends,\" in *\",$entry,\"*) ;; *) depends=\"${{depends:+$depends, }}$entry\" ;; esac; done"
-        ));
+        lines.push(format!("for entry in {list}; do add_dep \"$entry\"; done"));
     }
     lines.push(
         r#"# Mehrere Binaries nennen oft dieselbe Abhaengigkeit; Duplikate fliegen raus,
@@ -110,10 +123,7 @@ while IFS= read -r -d '' binary; do
     [ -n "$entry" ] || continue
     valid=$(printf '%s\n' "$entry" | grep -E '^[a-z0-9][a-z0-9+.:-]*( \([<>=~]+ [^)]+\))?( \| [a-z0-9][a-z0-9+.:-]*( \([<>=~]+ [^)]+\))?)?$' || true)
     [ -n "$valid" ] || continue
-    case ",$depends," in
-      *",$entry,"*) ;;
-      *) depends="${depends:+$depends, }$entry" ;;
-    esac
+    add_dep "$entry"
   done
   IFS=$old_ifs
 done < <(find /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/libexec /work/deb/usr/games -type f -perm -u+x -print0 2>/dev/null || true)
@@ -306,5 +316,66 @@ mod tests {
         let script = script(&ctx).join("\n");
         assert!(script.contains("${CARGO_TARGET_DIR:-target}/release"));
         assert!(script.contains("[ -d \"$directory\" ] || continue"));
+    }
+
+    /// Aufgezeichnete Ausgabe von `dpkg-shlibdeps -O` fuer die zwei Binaries
+    /// eines echten Pakets: beide linken gegen libc und libgcc, `libc6` steht
+    /// jeweils an erster Stelle. Ohne die Form `", x,"` in der Pruefung landete
+    /// `libgcc-s1` doppelt im Feld `Depends`.
+    #[test]
+    fn shlibdeps_duplikate_werden_nicht_verdoppelt() {
+        let recorded = [
+            "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
+            "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
+        ];
+        let mut entries = Vec::new();
+        for line in recorded {
+            for entry in line.split(", ") {
+                entries.push(format!("'{}'", entry));
+            }
+        }
+        let program = format!(
+            "depends=\"\"\n{}\nfor entry in {}; do add_dep \"$entry\"; done\nprintf '%s' \"$depends\"",
+            super::ADD_DEP,
+            entries.join(" ")
+        );
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&program)
+            .output()
+            .expect("bash");
+        assert!(out.status.success(), "{program}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
+            "{program}"
+        );
+    }
+
+    /// Die generierte Paketierung muss dieselbe Funktion verwenden, sonst
+    /// prueft der Test eine Kopie der Logik statt den Code.
+    #[test]
+    fn paketierung_nutzt_add_dep_fuer_shlibdeps_und_runtime_deps() {
+        let family = DistroFamily::Debian;
+        let ctx = PackageContext {
+            name: "example-app",
+            version: "1.0.0",
+            family: &family,
+            strategy: BuildStrategy::Default,
+            has_pkgbuild: false,
+            arch: PackageArch::Amd64,
+            build_step: "true",
+            install_step: "true",
+            asset_step: "true",
+            runtime_deps: &["example-runtime".to_string()],
+            optional_deps: &[],
+            description: "Example application",
+            license: "MIT",
+            url: "https://example.invalid/app",
+        };
+        let script = script(&ctx).join("\n");
+        assert!(script.contains(super::ADD_DEP), "{script}");
+        assert!(script.contains("do add_dep \"$entry\"; done"), "{script}");
+        assert!(!script.contains("*\",$entry,\"*) ;;"), "{script}");
     }
 }
