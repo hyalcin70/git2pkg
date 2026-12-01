@@ -646,6 +646,10 @@ Current release: `v0.2.0-beta.2`.
   standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts, with
   systemd units skipped when their `Exec` path is missing. Helper programs and
   maintainer triggers remain out of scope.
+- **Deferred UX:** name saved build logs after the project (name, version,
+  target, timestamp; for example `example-app-1.2.3-debian13-2026-12-01_20-45.log`)
+  instead of `git2pkg-build-<attempt>.log`, and copy the CLI log into the output
+  directory before the workspace is removed.
 - **`v0.2.0-rc.1` → `v1.0.0`**: release candidate, then official support start.
 
 When updating this roadmap, keep the current version at the top accurate.
