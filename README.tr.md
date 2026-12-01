@@ -119,6 +119,7 @@ kullanılabiliyor.
   Arayüz her zaman deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
 - Öğrenilen eşleştirmeleri `git2pkg --reset-learning` ile sıfırla (Git deposu önbelleği korunur).
 - Öğrenilen bağımlılık eşleştirmelerini `git2pkg --explain-learning` ile görüntüle.
+- Projenin kendi `.desktop`, simge, man sayfası ve standart `packaging/` dosyalarını (udev, polkit, systemd, sysusers, modprobe) paketler; `Exec` yolu eksik olan systemd unit'leri atlanır.
 
 ## Gereksinimler
 

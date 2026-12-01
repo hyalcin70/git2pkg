@@ -120,6 +120,7 @@ per GUI nutzbar.
   Die GUI baut immer den Standardbranch des Repositories; `--ref` gibt es nur im Headless-CLI.
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
+- Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.
 
 ## Voraussetzungen
 

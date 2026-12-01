@@ -256,6 +256,16 @@ the repository structure or the workflow changes.
   hard dependencies there. In Debian containers `apt-file update` must run
   without `-qq`: the quiet form leaves an empty cache and every later lookup
   fails.
+- **System files:** man pages under `man/man[1-9]/` and the standardized
+  `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts are staged into
+  the package. Debian uses `/lib/udev/rules.d`, `/lib/systemd/system`,
+  `/etc/modprobe.d` and `/etc/modules-load.d`; the other families use
+  `/usr/lib/...`. A `packaging/modprobe/*.conf` with a modprobe directive goes
+  to `modprobe.d`, a bare module list to `modules-load.d`. Systemd units whose
+  `Exec...` path is neither staged nor provided by the container are skipped
+  with a `[pkg]` warning. Helper programs are never guessed and no maintainer
+  scripts are generated: udev, sysusers and modules-load take effect on the
+  next boot.
 - Generated Arch packages (`.pkg.tar.zst`) are assembled directly with `bsdtar`
   from `.PKGINFO`/`.MTREE`, because `makepkg`'s `fakeroot` step is unreliable
   inside root containers. In-tree `PKGBUILD` files still use `makepkg`. Debian
@@ -616,9 +626,10 @@ Current release: `v0.2.0-beta.1`.
   addition to Git URLs. Read version and metadata from project manifests; do not
   assume Git tags, submodules or LFS. CLI first, GUI path picker later. No
   project names or special cases in code.
-- **After `v0.2.0-beta.1`:** conservative system-file support as a separate
-  feature - man pages and standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}`
-  layouts only, no guessed helper lists and no project-specific entries.
+- **After `v0.2.0-beta.1`:** conservative system-file support is implemented -
+  man pages and standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}`
+  layouts, with systemd units skipped when their `Exec` path is missing. Helper
+  programs and maintainer triggers remain out of scope.
 - **`v0.2.0-rc.1` → `v1.0.0`**: release candidate, then official support start.
 
 When updating this roadmap, keep the current version at the top accurate.

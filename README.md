@@ -114,6 +114,7 @@ simple GUI.
   The GUI always builds the repository's default branch; `--ref` is available in the headless CLI only.
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
+- Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.
 
 ## Requirements
 

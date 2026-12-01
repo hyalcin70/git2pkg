@@ -122,6 +122,7 @@ utilizable desde una interfaz gráfica sencilla.
   La interfaz compila siempre la rama predeterminada del repositorio; `--ref` solo está disponible en la CLI headless.
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
+- Incluye los archivos `.desktop`, iconos, páginas man y archivos estandarizados de `packaging/` del proyecto (udev, polkit, systemd, sysusers, modprobe); las unidades systemd sin ruta `Exec` se omiten.
 
 ## Requisitos
 

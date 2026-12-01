@@ -4996,6 +4996,93 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\\''"))
 }
 
+/// Stagt Manpages und standardisierte `packaging/`-Verzeichnisse. Bewusst
+/// konservativ: keine geratenen Helfer, keine Maintainer-Skripte. udev,
+/// sysusers und modules-load greifen beim naechsten Boot.
+fn system_files_step(family: &DistroFamily) -> String {
+    let (udev, systemd, modprobe, modules_load) = match family {
+        DistroFamily::Debian => (
+            "/lib/udev/rules.d",
+            "/lib/systemd/system",
+            "/etc/modprobe.d",
+            "/etc/modules-load.d",
+        ),
+        _ => (
+            "/usr/lib/udev/rules.d",
+            "/usr/lib/systemd/system",
+            "/usr/lib/modprobe.d",
+            "/usr/lib/modules-load.d",
+        ),
+    };
+    format!(
+        r#"# Manpages und standardisierte packaging/-Verzeichnisse.
+for page in /work/src/man/man[1-9]/*.[1-9]; do
+  [ -f "$page" ] || continue
+  section=$(basename "$(dirname "$page")")
+  install -Dm644 "$page" "$pkgdir/usr/share/man/$section/$(basename "$page")"
+done
+if [ -d /work/src/packaging/udev ]; then
+  for file in /work/src/packaging/udev/*.rules; do
+    [ -f "$file" ] || continue
+    install -Dm644 "$file" "$pkgdir{udev}/$(basename "$file")"
+  done
+fi
+if [ -d /work/src/packaging/polkit ]; then
+  for file in /work/src/packaging/polkit/*.policy; do
+    [ -f "$file" ] || continue
+    install -Dm644 "$file" "$pkgdir/usr/share/polkit-1/actions/$(basename "$file")"
+  done
+fi
+if [ -d /work/src/packaging/systemd ]; then
+  for file in /work/src/packaging/systemd/*; do
+    [ -f "$file" ] || continue
+    case "$file" in
+      *.service|*.socket|*.timer|*.path|*.target)
+        missing=0
+        while IFS= read -r line; do
+          case "$line" in Exec*=*) ;; *) continue ;; esac
+          cmd=${{line#*=}}
+          cmd=${{cmd#-}}; cmd=${{cmd#@}}; cmd=${{cmd#+}}; cmd=${{cmd#!}}; cmd=${{cmd#:}}
+          set -- $cmd
+          exe=${{1:-}}
+          case "$exe" in
+            /*) [ -e "$pkgdir$exe" ] || [ -e "$exe" ] || missing=1 ;;
+            *) missing=1 ;;
+          esac
+        done < "$file"
+        if [ "$missing" = 1 ]; then
+          echo "[pkg] skipping systemd unit '$(basename "$file")': Exec path is not packaged or provided" >&2
+          continue
+        fi
+        install -Dm644 "$file" "$pkgdir{systemd}/$(basename "$file")" ;;
+    esac
+  done
+fi
+if [ -d /work/src/packaging/sysusers ]; then
+  for file in /work/src/packaging/sysusers/*.conf; do
+    [ -f "$file" ] || continue
+    install -Dm644 "$file" "$pkgdir/usr/lib/sysusers.d/$(basename "$file")"
+  done
+fi
+if [ -d /work/src/packaging/modprobe ]; then
+  for file in /work/src/packaging/modprobe/*.conf; do
+    [ -f "$file" ] || continue
+    if grep -E '^[[:space:]]*(options|alias|blacklist|install|remove|softdep|weak-modules)[[:space:]]' "$file" >/dev/null; then
+      install -Dm644 "$file" "$pkgdir{modprobe}/$(basename "$file")"
+    else
+      install -Dm644 "$file" "$pkgdir{modules_load}/$(basename "$file")"
+    fi
+  done
+fi
+if [ -d /work/src/packaging/modules-load ]; then
+  for file in /work/src/packaging/modules-load/*.conf; do
+    [ -f "$file" ] || continue
+    install -Dm644 "$file" "$pkgdir{modules_load}/$(basename "$file")"
+  done
+fi"#
+    )
+}
+
 fn asset_staging_step(pkg_name: &str, version: &str) -> String {
     format!(
         "PKG_NAME={}\nPKG_VERSION={}\nPKG_DATE=$(date +%F)\n{}",
@@ -5303,7 +5390,11 @@ fn build_script_full(
         strategy == BuildStrategy::RepoScript,
         &python_deps.vendor,
     );
-    let asset_step = asset_staging_step(&identity.name, &identity.version);
+    let asset_step = format!(
+        "{}\n{}",
+        asset_staging_step(&identity.name, &identity.version),
+        system_files_step(&target.family)
+    );
     let pkg_ctx = crate::core::packaging::PackageContext {
         name: &identity.name,
         version: &identity.version,
@@ -5795,6 +5886,102 @@ mod tests {
             toml_project_name("[tool.other]\nname = \"wrong\"\n\n[project]\nname = \"right\"\n"),
             Some("right".to_string())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn systemdateien_pfade_sind_familienabhaengig() {
+        let arch = system_files_step(&DistroFamily::Arch);
+        assert!(arch.contains("/usr/lib/udev/rules.d"), "{arch}");
+        assert!(arch.contains("/usr/lib/modprobe.d"), "{arch}");
+        assert!(arch.contains("/usr/lib/modules-load.d"), "{arch}");
+        assert!(arch.contains("man[1-9]"), "{arch}");
+        let debian = system_files_step(&DistroFamily::Debian);
+        assert!(debian.contains("/lib/udev/rules.d"), "{debian}");
+        assert!(debian.contains("/lib/systemd/system"), "{debian}");
+        assert!(debian.contains("/etc/modprobe.d"), "{debian}");
+        assert!(debian.contains("/etc/modules-load.d"), "{debian}");
+    }
+
+    #[test]
+    fn systemdateien_werden_aus_standardverzeichnissen_gestagt() {
+        let root = std::env::temp_dir().join(format!("g2p-sysfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("src");
+        let out = root.join("out");
+        std::fs::create_dir_all(src.join("man/man1")).unwrap();
+        std::fs::write(src.join("man/man1/example.1"), ".TH EXAMPLE 1\n").unwrap();
+        std::fs::create_dir_all(src.join("packaging/udev")).unwrap();
+        std::fs::write(
+            src.join("packaging/udev/70-example.rules"),
+            "ACTION==\"add\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(src.join("packaging/systemd")).unwrap();
+        std::fs::write(
+            src.join("packaging/systemd/example.service"),
+            "[Service]\nExecStart=/usr/bin/example-tool\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("packaging/systemd/broken.service"),
+            "[Service]\nExecStart=/usr/bin/missing-tool\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("packaging/systemd/stopbroken.service"),
+            "[Service]\nExecStart=/usr/bin/example-tool\nExecStopPost=/usr/bin/missing-tool\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("packaging/systemd/README.md"), "ignore\n").unwrap();
+        std::fs::create_dir_all(src.join("packaging/sysusers")).unwrap();
+        std::fs::write(src.join("packaging/sysusers/example.conf"), "u example -\n").unwrap();
+        std::fs::create_dir_all(src.join("packaging/polkit")).unwrap();
+        std::fs::write(
+            src.join("packaging/polkit/example.policy"),
+            "<policyconfig/>\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(src.join("packaging/modprobe")).unwrap();
+        std::fs::write(
+            src.join("packaging/modprobe/options.conf"),
+            "options example foo=1\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("packaging/modprobe/load.conf"), "example_module\n").unwrap();
+        std::fs::create_dir_all(src.join("packaging/modules-load")).unwrap();
+        std::fs::write(
+            src.join("packaging/modules-load/explicit.conf"),
+            "explicit_module\n",
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(out.join("usr/bin")).unwrap();
+        std::fs::write(out.join("usr/bin/example-tool"), "#!/bin/sh\n").unwrap();
+        let step =
+            system_files_step(&DistroFamily::Arch).replace("/work/src", src.to_str().unwrap());
+        let script = format!("pkgdir={}\n{}\n", out.display(), step);
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .status()
+            .expect("bash");
+        assert!(status.success());
+        assert!(out.join("usr/share/man/man1/example.1").is_file());
+        assert!(out.join("usr/lib/udev/rules.d/70-example.rules").is_file());
+        assert!(out.join("usr/lib/systemd/system/example.service").is_file());
+        assert!(!out.join("usr/lib/systemd/system/broken.service").exists());
+        assert!(!out
+            .join("usr/lib/systemd/system/stopbroken.service")
+            .exists());
+        assert!(!out.join("usr/lib/systemd/system/README.md").exists());
+        assert!(out.join("usr/lib/sysusers.d/example.conf").is_file());
+        assert!(out
+            .join("usr/share/polkit-1/actions/example.policy")
+            .is_file());
+        assert!(out.join("usr/lib/modprobe.d/options.conf").is_file());
+        assert!(out.join("usr/lib/modules-load.d/load.conf").is_file());
+        assert!(out.join("usr/lib/modules-load.d/explicit.conf").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 
