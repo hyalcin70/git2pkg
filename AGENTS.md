@@ -599,22 +599,26 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-alpha.55`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.1`)
 
-Current release: `v0.2.0-alpha.55`.
+Current release: `v0.2.0-beta.1`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
   generically; never hardcode application or project names into the code.
-- **`v0.2.0-beta.1`**: feature freeze and a fresh VM test round —
-  Debian/Ubuntu, Fedora, openSUSE. The Podman path is verified: a `.deb` for
-  Ubuntu 26.10 was built with rootless Podman 5.8.6 and installed there
-  (`libc6 (>= 2.39)`), and the GUI built itself with Podman as well.
-- **Deferred until `v0.2.0-beta.1` (do not implement during alpha):** support
+- **`v0.2.0-beta.1`**: feature freeze. The fresh VM round is done: Mint 22.3,
+  Ubuntu 26.10, Fedora 45 and openSUSE Tumbleweed, all with Podman (the GUI
+  also built itself with Podman). The portable tarball is now built on Ubuntu
+  24.04, so it runs on glibc 2.39 targets such as Mint 22.3 / Ubuntu 24.04
+  instead of requiring 2.43.
+- **Deferred (feature freeze; do not implement during beta/rc):** support
   source archives (`.tar.gz`, `.tar.xz`, `.zip`) and local source directories in
   addition to Git URLs. Read version and metadata from project manifests; do not
   assume Git tags, submodules or LFS. CLI first, GUI path picker later. No
   project names or special cases in code.
+- **After `v0.2.0-beta.1`:** conservative system-file support as a separate
+  feature - man pages and standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}`
+  layouts only, no guessed helper lists and no project-specific entries.
 - **`v0.2.0-rc.1` → `v1.0.0`**: release candidate, then official support start.
 
 When updating this roadmap, keep the current version at the top accurate.
