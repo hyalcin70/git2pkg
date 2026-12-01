@@ -151,6 +151,18 @@ Parallelism is bound to memory (`g2p_jobs`): at most one compile job per 2 GB of
 RAM, never more than CPU cores. Sixteen parallel C++ compilations on an 8 GB
 machine end in the OOM killer, which looks like a compiler error in the log.
 
+**Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
+distribution no longer provides (`family:linker_name` → archive name). Only
+after every package attempt for that `MissingDep::Library` failed does git2pkg
+create an empty static archive in `/usr/local/lib` **inside the container**. A
+static archive satisfies `-l<name>` and `find_library` without adding a
+`DT_NEEDED` entry; a shared stub would leave the packaged binary unstartable on
+a target that has no such library. The archive is never staged into the package
+and never learned as a dependency. If the project really uses a symbol, the
+link fails with `undefined reference` and the build stops; each library is
+stubbed at most once per run. Libraries not listed for the target family are
+never stubbed.
+
 Generated scripts run with `set -e` and `set -o pipefail`; never end a pipeline
 with `head` (`find … | head -1` dies with SIGPIPE/141). The same applies to every
 stage that stops reading early - `awk … exit`, `grep -q`, `sed … q`: the writer
@@ -333,10 +345,11 @@ names containing `build`/`compile`, error classes, file types) instead. Repo bui
 scripts are selected by target distribution family (`arch`, `debian`, `fedora`,
 `suse`); scripts naming another distribution or a foreign OS are ignored. Tests,
 scripts and documentation must not use real application names as fixtures or
-examples. The dependency table in `assets/default_mappings.json` and
-`distro_package_name` is generic library metadata (CMake module names and
-pkg-config identifiers mapped to distro packages) and is explicitly allowed;
-it applies to every project and never special-cases one.
+examples. The dependency table in `assets/default_mappings.json`, the stub table in
+`assets/stub_libraries.json` and `distro_package_name` are generic library
+metadata (CMake module names, pkg-config identifiers and removed libraries
+mapped to distro packages or build-only stubs) and are explicitly allowed;
+they apply to every project and never special-case one.
 
 Positioning is deliberately narrow: never claim that `git2pkg` builds "any" or
 "all" projects. Keep the support matrix in the five READMEs accurate and speak
@@ -396,6 +409,8 @@ for them.
 - `assets/badges/` — badge assets (currently `opencode-deepseek.svg`, built from the
   official OpenCode mark and the DeepSeek wordmark)
 - `assets/default_mappings.json`
+- `assets/stub_libraries.json` — build-only stub candidates per family
+  (`family:linker_name` → archive name); generic library metadata.
 - `assets/NotoSans-Regular.ttf`
 - `assets/NotoSansMono-Regular.ttf`
 

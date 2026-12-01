@@ -12,6 +12,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Mitgelieferte Start-Wissensbasis; lokale Learnings ergänzen diese.
 const DEFAULT_MAPPINGS: &str = include_str!("../../assets/default_mappings.json");
+/// Bibliotheken, die eine Distribution nicht mehr anbietet. Bewusst eine
+/// eigene Datei: `default_mappings.json` ist eine flache Zuordnung.
+const STUB_LIBRARIES: &str = include_str!("../../assets/stub_libraries.json");
 
 /// Obergrenzen für die Lerndatei. Sie verhindern unbegrenztes Wachstum; bei
 /// Überschreitung werden die am längsten nicht mehr benutzten Einträge entfernt.
@@ -286,6 +289,14 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
         }
     }
     packages
+}
+
+/// Dateiname eines Build-Stubs, falls die Distribution diese Bibliothek fuer
+/// diese Familie nicht mehr anbietet (`family:linker_name` -> Dateiname).
+pub fn stub_library_file(family: &str, library: &str) -> Option<String> {
+    let table: HashMap<String, String> = serde_json::from_str(STUB_LIBRARIES).ok()?;
+    let key = format!("{}:{}", family.to_ascii_lowercase(), library);
+    table.get(&key).cloned()
 }
 
 /// Erster Treffer der generischen Suche. Die vollstaendige Liste liefert
@@ -2829,6 +2840,20 @@ mod tests {
             packages_from_search(table, "example-tool", "zypper"),
             vec!["example-tool".to_string(), "example-tool-extra".to_string()]
         );
+    }
+
+    #[test]
+    fn stub_tabelle_ist_familienabhaengig() {
+        assert_eq!(
+            stub_library_file("arch", "OSMesa").as_deref(),
+            Some("libOSMesa.a")
+        );
+        assert_eq!(
+            stub_library_file("ARCH", "OSMesa").as_deref(),
+            Some("libOSMesa.a")
+        );
+        assert_eq!(stub_library_file("debian", "OSMesa"), None);
+        assert_eq!(stub_library_file("arch", "example-lib"), None);
     }
 
     #[test]

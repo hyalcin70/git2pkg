@@ -254,6 +254,9 @@ struct RetryState {
     packages: Vec<String>,
     cmake_flags: Vec<String>,
     include_dirs: Vec<String>,
+    /// Build-only Stubs: ohne sie wuerde der Retry in die naechste Strategie
+    /// springen, obwohl erst der Stub den Linker befriedigt.
+    stubs: Vec<String>,
 }
 
 fn push_unique_string(list: &mut Vec<String>, value: String) {
@@ -1534,6 +1537,48 @@ fn search_package(
     parse_search_output(package_manager, &output.text, &base)
 }
 
+/// Erzeugt fuer eine von der Distribution entfernte Bibliothek ein leeres
+/// statisches Archiv. Ein `.a` erzeugt kein `DT_NEEDED`; ein leerer `.so`
+/// wuerde das Paket auf dem Zielsystem unstartbar machen. Projekt-Symbole
+/// fehlen weiterhin und brechen den Link mit einem echten Fehler ab.
+fn try_stub_library(
+    container: &BuildContainer,
+    dep: &MissingDep,
+    family: &str,
+    stubbed: &mut Vec<String>,
+    tx: &Sender<BuildEvent>,
+) -> Option<String> {
+    let MissingDep::Library(library) = dep else {
+        return None;
+    };
+    let file = crate::core::resolver::stub_library_file(family, library)?;
+    if stubbed.iter().any(|value| value == &file) {
+        return None;
+    }
+    let command = stub_archive_command("/usr/local/lib", &file);
+    let output = container.exec(&command, tx).ok()?;
+    if !output.success {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[stub] could not create a build-only archive for '{}' - is 'ar' installed?",
+            library
+        )));
+        stubbed.push(file);
+        return None;
+    }
+    stubbed.push(file.clone());
+    Some(format!("/usr/local/lib/{file}"))
+}
+
+/// Shell-Befehl fuer das leere Archiv. Getrennt, damit die Erzeugung ohne
+/// Projekt und ohne Container testbar bleibt.
+fn stub_archive_command(dir: &str, file: &str) -> String {
+    format!(
+        "mkdir -p {dir} && rm -f {dir}/{file} && ar rcs {dir}/{file}",
+        dir = shell_quote(dir),
+        file = shell_quote(file)
+    )
+}
+
 /// Installiert einen Kandidaten und prüft anschließend, ob er die fehlende
 /// Abhängigkeit wirklich bereitstellt. Nur dann gilt er als Lösung.
 #[allow(clippy::too_many_arguments)]
@@ -2362,6 +2407,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Bereits erfolgreich installierte Abhängigkeiten dieses Builds. Fehlt eine
     // davon später erneut, hat das Paket das Problem nicht gelöst.
     let mut resolved_deps: HashMap<String, String> = HashMap::new();
+    // Build-only Stub-Archive, die dieser Lauf bereits erzeugt hat. Verhindert
+    // eine Schleife, wenn das Projekt die Symbole doch braucht.
+    let mut stubbed_libraries: Vec<String> = Vec::new();
     let mut skipped_incomplete: HashSet<String> = HashSet::new();
 
     step(tx, texts.step_workdir());
@@ -2536,6 +2584,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             packages: extra_packages.clone(),
             cmake_flags: cmake_flags.clone(),
             include_dirs: config.include_dirs.clone(),
+            stubs: stubbed_libraries.clone(),
         };
         let effective_strategy = forced_strategy.unwrap_or(config.strategy);
         let strategy_name = effective_strategy.label();
@@ -2693,6 +2742,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             db_synced = false;
             resolved_deps.clear();
             failed_candidates.clear();
+            // Ein neuer Container hat auch die Stub-Archive verloren.
+            stubbed_libraries.clear();
             continue 'attempt;
         }
 
@@ -2725,6 +2776,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 db_synced = false;
                 resolved_deps.clear();
                 failed_candidates.clear();
+                // Ein neuer Container hat auch die Stub-Archive verloren.
+                stubbed_libraries.clear();
                 continue 'attempt;
             }
         }
@@ -3225,6 +3278,22 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 &mut db_synced,
                 tx,
             ) else {
+                // Datengetriebener Stub: Die Distribution bietet die
+                // Bibliothek nicht mehr an. Ein leeres statisches Archiv im
+                // Container befriedigt den Linker, erzeugt aber keine
+                // Laufzeitabhaengigkeit und wird nie ins Paket gestaged.
+                if let Some(stub) =
+                    try_stub_library(&container, dep, family, &mut stubbed_libraries, tx)
+                {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[stub] {} -> {} (build-only, not packaged)",
+                        dep.raw_name(),
+                        stub
+                    )));
+                    round_progress = true;
+                    resolved_now += 1;
+                    continue;
+                }
                 // Eine unauflösbare Abhängigkeit darf die späteren, vielleicht
                 // lösbaren nicht blockieren.
                 if unresolved.is_none() {
@@ -3271,6 +3340,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     packages: extra_packages.clone(),
                     cmake_flags: cmake_flags.clone(),
                     include_dirs: config.include_dirs.clone(),
+                    stubs: stubbed_libraries.clone(),
                 };
                 if retry_state_changed(&round_state, &after_state) && heal_round < allowed_rounds {
                     heal_round += 1;
@@ -3338,6 +3408,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             packages: extra_packages.clone(),
             cmake_flags: cmake_flags.clone(),
             include_dirs: config.include_dirs.clone(),
+            stubs: stubbed_libraries.clone(),
         };
         if !retry_state_changed(&round_state, &after_state) {
             // Pakete sind installiert, aber CMake hat den alten Stand noch im
@@ -5501,6 +5572,36 @@ mod tests {
         // Aufraeumen und Strippen laufen weiterhin.
         assert!(step.contains("strip --strip-unneeded"), "{step}");
         assert!(step.contains("usr/include"), "{step}");
+    }
+
+    #[test]
+    fn stub_archiv_ist_leer_und_keine_shared_library() {
+        let ar = std::process::Command::new("ar").arg("--version").output();
+        if ar.is_err() {
+            return; // Host ohne binutils: der Container hat ar, der Test nicht.
+        }
+        let root = std::env::temp_dir().join(format!("g2p-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let command = stub_archive_command(root.to_str().unwrap(), "libexample.a");
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&command)
+            .status()
+            .expect("bash");
+        assert!(status.success());
+        let archive = root.join("libexample.a");
+        assert!(archive.is_file());
+        let listing = std::process::Command::new("ar")
+            .arg("t")
+            .arg(&archive)
+            .output()
+            .expect("ar");
+        assert!(listing.status.success());
+        assert!(String::from_utf8_lossy(&listing.stdout).trim().is_empty());
+        // Der Stub darf niemals als Shared Library entstehen.
+        assert!(!root.join("libexample.so").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -7970,19 +8071,29 @@ mod tests {
             packages: vec!["boost".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            stubs: Vec::new(),
         };
         let same = RetryState {
             packages: vec!["boost".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            stubs: Vec::new(),
         };
         let changed = RetryState {
             packages: vec!["boost".to_string(), "openssl".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            stubs: Vec::new(),
+        };
+        let stub_added = RetryState {
+            packages: vec!["boost".to_string()],
+            cmake_flags: vec!["-DFOO=ON".to_string()],
+            include_dirs: Vec::new(),
+            stubs: vec!["libOSMesa.a".to_string()],
         };
         assert!(!retry_state_changed(&before, &same));
         assert!(retry_state_changed(&before, &changed));
+        assert!(retry_state_changed(&before, &stub_added));
     }
 
     #[test]
