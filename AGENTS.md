@@ -582,6 +582,15 @@ Then:
 - Restart the GUI with the freshly built `target/release/git2pkg`.
 - Commit locally with a clear message. **Do not push.**
 
+**Push gate.** Nothing is pushed - no commit, tag or release - without both:
+
+1. a thorough test round: the four gates above plus the relevant end-to-end
+   build/install/run checks for the changed path (the affected package formats
+   and, for a release, the VM matrix). A quick `cargo test` alone is not a
+   thorough test round; and
+2. an explicit request from the maintainer. Even with a request, state what was
+   tested and agree on the push before executing it.
+
 The same gates run in CI (`.github/workflows/ci.yml`) on every push to `main`
 and on every pull request.
 
