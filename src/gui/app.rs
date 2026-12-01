@@ -581,7 +581,7 @@ impl Git2PkgApp {
         // Jeder Versuch bekommt eigene Signale: ein abgebrochener Build darf
         // den naechsten nicht mehr stoppen oder dessen Container entfernen.
         self.cancel_flag = Arc::new(AtomicBool::new(false));
-        self.container_id = Arc::new(std::sync::Mutex::new(None));
+        self.container_id = Arc::new(Mutex::new(None));
         self.outcome = None;
         self.error = None;
         self.hint = None;
@@ -721,7 +721,6 @@ impl Git2PkgApp {
                         self.step = self.texts().failed_step().to_string();
                         self.error = Some(error);
                         self.last_build_failed = true;
-                        self.retry_dialog = true;
                         self.install_dialog = None;
                         self.building = false;
                         clear_receiver = true;

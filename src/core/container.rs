@@ -296,14 +296,15 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
 }
 
 /// Ein gelerntes Rezept darf den direkten Fallback nur fuer ein Projekt mit
-/// `deps/` erzwingen, wenn dessen Abhaengigkeiten bereits gebaut im Cache
-/// liegen. Sonst fehlen beim Konfigurieren Bibliotheken wie NLopt.
-fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool, deps_cached: bool) -> bool {
+/// `deps/` erzwingen, wenn dessen Abhaengigkeiten bereits gebaut vorliegen
+/// (Cache oder wiederverwendeter Arbeitsbereich). Sonst fehlen beim
+/// Konfigurieren Bibliotheken wie NLopt.
+fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool, deps_available: bool) -> bool {
     // DirectStagingFallback is a last-resort runtime strategy, not a recipe.
     // It skips the deps/ prebuild; with only a partial cache it fails on
     // libraries such as NLopt. A complete deps build in the cache makes the
     // strategy usable again.
-    strategy != BuildStrategy::DirectStagingFallback || !has_deps || deps_cached
+    strategy != BuildStrategy::DirectStagingFallback || !has_deps || deps_available
 }
 
 fn retry_state_changed(before: &RetryState, after: &RetryState) -> bool {
@@ -2394,6 +2395,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         Some(key) => restore_deps_cache(&work, key, tx),
         None => false,
     };
+    // Ein wiederverwendeter Arbeitsbereich kann den deps-Build schon enthalten
+    // (GUI-Wiederholung); er zaehlt fuer ein Rezept genauso wie ein Cache-Treffer.
+    let deps_available = deps_cached || work.join("deps-build").is_dir();
     let _deps_cache_guard = DepsCacheGuard {
         key: deps_key,
         work: work.clone(),
@@ -2418,7 +2422,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         mappings.apply_learned_recipe(&config.url, &fingerprint.signature, family)
     {
         if let Some(strategy) = BuildStrategy::from_key(&recipe.strategy) {
-            if recipe_strategy_usable(strategy, has_deps, deps_cached) {
+            if recipe_strategy_usable(strategy, has_deps, deps_available) {
                 config.strategy = strategy;
             } else {
                 let _ = tx.send(BuildEvent::Log(format!(
@@ -4443,7 +4447,7 @@ fi"#
             r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
 # pip schreibt den Shebang des Build-Python hinein (z. B. /usr/sbin/python3).
 # Der Paketpfad ist /usr/bin/python3; fuer beide Familien ist env portabel.
-find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in *python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
+find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
 touch /work/g2p_python"#
                 .to_string()
         }
@@ -5486,6 +5490,48 @@ mod tests {
         // Aufraeumen und Strippen laufen weiterhin.
         assert!(step.contains("strip --strip-unneeded"), "{step}");
         assert!(step.contains("usr/include"), "{step}");
+    }
+
+    #[test]
+    fn python_shebang_wird_nur_in_echten_skripten_ersetzt() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("g2p-py-shebang-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, content) in [
+            ("tool", "#!/usr/sbin/python3\nprint(1)\n"),
+            ("note", "# python note\necho ok\n"),
+            ("shell", "#!/bin/sh\necho ok\n"),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, content).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let step = project_install_step(&BuildSystem::Python, "example", false);
+        let rewrite = step
+            .lines()
+            .find(|line| line.contains("first=$(head -n1"))
+            .expect("rewrite line");
+        let script = format!("pkgdir={}\n{}\n", root.display(), rewrite);
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .status()
+            .expect("bash");
+        assert!(status.success());
+        let first = |name: &str| {
+            std::fs::read_to_string(bin.join(name))
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert_eq!(first("tool"), "#!/usr/bin/env python3");
+        assert_eq!(first("note"), "# python note");
+        assert_eq!(first("shell"), "#!/bin/sh");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

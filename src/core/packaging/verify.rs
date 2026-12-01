@@ -231,6 +231,7 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
         // eigentliche Programm erst hinter der Shell. Deshalb wird der erste
         // plausible Programmtoken gesucht, nicht nur der erste Token.
         let mut found: Option<String> = None;
+        let mut interpreted = false;
         for raw in value.split_whitespace() {
             let token = raw
                 .trim_matches(|c| c == '"' || c == '\'')
@@ -250,8 +251,15 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
             if name.is_empty() || WRAPPERS.contains(&name.as_str()) {
                 continue;
             }
+            if INTERPRETERS.contains(&name.as_str()) {
+                interpreted = true;
+                break;
+            }
             found = Some(name);
             break;
+        }
+        if interpreted {
+            continue;
         }
         if let Some(name) = found {
             if !names.contains(&name) {
@@ -442,6 +450,10 @@ mod exec_tests {
         // Ein Python-/Java-Start ist keine Programmdatei im Paket.
         assert!(desktop_exec_names("Exec=python3 /usr/share/example/app.py\n").is_empty());
         assert!(desktop_exec_names("Exec=java -jar /usr/share/example/app.jar\n").is_empty());
+        assert!(
+            desktop_exec_names("Exec=/bin/sh -c \"python3 /usr/share/example/app.py\"\n")
+                .is_empty()
+        );
     }
 
     #[test]
