@@ -3940,6 +3940,26 @@ fn toml_version(text: &str) -> Option<String> {
     re.captures(text).map(|caps| caps[1].to_string())
 }
 
+/// Projektname aus `[project]` (PEP 621) oder `[tool.poetry]`. Ein `name`
+/// ausserhalb dieser Abschnitte (z. B. in einem Tool-Block) zaehlt nicht.
+fn toml_project_name(text: &str) -> Option<String> {
+    let re = Regex::new(r#"(?m)^\s*name\s*=\s*"([^"]+)""#).ok()?;
+    for header in ["project", "tool.poetry"] {
+        let Some(start) = text.find(&format!("[{header}]")) else {
+            continue;
+        };
+        let body = &text[start + header.len() + 2..];
+        let body = match body.find("\n[") {
+            Some(end) => &body[..end],
+            None => body,
+        };
+        if let Some(caps) = re.captures(body) {
+            return Some(caps[1].to_string());
+        }
+    }
+    None
+}
+
 fn autotools_version(text: &str) -> Option<String> {
     let ac_init =
         Regex::new(r#"(?is)AC_INIT\s*\(\s*\[?[^,\]]+\]?\s*,\s*\[?([0-9][0-9A-Za-z._\-+]*)"#)
@@ -4382,9 +4402,17 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
     } else {
         spec_identity(src)
     };
+    let python_name = if src.as_os_str().is_empty() {
+        None
+    } else {
+        fs::read_to_string(src.join("pyproject.toml"))
+            .ok()
+            .and_then(|text| toml_project_name(&text))
+    };
     let name = debian_name
         .map(|raw| package_slug(&raw))
         .or_else(|| spec.as_ref().map(|(name, _)| package_slug(name)))
+        .or_else(|| python_name.map(|raw| package_slug(&raw)))
         .or_else(|| repo_name_from_url(source_url).map(|raw| package_slug(&raw)))
         .unwrap_or_else(|| "app".to_string());
     let mut project_versioned = false;
@@ -5637,6 +5665,26 @@ mod tests {
             .any(|(key, value)| key == OsStr::new("LC_ALL") && value == Some(OsStr::new("C"))));
         let other = command_for("tar", &args);
         assert!(!other.get_envs().any(|(key, _)| key == OsStr::new("LC_ALL")));
+    }
+
+    #[test]
+    fn paketname_kommt_aus_dem_python_projekt() {
+        let root = std::env::temp_dir().join(format!("g2p-py-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("pyproject.toml"),
+            "[build-system]\nrequires = [\"example\"]\n\n[project]\nname = \"example-tool\"\nversion = \"1.2.3\"\n",
+        )
+        .unwrap();
+        let identity = project_identity("https://example.invalid/owner/repo-name", &root);
+        assert_eq!(identity.name, "example-tool");
+        assert_eq!(identity.version, "1.2.3");
+        assert_eq!(
+            toml_project_name("[tool.other]\nname = \"wrong\"\n\n[project]\nname = \"right\"\n"),
+            Some("right".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
