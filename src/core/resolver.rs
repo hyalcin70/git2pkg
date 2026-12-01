@@ -555,8 +555,10 @@ pub fn classify_failure(output: &str) -> FailureKind {
     {
         return FailureKind::Packaging;
     }
-    if lower.contains("at least version")
-        || lower.contains("but at least")
+    // Nur echte Konflikte: "checking ... is at least version ... yes" ist
+    // eine erfolgreiche Configure-Pruefung und kein Versionskonflikt.
+    if lower.contains("but at least")
+        || lower.contains("requires at least version")
         || lower.contains("version mismatch")
     {
         return FailureKind::VersionMismatch;
@@ -2533,6 +2535,11 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     // Linker: `/usr/bin/ld: cannot find -lssl` bzw. `-l:libssl.so`. Das Paket
     // liefert die Bibliothek, aber (noch) nicht die `.so`-Entwicklungsdatei.
     let library_re = compiled_regex(r"cannot find -l:?([A-Za-z0-9_+.\-]+)");
+    // Autoconf-Projekte melden fehlende Bibliotheken als
+    // "configure: error: cannot find required curses/ncurses library".
+    let required_library_re = compiled_regex(
+        r"(?i)cannot find (?:the )?required\s+([A-Za-z0-9_+.\-]+(?:/[A-Za-z0-9_+.\-]+)*)\s+library",
+    );
     // CMake-Fehlerblöcke nennen das Modul oft nur im Dateinamen des Finders
     // oder in der Meldung "Unable to find requested <Name> installation".
     let find_module_re = compiled_regex(r"(?i)Find([A-Za-z0-9_+\-]+)\.cmake");
@@ -2721,6 +2728,15 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         for caps in pkgdata_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
         }
+        for caps in required_library_re.captures_iter(trimmed) {
+            let alternatives = &caps[1];
+            // Bei "curses/ncurses" ist der spezifischere Name gemeint.
+            let name = alternatives.rsplit('/').next().unwrap_or(alternatives);
+            if name.is_empty() || name.len() > 64 || is_generic_tool_word(name) {
+                continue;
+            }
+            push_unique(&mut deps, MissingDep::Library(name.to_string()));
+        }
         if !lower.contains("-- found ") {
             for caps in library_re.captures_iter(trimmed) {
                 let name = caps[1].trim_start_matches("lib").trim_end_matches(".so");
@@ -2839,6 +2855,24 @@ mod tests {
         assert_eq!(
             packages_from_search(table, "example-tool", "zypper"),
             vec!["example-tool".to_string(), "example-tool-extra".to_string()]
+        );
+    }
+
+    #[test]
+    fn autoconf_meldet_fehlende_bibliothek() {
+        let out = "checking for keypad in -lncursesw6... no\nconfigure: error: cannot find required curses/ncurses library\n";
+        assert!(
+            analyze_output(out)
+                .iter()
+                .any(|dep| matches!(dep, MissingDep::Library(name) if name == "ncurses")),
+            "{:?}",
+            analyze_output(out)
+        );
+        assert_ne!(classify_failure(out), FailureKind::VersionMismatch);
+        // Eine erfolgreiche Pruefung ist kein Versionskonflikt.
+        assert_ne!(
+            classify_failure("checking pkg-config is at least version 0.9.0... yes\n"),
+            FailureKind::VersionMismatch
         );
     }
 
