@@ -67,6 +67,42 @@ fi"#
         "pkgdir=/work/deb && strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
             .to_string(),
     );
+    // Debian verlangt `/usr/share/doc/<paket>/copyright` (Policy 12.5) und ein
+    // `changelog.Debian.gz` (Policy 12.7). Beides entsteht aus dem, was das
+    // Projekt selbst mitbringt. Lizenzen gehoeren auf Debian dorthin und nicht
+    // zusaetzlich nach `/usr/share/licenses` (das ist die Arch-Konvention).
+    lines.push(format!(
+        r#"docdir=/work/deb/usr/share/doc/{name}
+mkdir -p "$docdir"
+{{
+  echo 'This package was built automatically by git2pkg from {url}.'
+  echo
+  echo 'Upstream project: {name} {version}'
+  echo 'Upstream license: {license}'
+  echo
+  echo 'The verbatim license and attribution files of the upstream project ship'
+  echo 'with this package in this directory; their text follows below.'
+}} > "$docdir/copyright"
+for license_file in "$docdir"/LICENSE* "$docdir"/COPYING* "$docdir"/NOTICE* "$docdir"/AUTHORS*; do
+  [ -f "$license_file" ] || continue
+  case "$license_file" in *THIRD-PARTY*) continue ;; esac
+  printf '\n===== %s =====\n\n' "$(basename "$license_file")" >> "$docdir/copyright"
+  cat "$license_file" >> "$docdir/copyright"
+done
+{{
+  echo '{name} ({version}) unstable; urgency=medium'
+  echo
+  echo '  * Package built automatically by git2pkg from {url}.'
+  echo
+  echo " -- git2pkg <noreply@example.invalid>  $(LC_ALL=C date -R)"
+}} | gzip -9n > "$docdir/changelog.Debian.gz"
+rm -rf /work/deb/usr/share/licenses/{name}
+rmdir /work/deb/usr/share/licenses 2>/dev/null || true"#,
+        name = ctx.name,
+        version = package_version,
+        url = metadata_line(ctx.url),
+        license = metadata_line(ctx.license),
+    ));
     lines.push(format!(
         "cat > /work/debian/control <<CONTROL_EOF\nSource: {name}\nPackage: {name}\nVersion: {version}\nSection: utils\nPriority: optional\nArchitecture: {arch}\nMaintainer: git2pkg <noreply@example.invalid>\nHomepage: {url}\nDescription: {description}\nCONTROL_EOF",
         name = ctx.name,
@@ -155,8 +191,13 @@ if [ -s /work/g2p_optional_deps ]; then
   done < /work/g2p_optional_deps
 fi"#.to_string(),
     );
+    // `Installed-Size` erwartet dpkg in KiB; ohne das Feld meldet `apt show`
+    // eine Groesse von 0, lintian beanstandet es als fehlend.
+    lines.push(
+        "installed_size=$(du -k -s --apparent-size /work/deb 2>/dev/null | cut -f1)".to_string(),
+    );
     lines.push(format!(
-        "{{ echo 'Package: {name}'; echo 'Version: {version}'; echo 'Section: utils'; echo 'Priority: optional'; echo 'Architecture: {arch}'; if [ -n \"$depends\" ]; then echo \"Depends: $depends\"; fi; if [ -n \"$recommends\" ]; then echo \"Recommends: $recommends\"; fi; echo 'Maintainer: git2pkg <noreply@example.invalid>'; echo 'Homepage: {url}'; echo 'Description: {description}'; }} > /work/deb/DEBIAN/control",
+        "{{ echo 'Package: {name}'; echo 'Version: {version}'; echo 'Section: utils'; echo 'Priority: optional'; echo 'Architecture: {arch}'; if [ -n \"$depends\" ]; then echo \"Depends: $depends\"; fi; if [ -n \"$recommends\" ]; then echo \"Recommends: $recommends\"; fi; echo 'Maintainer: git2pkg <noreply@example.invalid>'; echo 'Homepage: {url}'; echo \"Installed-Size: ${{installed_size:-0}}\"; echo 'Description: {description}'; }} > /work/deb/DEBIAN/control",
         name = ctx.name,
         version = package_version,
         arch = ctx.arch.deb(),
@@ -377,5 +418,48 @@ mod tests {
         assert!(script.contains(super::ADD_DEP), "{script}");
         assert!(script.contains("do add_dep \"$entry\"; done"), "{script}");
         assert!(!script.contains("*\",$entry,\"*) ;;"), "{script}");
+    }
+
+    /// Debian verlangt `copyright` und `changelog.Debian.gz` im Doku-Verzeichnis
+    /// (Policy 12.5/12.7) sowie `Installed-Size` im Control-Feld. Ein
+    /// `/usr/share/licenses/<paket>` ist Arch-Konvention und wird hier nicht
+    /// zusaetzlich gestagt.
+    #[test]
+    fn debian_paket_traegt_copyright_changelog_und_installed_size() {
+        let family = DistroFamily::Debian;
+        let ctx = PackageContext {
+            name: "example-app",
+            version: "1.2.3",
+            family: &family,
+            strategy: BuildStrategy::Default,
+            has_pkgbuild: false,
+            arch: PackageArch::Amd64,
+            build_step: "true",
+            install_step: "true",
+            asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
+            description: "Example application",
+            license: "MIT OR Apache-2.0",
+            url: "https://example.invalid/app",
+        };
+        let script = script(&ctx).join("\n");
+        assert!(
+            script.contains("docdir=/work/deb/usr/share/doc/example-app"),
+            "{script}"
+        );
+        assert!(script.contains("> \"$docdir/copyright\""), "{script}");
+        assert!(script.contains("changelog.Debian.gz"), "{script}");
+        assert!(script.contains("gzip -9n"), "{script}");
+        // Lizenztexte landen im copyright, nicht als Kopie im Archiv.
+        assert!(script.contains("LICENSE*") && script.contains("THIRD-PARTY*"));
+        assert!(
+            script.contains("Installed-Size: ${installed_size:-0}"),
+            "{script}"
+        );
+        assert!(
+            script.contains("rm -rf /work/deb/usr/share/licenses/example-app"),
+            "{script}"
+        );
     }
 }

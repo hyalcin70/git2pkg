@@ -125,6 +125,10 @@ if command -v strings >/dev/null 2>&1; then
     if [ "$manager" = pacman ]; then
       pacman -Fq libc.so.6 >/dev/null 2>&1 || pacman -Fy --noconfirm >/dev/null 2>&1 || true
     fi
+    # `apt-file` wird erst beschafft, wenn `dpkg -S` eine Soname nicht kennt:
+    # das betrifft genau die Bibliotheken, die nur zur Laufzeit geladen werden
+    # und deshalb im Container gar nicht installiert sind.
+    aptfile_tried=""
     for soname in $candidates; do
       # Datei oder Symlink mit dieser Soname liegt bereits im Paket.
       if [ -n "$provided_libs" ] && printf '%s\n' "$provided_libs" | awk -v s="$soname" '$0 == s || index($0, s ".") == 1 { found = 1 } END { exit(found ? 0 : 1) }'; then
@@ -145,6 +149,13 @@ if command -v strings >/dev/null 2>&1; then
           owners=$(dpkg -S "*/$soname" 2>/dev/null || true)
           pkg=$(printf '%s\n' "$owners" | awk 'NF && !found { print; found = 1 }')
           pkg=${pkg%%:*}
+          if [ -z "$pkg" ] && [ -z "$aptfile_tried" ]; then
+            aptfile_tried=1
+            command -v apt-file >/dev/null 2>&1 || apt-get install -y -qq apt-file >/dev/null 2>&1 || true
+            if command -v apt-file >/dev/null 2>&1 && ! timeout 300 apt-file update >/dev/null 2>&1; then
+              echo "[warn] apt-file update failed - optional dependencies for this target stay incomplete" >&2
+            fi
+          fi
           if [ -z "$pkg" ] && command -v apt-file >/dev/null 2>&1; then
             owners=$(apt-file search "$soname" 2>/dev/null || true)
             # Mehrere Pakete koennen denselben Dateinamen enthalten (z. B. eine
@@ -197,7 +208,8 @@ fi"#
 /// Hinweis hilft, die Ursache zu erkennen, ohne den Build abzubrechen.
 pub fn build_path_warning_step() -> &'static str {
     r#"if command -v readelf >/dev/null 2>&1; then
-  for f in $(find "$pkgdir" -type f -perm -u+x 2>/dev/null); do
+  # Zeilenweise lesen: `for f in $(find ...)` zerlegt Pfade mit Leerzeichen.
+  while IFS= read -r f; do
     rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | awk 'NR == 1' || true)
     [ -n "$rp" ] || continue
     case "$rp" in
@@ -209,7 +221,7 @@ pub fn build_path_warning_step() -> &'static str {
       missing=$(ldd "$f" 2>/dev/null | grep 'not found' | awk 'NR <= 3' || true)
       [ -n "$missing" ] && echo "[warn] $f cannot resolve: $(echo "$missing" | tr '\n' ' ')" >&2
     fi
-  done
+  done < <(find "$pkgdir" -type f -perm -u+x 2>/dev/null || true)
 fi"#
 }
 
@@ -769,5 +781,23 @@ mod tests {
         assert_eq!(PackageArch::Arm64.deb(), "arm64");
         assert_eq!(PackageArch::Arm64.rpm(), "aarch64");
         assert!(!PackageArch::detect().deb().is_empty());
+    }
+
+    /// `dpkg -S` kennt nur installierte Dateien. Eine nur per `dlopen` geladene
+    /// Bibliothek ist im Container oft gar nicht installiert - ohne `apt-file`
+    /// blieb die Empfehlung auf Debian deshalb aus (gemessen: `dbus` fehlte,
+    /// waehrend dasselbe Projekt auf Arch `dbus` vorschlug).
+    #[test]
+    fn dlopen_stufe_beschafft_apt_file_erst_bei_bedarf() {
+        let step = dlopen_optional_step();
+        assert!(step.contains("apt-get install -y -qq apt-file"), "{step}");
+        assert!(step.contains("apt-file update"), "{step}");
+        // Einmal je Lauf, nicht je Soname.
+        assert!(step.contains("[ -z \"$aptfile_tried\" ]"), "{step}");
+        // Ohne Netz darf die Beschaffung den Build nicht abbrechen.
+        assert!(step.contains("|| true"), "{step}");
+        // Die Abfrage bleibt beim vorhandenen Muster: mehrere Treffer werden
+        // ueber den kuerzesten Pfad aufgeloest.
+        assert!(step.contains("apt-file search"), "{step}");
     }
 }

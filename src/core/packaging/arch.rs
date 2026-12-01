@@ -126,10 +126,12 @@ for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
 # die Empfehlung fehlt dann in der lokalen Datenbank und in `pacman -Qip`.
 for opt in $opt_line; do echo "optdepend = $opt" >> /work/out/.PKGINFO; done
 # Konfigurationsdateien als `backup` markieren (Arch-Gegenstueck zu conffiles).
+# Gelesen wird zeilenweise: `for conf in $(find ...)` zerlegt Pfade mit
+# Leerzeichen in mehrere Eintraege und schreibt dann falsche `backup`-Zeilen.
 if [ -d /work/out/etc ]; then
-  for conf in $(cd /work/out && find etc -type f 2>/dev/null); do
+  while IFS= read -r conf; do
     echo "backup = $conf" >> /work/out/.PKGINFO
-  done
+  done < <(cd /work/out && find etc -type f 2>/dev/null || true)
 fi
 (cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO "${{entries[@]}}")
 (cd /work/out && bsdtar --zstd --options zstd:compression-level=20 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE "${{entries[@]}}")
