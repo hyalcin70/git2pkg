@@ -288,6 +288,21 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
             packages.push(name);
         }
     }
+    // Exakter Name zuerst, dann Praefix (auch lib<term>), dann Suffix.
+    // Innerhalb einer Stufe bleibt die Reihenfolge der Paketmanager-Ausgabe.
+    let term = term.to_ascii_lowercase();
+    let rank = |name: &str| -> u8 {
+        if name == term {
+            0
+        } else if name.starts_with(&term) || name.starts_with(&format!("lib{term}")) {
+            1
+        } else if name.ends_with(&term) {
+            2
+        } else {
+            3
+        }
+    };
+    packages.sort_by_key(|name| rank(name));
     packages
 }
 
@@ -2855,6 +2870,20 @@ mod tests {
         assert_eq!(
             packages_from_search(table, "example-tool", "zypper"),
             vec!["example-tool".to_string(), "example-tool-extra".to_string()]
+        );
+    }
+
+    #[test]
+    fn generische_suche_sortiert_den_exakten_namen_zuerst() {
+        let table =
+            "libexample-dev - development files\nexample - the tool\nexample-tools - extras\n";
+        assert_eq!(
+            packages_from_search(table, "example", "apt"),
+            vec![
+                "example".to_string(),
+                "libexample-dev".to_string(),
+                "example-tools".to_string()
+            ]
         );
     }
 

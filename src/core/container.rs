@@ -1347,9 +1347,9 @@ fn abort_running_build(
 ) -> String {
     container.stop();
     *lock_or_recover(&config.container_id) = None;
-    let _ = tx.send(BuildEvent::Log(
-        "[warn] build cancelled by the user.".to_string(),
-    ));
+    // Die Meldung schreibt der Aufrufer (GUI/CLI), damit sie nicht doppelt
+    // im Log steht.
+    let _ = tx;
     CANCEL_TOKEN.to_string()
 }
 
@@ -1653,6 +1653,18 @@ fn try_candidate(
     }
     if let Some(evidence) = verify_dependency(container, dep, tx) {
         return Some((package, evidence));
+    }
+    // Ein gestoppter Container ist kein Beweis gegen das Paket.
+    let alive = container
+        .exec("true", tx)
+        .map(|output| output.success)
+        .unwrap_or(false);
+    if !alive {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[pkg] container stopped responding while verifying '{}' - not scoring the mapping down",
+            package
+        )));
+        return None;
     }
     let _ = tx.send(BuildEvent::Log(format!(
         "[learn] package '{}' installed but does not provide {}",
@@ -1972,6 +1984,8 @@ fn resolve_dependency(
 ) -> Option<(String, String)> {
     let texts = Texts::new(config.language);
     let term = dep.search_term();
+    /// Mehr Kandidaten als das kosten nur fehlgeschlagene Installationen.
+    const MAX_SEARCH_CANDIDATES: usize = 5;
 
     // 0. Kuratierte Tabelle: allgemeines Bibliothekswissen. Sie muss vor dem
     //    Dateitreffer stehen, denn ein Treffer wie `libecm-dev` heisst nur
@@ -2088,7 +2102,16 @@ fn resolve_dependency(
     let search = search_command(manager, dep);
     if !search.is_empty() && ensure_package_database(config, container, tx, db_synced).is_ok() {
         if let Ok(found) = container.exec(&search, tx) {
-            for candidate in packages_from_search(&found.text, &term, manager) {
+            let candidates = packages_from_search(&found.text, &term, manager);
+            if candidates.len() > MAX_SEARCH_CANDIDATES {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[pkg] generic search found {} candidates for '{}' - trying the closest {}",
+                    candidates.len(),
+                    term,
+                    MAX_SEARCH_CANDIDATES
+                )));
+            }
+            for candidate in candidates.into_iter().take(MAX_SEARCH_CANDIDATES) {
                 if let Some(result) = try_candidate(
                     config,
                     container,

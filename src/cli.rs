@@ -11,7 +11,9 @@ use crate::say;
 use crate::say_err;
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 
 /// Loescht die gelernte Zuordnungsdatei und bestaetigt das auf der Kommandozeile.
 pub fn reset_learning() {
@@ -124,6 +126,17 @@ pub fn run_cli(url: &str) {
             }
         };
 
+    // Ctrl-C setzt dasselbe Flag wie der Abbruch in der GUI. Der Watcher im
+    // Build stoppt den Container, damit nach dem Signal nichts zurueckbleibt.
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    if let Err(error) = ctrlc::set_handler({
+        let cancel_flag = cancel_flag.clone();
+        move || cancel_flag.store(true, Ordering::Relaxed)
+    }) {
+        say_err(&format!(
+            "git2pkg: could not install the SIGINT handler: {error}"
+        ));
+    }
     let config = BuildConfig {
         url: url.to_string(),
         git_ref,
@@ -146,7 +159,7 @@ pub fn run_cli(url: &str) {
         skip_deps: false,
         include_dirs: Vec::new(),
         workspace: None,
-        cancel_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        cancel_flag,
         container_id: std::sync::Arc::new(std::sync::Mutex::new(None)),
     };
 

@@ -23,6 +23,7 @@ egui_extras = { version = "0.32", features = ["all_loaders"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 open = "5"
 arboard = { version = "3", features = ["wayland-data-control"] }
+ctrlc = "3"
 
 [profile.release]
 opt-level = 2
