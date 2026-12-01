@@ -94,6 +94,9 @@ pub fn dlopen_optional_step() -> &'static str {
     r#"# Nur vollstaendige Sonames aus ELF-Dateien. Ein Treffer in einer
 # Dokumentation oder einem Skript darf keine Abhaengigkeit erzeugen.
 : > /work/g2p_optional_deps
+# Eigene Bibliotheken sind keine externen Abhaengigkeiten. Ohne diesen Filter
+# empfiehlt z. B. ein Paket mit libzstd.so.1 zusaetzlich das Systempaket.
+provided_libs=$(find /work/out/usr/lib /work/out/usr/lib64 -maxdepth 2 \( -type f -o -type l \) -printf '%f\n' 2>/dev/null || true)
 if command -v strings >/dev/null 2>&1; then
   raw=/work/g2p_strings
   : > "$raw"
@@ -119,6 +122,10 @@ if command -v strings >/dev/null 2>&1; then
       pacman -Fq libc.so.6 >/dev/null 2>&1 || pacman -Fy --noconfirm >/dev/null 2>&1 || true
     fi
     for soname in $candidates; do
+      # Datei oder Symlink mit dieser Soname liegt bereits im Paket.
+      if [ -n "$provided_libs" ] && printf '%s\n' "$provided_libs" | awk -v s="$soname" '$0 == s || index($0, s ".") == 1 { found = 1 } END { exit(found ? 0 : 1) }'; then
+        continue
+      fi
       pkg=""
       case "$manager" in
         pacman)

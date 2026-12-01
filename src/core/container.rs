@@ -3444,13 +3444,24 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
     })
 }
 
+/// Baut das Kommando fuer externe Programme. Git bekommt eine feste
+/// C-Locale: die Fehlerauswertung sucht englische Meldungen, und die
+/// Build-Logs sind ebenfalls englisch.
+fn command_for(program: &str, args: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args);
+    if program == "git" {
+        command.env("LC_ALL", "C");
+    }
+    command
+}
+
 fn run_streamed(
     program: &str,
     args: &[String],
     tx: &Sender<BuildEvent>,
 ) -> Result<CommandOutput, String> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut child = command_for(program, args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -5490,6 +5501,18 @@ mod tests {
         // Aufraeumen und Strippen laufen weiterhin.
         assert!(step.contains("strip --strip-unneeded"), "{step}");
         assert!(step.contains("usr/include"), "{step}");
+    }
+
+    #[test]
+    fn git_bekommt_eine_feste_locale() {
+        use std::ffi::OsStr;
+        let args: Vec<String> = Vec::new();
+        let git = command_for("git", &args);
+        assert!(git
+            .get_envs()
+            .any(|(key, value)| key == OsStr::new("LC_ALL") && value == Some(OsStr::new("C"))));
+        let other = command_for("tar", &args);
+        assert!(!other.get_envs().any(|(key, _)| key == OsStr::new("LC_ALL")));
     }
 
     #[test]
