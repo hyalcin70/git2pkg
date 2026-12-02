@@ -2121,6 +2121,31 @@ fn finder_broken_flags(
     flags
 }
 
+/// pkg-config names a library or CMake module may advertise.
+///
+/// The names are derived, not guessed per project: `GL` -> `gl`, `X11` -> `x11`,
+/// `ZLIB` -> `zlib`, and the `lib` prefix is tried in both directions.
+fn capability_module_candidates(dep: &MissingDep) -> Vec<String> {
+    let raw = match dep {
+        MissingDep::Library(name) | MissingDep::CMakeModule(name) => name,
+        _ => return Vec::new(),
+    };
+    let lower = raw.to_ascii_lowercase();
+    let stem = lower.strip_prefix("lib").unwrap_or(&lower).to_string();
+    let mut names: Vec<String> = Vec::new();
+    for candidate in [lower.clone(), stem.clone(), format!("lib{stem}")] {
+        if candidate.len() >= 2
+            && candidate
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+._-".contains(c))
+            && !names.contains(&candidate)
+        {
+            names.push(candidate);
+        }
+    }
+    names
+}
+
 /// Outcome of a dependency resolution.
 ///
 /// "Nothing to install because the artifact is already there" and "no package
@@ -2198,7 +2223,8 @@ fn resolve_dependency(
     //    Distributions name packages arbitrarily (the openSUSE package with
     //    `webkit2gtk-4.1.pc` is `webkitgtk3-devel`), so asking beats guessing.
     if let MissingDep::PkgConfig(name) = dep {
-        let provider = provider_for_pkgconfig(container, manager, name, tx);
+        let candidates = providers_for_pkgconfig(container, manager, name, tx);
+        let provider = choose_provider(&candidates, name).unwrap_or_default();
         if !provider.is_empty() {
             if let Some(result) = try_candidate(
                 config,
@@ -2220,7 +2246,35 @@ fn resolve_dependency(
         }
     }
 
-    // 3. File database: returns the package that contains the file/module.
+    // 3. Same query for libraries and CMake modules: many are named after the
+    //    pkg-config module of the library (OpenGL -> gl.pc, X11 -> x11.pc,
+    //    ZLIB -> zlib.pc). Without this step only name similarity is left, which
+    //    cannot bridge OpenGL to Mesa-libGL-devel.
+    for module in capability_module_candidates(dep) {
+        let candidates = providers_for_pkgconfig(container, manager, &module, tx);
+        let Some(provider) = choose_provider(&candidates, &module) else {
+            continue;
+        };
+        if let Some(result) = try_candidate(
+            config,
+            container,
+            dep,
+            family,
+            &provider,
+            mappings,
+            failed_candidates,
+            db_synced,
+            tx,
+            &texts,
+        ) {
+            return Some(ResolvedDep::Installed {
+                package: result.0,
+                evidence: result.1,
+            });
+        }
+    }
+
+    // 4. File database: returns the package that contains the file/module.
     for command in probe_commands(manager, dep) {
         if ensure_package_database(config, container, tx, db_synced).is_err() {
             continue;
@@ -2417,41 +2471,72 @@ fn include_dirs_from_command(
 /// - pacman and apt-file resolve the `.pc` file itself.
 ///
 /// Returns an empty string when nothing matches.
-fn provider_for_pkgconfig(
+fn providers_for_pkgconfig(
     container: &BuildContainer,
     manager: &str,
     module: &str,
     tx: &Sender<BuildEvent>,
-) -> String {
+) -> Vec<String> {
     if !valid_package_name(module) {
-        return String::new();
+        return Vec::new();
     }
     let command = match manager {
         "zypper" => format!(
-            "zypper --non-interactive search --provides {} 2>/dev/null | awk -F'|' '$4 ~ /package/ {{gsub(/ /, \"\", $2); print $2}}' | awk '!/cmake/ && NR == 1'",
+            "zypper --non-interactive search --provides {} 2>/dev/null | awk -F'|' '$4 ~ /package/ && $2 !~ /cmake/ {{gsub(/ /, \"\", $2); print $2}}'",
             shell_quote(&format!("pkgconfig({module})"))
         ),
         "dnf" => format!(
-            "dnf -q repoquery --whatprovides {} --qf '%{{name}}\\n' 2>/dev/null | awk 'NR == 1'",
+            "dnf -q repoquery --whatprovides {} --qf '%{{name}}\\n' 2>/dev/null",
             shell_quote(&format!("pkgconfig({module})"))
         ),
         "pacman" => format!(
-            "pacman -Fq {} 2>/dev/null | awk -F/ '!/^lib32-/ {{print $NF; exit}}'",
+            "pacman -Fq {} 2>/dev/null | awk -F/ '!/^lib32-/ {{print $NF}}'",
             shell_quote(&format!("*/pkgconfig/{module}.pc"))
         ),
         "apt" => format!(
-            "for tool in apt-file; do command -v $tool >/dev/null 2>&1 || continue; $tool search {} 2>/dev/null | awk -F: 'NR == 1 {{print $1}}'; break; done",
+            "for tool in apt-file; do command -v $tool >/dev/null 2>&1 || continue; $tool search {} 2>/dev/null | awk -F: '{{print $1}}'; break; done",
             shell_quote(&format!("/pkgconfig/{module}.pc"))
         ),
         _ => String::new(),
     };
     if command.is_empty() {
-        return String::new();
+        return Vec::new();
     }
     let Ok(output) = container.exec(&command, tx) else {
-        return String::new();
+        return Vec::new();
     };
-    first_line(output).unwrap_or_default()
+    output
+        .text
+        .lines()
+        .map(str::trim)
+        .filter(|line| valid_package_name(line))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Picks the best provider for a module.
+///
+/// Compatibility and secondary-architecture packages come first in some
+/// answers (`pkgconfig(libpng)` -> `libpng12-compat-devel`), so they are
+/// dropped; the remaining names prefer the one that carries the module name.
+fn choose_provider(candidates: &[String], module: &str) -> Option<String> {
+    let module = normalize_module_name(module);
+    let usable: Vec<&String> = candidates
+        .iter()
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            !lower.contains("compat")
+                && !lower.contains("-32bit")
+                && !lower.ends_with("-doc")
+                && !lower.contains("debuginfo")
+                && !lower.contains("debugsource")
+        })
+        .collect();
+    usable
+        .iter()
+        .find(|name| normalize_module_name(name).starts_with(&module))
+        .or_else(|| usable.first())
+        .map(|name| (*name).clone())
 }
 
 /// Installs a package and returns the name that really got installed.
@@ -6295,6 +6380,39 @@ mod tests {
         );
         // Ohne den statischen Zielnamen entsteht kein Schalter.
         assert!(static_variant_modules("get_property could not find TARGET Foo::foo").is_empty());
+    }
+
+    #[test]
+    fn capability_names_are_derived_from_the_dependency() {
+        // OpenGL -> gl.pc, X11 -> x11.pc, ZLIB -> zlib.pc.
+        assert_eq!(
+            capability_module_candidates(&MissingDep::Library("GL".into())),
+            vec!["gl".to_string(), "libgl".to_string()]
+        );
+        assert!(
+            capability_module_candidates(&MissingDep::CMakeModule("OpenGL".into()))
+                .contains(&"opengl".to_string())
+        );
+        assert!(
+            capability_module_candidates(&MissingDep::Library("libpng".into()))
+                .contains(&"png".to_string())
+        );
+        assert!(capability_module_candidates(&MissingDep::Tool("gcc".into())).is_empty());
+    }
+
+    #[test]
+    fn compatibility_packages_are_not_chosen_as_provider() {
+        // Aufgezeichnet: zypper nennt fuer pkgconfig(libpng) zuerst das
+        // Kompatibilitaetspaket.
+        let candidates = vec![
+            "libpng12-compat-devel".to_string(),
+            "libpng16-devel".to_string(),
+        ];
+        assert_eq!(
+            choose_provider(&candidates, "libpng").as_deref(),
+            Some("libpng16-devel")
+        );
+        assert_eq!(choose_provider(&[], "gl"), None);
     }
 
     #[test]

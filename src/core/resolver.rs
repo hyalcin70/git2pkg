@@ -2550,6 +2550,44 @@ fn compiled_regex(pattern: &str) -> &'static Regex {
     compiled
 }
 
+/// Lines that a package manager or git2pkg itself writes, not a compiler.
+///
+/// They belong to the log, but never describe a missing dependency.
+fn is_package_manager_noise(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    const NOISE: &[&str] = &[
+        "refreshing service",
+        "loading repository data",
+        "reading installed packages",
+        "no matching items found",
+        "no provider of",
+        "not found in package names",
+        "trying capabilities",
+        "checking for file conflicts",
+        "retrieving package",
+        "building repository",
+        "is not installed",
+    ];
+    if NOISE.iter().any(|pattern| lower.contains(pattern)) {
+        return true;
+    }
+    // git2pkg's own log lines (written by the generated scripts).
+    [
+        "[pkg]",
+        "[strategy]",
+        "[retry]",
+        "[learn]",
+        "[heal]",
+        "[pre]",
+        "[cmake]",
+        "[cache]",
+        "[deps]",
+        "[stub]",
+    ]
+    .iter()
+    .any(|tag| lower.starts_with(tag))
+}
+
 pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let header_re = compiled_regex(r"fatal error:\s*([^\s:]+):\s*No such file or directory");
     let pkg_re = compiled_regex(r"No package '([^']+)' found");
@@ -2618,6 +2656,16 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
 
     for line in output.lines() {
         let trimmed = line.trim();
+        // Status output of the package managers is not a dependency
+        // description. The build log carries the manager's own messages
+        // ("Refreshing service", "Loading repository data", "Reading installed
+        // packages"), and analysing them turned status words into packages: the
+        // resolver tried to install 'loading', 'reading' and 'refreshing'.
+        if is_package_manager_noise(trimmed) {
+            in_cmake_error = false;
+            cmake_block_has_module = false;
+            continue;
+        }
         // Success messages like `-- Found EXPAT: ... (found version "2.10.0")`
         // are not errors and must never reach the resolver.
         if trimmed.to_ascii_lowercase().starts_with("-- found ") {
@@ -4261,6 +4309,29 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             ),
             FailureKind::BuildVariant
         );
+        // Aufgezeichnet aus einem echten Log: Statuszeilen der Paketmanager
+        // wurden als Paketnamen gedeutet ("loading", "reading", "refreshing").
+        for noise in [
+            "Refreshing service 'openSUSE'.",
+            "Loading repository data...",
+            "Reading installed packages...",
+            "No matching items found.",
+            "No provider of 'loading' found.",
+            "'loading' not found in package names. Trying capabilities.",
+            "[pkg] 'loading' could not be installed",
+        ] {
+            assert!(is_package_manager_noise(noise), "{noise}");
+            assert!(
+                analyze_output(noise).is_empty(),
+                "{noise} -> {:?}",
+                analyze_output(noise)
+            );
+        }
+        // Echte Fehlerzeilen bleiben erhalten.
+        assert!(!is_package_manager_noise(
+            "fatal error: GL/gl.h: No such file or directory"
+        ));
+
         // Aufgezeichnet: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found."
         // Beide Namen sind pkg-config-Module und muessen einzeln aufgeloest
         // werden - der Paketname ist in keiner Distribution abzuleiten.
