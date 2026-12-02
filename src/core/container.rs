@@ -4472,7 +4472,11 @@ g2p_cmake_prefix_flag() {
   # container root, and finders that use NO_DEFAULT_PATH only look at
   # CMAKE_PREFIX_PATH. Without it such a finder fails although the file is
   # installed.
-  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then printf '%s' "'-DCMAKE_PREFIX_PATH=/usr;/usr/local'"; return 0; fi
+  # No quotes around the value: command substitution is word-split but not
+  # unquoted, so quote characters would end up inside the CMake value and the
+  # option would be ignored (CMake then keeps its cached prefix). A semicolon
+  # from command substitution is literal, not a shell operator.
+  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then printf '%s' "-DCMAKE_PREFIX_PATH=/usr;/usr/local"; return 0; fi
   local out=""
   local base
   local sub
