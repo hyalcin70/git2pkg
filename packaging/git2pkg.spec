@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.2}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.3}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,15 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Wed Dec 02 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.3-1
+- Fix duplicate entries in the Debian Depends field.
+- Write the Arch OptDepends field under its real name (optdepend).
+- Ship copyright, changelog and Installed-Size in Debian packages.
+- Find optional dependencies even when the library is not installed.
+- Recommend only versioned sonames the binary does not already link.
+- Accept desktop entries that start a script below /usr/share.
+- List only published milestones in the native changelogs.
+
 * Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.2-1
 - Stage man pages and standardized packaging/ system files.
 - Skip systemd units whose Exec path is not packaged or provided.

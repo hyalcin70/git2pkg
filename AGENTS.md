@@ -645,9 +645,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.2`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.3`)
 
-Current release: `v0.2.0-beta.2`.
+Current release: `v0.2.0-beta.3`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -666,6 +666,13 @@ Current release: `v0.2.0-beta.2`.
   standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts, with
   systemd units skipped when their `Exec` path is missing. Helper programs and
   maintainer triggers remain out of scope.
+- **`v0.2.0-beta.3`:** package metadata only. Arch writes `optdepend` (the
+  field was silently ignored before), Debian drops the duplicate `Depends`
+  entry, ships `copyright`, `changelog.Debian.gz` and `Installed-Size`, finds
+  optional dependencies through `apt-file`, ignores 32-bit hits and recommends
+  only versioned sonames the binary does not already link. The desktop check
+  accepts start scripts below `/usr/share`; the native changelogs list
+  published milestones only.
 - **Deferred UX:** name saved build logs after the project (name, version,
   target, timestamp; for example `example-app-1.2.3-debian13-2026-12-01_20-45.log`)
   instead of `git2pkg-build-<attempt>.log`, and copy the CLI log into the output

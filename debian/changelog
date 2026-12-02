@@ -1,3 +1,15 @@
+git2pkg (0.2.0~beta.3) unstable; urgency=medium
+
+  * Fix duplicate entries in the Depends field.
+  * Write the Arch OptDepends field under its real name (optdepend).
+  * Ship copyright, changelog and Installed-Size in Debian packages.
+  * Find optional dependencies even when the library is not installed.
+  * Recommend only versioned sonames the binary does not already link.
+  * Accept desktop entries that start a script below /usr/share.
+  * List only published milestones in the native changelogs.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Wed, 02 Dec 2026 03:35:00 +0100
+
 git2pkg (0.2.0~beta.2) unstable; urgency=medium
 
   * Stage man pages and standardized packaging/ system files.
