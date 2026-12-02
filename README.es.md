@@ -29,6 +29,7 @@ del compilador y el gestor de paquetes del contenedor.
 </p>
 <p align="center">
   <img src="assets/screenshots/multi-distro-target.png" alt="Selección de otra versión de destino" width="49%">
+  <img src="assets/screenshots/info-dialog.png" alt="El diálogo de información con versión, licencia y número de reglas aprendidas" width="49%">
 </p>
 
 ## Alcance compatible

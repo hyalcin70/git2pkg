@@ -30,6 +30,7 @@ conteneur.
 </p>
 <p align="center">
   <img src="assets/screenshots/multi-distro-target.png" alt="Choix d’une autre version cible" width="49%">
+  <img src="assets/screenshots/info-dialog.png" alt="La boîte de dialogue d’information avec version, licence et nombre de règles apprises" width="49%">
 </p>
 
 ## Périmètre pris en charge

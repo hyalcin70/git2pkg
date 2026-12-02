@@ -27,6 +27,7 @@ regular expressions over compiler output, and the container's package manager.
 </p>
 <p align="center">
   <img src="assets/screenshots/multi-distro-target.png" alt="Choosing a different target release" width="49%">
+  <img src="assets/screenshots/info-dialog.png" alt="The info dialog with version, license and the number of learned rules" width="49%">
 </p>
 
 ## Supported scope

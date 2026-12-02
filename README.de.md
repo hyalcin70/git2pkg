@@ -29,6 +29,7 @@ den Paketmanager im Container.
 </p>
 <p align="center">
   <img src="assets/screenshots/multi-distro-target.png" alt="Auswahl eines anderen Ziel-Release" width="49%">
+  <img src="assets/screenshots/info-dialog.png" alt="Der Info-Dialog mit Version, Lizenz und der Anzahl gelernter Regeln" width="49%">
 </p>
 
 ## Unterstützter Anwendungsbereich

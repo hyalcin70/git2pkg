@@ -29,6 +29,7 @@ ile alınır.
 </p>
 <p align="center">
   <img src="assets/screenshots/multi-distro-target.png" alt="Farklı bir hedef sürüm seçimi" width="49%">
+  <img src="assets/screenshots/info-dialog.png" alt="Sürüm, lisans ve öğrenilen kural sayısını gösteren bilgi penceresi" width="49%">
 </p>
 
 ## Desteklenen kapsam
