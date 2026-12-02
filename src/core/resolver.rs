@@ -2617,6 +2617,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let pkg_name_token_re = compiled_regex(r"[A-Za-z][A-Za-z0-9+_.]*-[0-9]+(?:\.[0-9]+)*");
     let pkg2_re = compiled_regex(r"Package '([^']+)'[^\n]*not found");
     let cmake_find_re = compiled_regex(r"(?i)Could\s+NOT\s+find\s+([A-Za-z0-9_+\-]+)");
+    // Projects wrap the same check in their own wording: "Failed to find
+    // XercesC (missing: XercesC_LIBRARY ...)". The dependency is the same.
+    let failed_find_re = compiled_regex(r"(?i)Failed\s+to\s+find\s+([A-Za-z0-9_+\-]+)");
     let cmake_config_re = compiled_regex(
         r#"(?i)Could not find a package configuration file provided by "([A-Za-z0-9_+\-]+)""#,
     );
@@ -2762,6 +2765,13 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
             if !is_generic_tool_word(name) {
                 push_unique(&mut deps, MissingDep::CMakeModule(name.to_string()));
             }
+        }
+        for caps in failed_find_re.captures_iter(trimmed) {
+            let name = &caps[1];
+            if is_generic_tool_word(name) {
+                continue;
+            }
+            push_unique(&mut deps, MissingDep::CMakeModule(name.to_string()));
         }
         for caps in cmake_find_re.captures_iter(trimmed) {
             let name = &caps[1];
@@ -4383,6 +4393,18 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
                 "{module} fehlt in {deps:?}"
             );
         }
+
+        // Recorded from FreeCAD: its own helper prints "Failed to find XercesC"
+        // instead of CMake's "Could NOT find".
+        let deps = analyze_output(
+            "CMake Error at /usr/share/cmake/Modules/FindPackageHandleStandardArgs.cmake:290:\n  \
+             Failed to find XercesC (missing: XercesC_LIBRARY XercesC_INCLUDE_DIR).\n",
+        );
+        assert!(
+            deps.iter()
+                .any(|dep| matches!(dep, MissingDep::CMakeModule(name) if name == "XercesC")),
+            "{deps:?}"
+        );
 
         // Recorded: CMake names a target here, not a dependency.
         let deps = analyze_output(
