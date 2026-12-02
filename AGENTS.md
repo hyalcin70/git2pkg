@@ -673,9 +673,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.5`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.6`)
 
-Current release: `v0.2.0-beta.5`.
+Current release: `v0.2.0-beta.6`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -713,6 +713,12 @@ Current release: `v0.2.0-beta.5`.
   before a strategy retry and the CLI run log. The collision suffix stays, so no
   log is ever overwritten. The slug is derived from the Git URL and reduced to
   `[a-zA-Z0-9._-]`, with `repo` as fallback.
+- **`v0.2.0-beta.6`:** package content hardening. Versions are read from prefixed
+  tags (`jq-1.8.2`) and placeholders such as `%{myver}` no longer hide them; the
+  Debian `Depends` field keeps one entry per package with the highest version
+  floor; runtime packages drop libtool archives and unused linker symlinks; and
+  programs and libraries are stripped for every format, so the Arch and Debian
+  packages are no longer three times the size of the RPM.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
