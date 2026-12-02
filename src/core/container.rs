@@ -302,10 +302,47 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
     // shared one. The library's CMake file then trips over its own missing
     // target: "get_property could not find TARGET GLEW::glew_s". `<Lib>` is the
     // library's documented switch, not a project-specific name.
-    for module in static_variant_modules(output) {
+    let static_modules = static_variant_modules(output);
+    for module in &static_modules {
         push_unique_string(&mut flags, format!("-D{module}_USE_STATIC_LIBS=OFF"));
     }
+    // When a library's static target is missing, the project-level switch that
+    // caused the static request is relaxed once as well: a switch such as
+    // `-D<X>_STATIC=1` comes from the project's own build script and makes the
+    // project ask for static libraries that this distribution does not ship.
+    // The value is flipped to 0 - the switch itself stays, so the retry is a
+    // configuration change, not a rewrite of the project.
+    if !static_modules.is_empty() {
+        for flag in relaxed_static_flags(current) {
+            push_unique_string(&mut flags, flag);
+        }
+    }
     flags.retain(|flag| !current.contains(flag));
+    flags
+}
+
+/// Turns `-D<X>_STATIC=1` into `-D<X>_STATIC=0` for switches the project set to
+/// request static libraries.
+fn relaxed_static_flags(current: &[String]) -> Vec<String> {
+    let mut flags: Vec<String> = Vec::new();
+    for flag in current {
+        let Some(rest) = flag.strip_prefix("-D") else {
+            continue;
+        };
+        let Some((name, value)) = rest.split_once('=') else {
+            continue;
+        };
+        if !name.to_ascii_uppercase().contains("STATIC") {
+            continue;
+        }
+        if !matches!(
+            value.to_ascii_uppercase().as_str(),
+            "1" | "ON" | "TRUE" | "YES"
+        ) {
+            continue;
+        }
+        push_unique_string(&mut flags, format!("-D{name}=0"));
+    }
     flags
 }
 
@@ -6204,6 +6241,27 @@ mod tests {
             Some("right".to_string())
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_static_target_also_relaxes_the_project_switch() {
+        // -DSLIC3R_STATIC=1 stammt aus dem Buildskript des Projekts und wird
+        // beim Retry auf 0 gesetzt; der Schalter selbst bleibt erhalten.
+        let current = vec![
+            "-DSLIC3R_STATIC=1".to_string(),
+            "-DSLIC3R_GTK=3".to_string(),
+            "-DFOO_STATIC=OFF".to_string(),
+        ];
+        assert_eq!(
+            relaxed_static_flags(&current),
+            vec!["-DSLIC3R_STATIC=0".to_string()]
+        );
+        let output = "get_property could not find TARGET GLEW::glew_s.  Perhaps it has not yet been created.";
+        let flags = cmake_retry_flags(output, &current);
+        assert!(
+            flags.contains(&"-DSLIC3R_STATIC=0".to_string()),
+            "{flags:?}"
+        );
     }
 
     #[test]
