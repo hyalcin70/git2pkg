@@ -3070,6 +3070,16 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
             fs::create_dir_all(&dir).map_err(|e| format!("cache dir: {}", e))?;
         }
+        // Every attempt configures with different options (static or shared,
+        // with or without the bundled prefix). A cache from the previous attempt
+        // keeps the old paths: CMake still found the bundled Boost although
+        // CMAKE_PREFIX_PATH was /usr. Objects stay, only the cache goes.
+        if reset_cmake_caches(&work) > 0 {
+            let _ = tx.send(BuildEvent::Log(
+                "[cmake] new attempt - dropped the previous configure cache (compiled objects are kept)"
+                    .to_string(),
+            ));
+        }
         if mappings.is_incomplete_strategy(&config.url, strategy_name)
             && !skipped_incomplete.contains(strategy_name)
         {
