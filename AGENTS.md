@@ -154,7 +154,10 @@ the repository structure or the workflow changes.
   `[pkg] keeping N verified package(s) from the previous attempt`. The GUI stores
   the list together with the selection (repository URL, target family, release)
   and drops it as soon as either changes, so it never reaches another project or
-  another target.
+  another target. A retry never repeats a strategy that already failed, and a
+  strategy whose precondition is missing (no repository build script for the
+  target, no local `deps/` tree) is skipped before any build; when no applicable
+  strategy is left, the GUI offers no further retry.
 - Failures are classified (dependency, version/ABI, bundled dependency,
   source/compiler, packaging, no artifact, empty package, toolchain). If no
   dependency pattern remains and the failure is a source or packaging error, the
@@ -360,7 +363,10 @@ the repository structure or the workflow changes.
   `:fedora`, `:suse`) carry the complete toolchain and are built with
   `packaging/builders/build.sh`. When one exists locally, git2pkg uses it
   instead of the bare base image and skips the package installation at the
-  start of the build; project-specific extra packages are still installed. The
+  start of the build; project-specific extra packages are still installed. A
+  pre-install step that fails refreshes the package database once and retries,
+  because a prebuilt image can name a version the repository no longer offers
+  (404 on rolling releases). The
   images are optional - without them everything works as before.
 - Persistent Git clones live in `~/.cache/git2pkg/repos/repo-<repo_hash>/` and
   are refreshed to the remote default branch (`origin/HEAD`) and updated in

@@ -2,10 +2,10 @@
 //! and German/English/Turkish/Spanish/French internationalization.
 
 use crate::core::container::{
-    cached_repo_has_local_dependencies, cleanup_all_builds_with, cleanup_all_cache_with,
-    container_engine_available, container_engine_installed, default_output_dir, detect_engine,
-    repository_slug, run_build, BuildConfig, BuildEvent, BuildOutcome, BuildStrategy,
-    ContainerEngine, TargetFormat,
+    cached_repo_has_build_script, cached_repo_has_local_dependencies, cleanup_all_builds_with,
+    cleanup_all_cache_with, container_engine_available, container_engine_installed,
+    default_output_dir, detect_engine, next_untried_strategy, repository_slug, run_build,
+    BuildConfig, BuildEvent, BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
 };
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -15,6 +15,7 @@ use arboard::GetExtLinux;
 #[cfg(target_os = "linux")]
 use arboard::{LinuxClipboardKind, SetExtLinux};
 use eframe::egui;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -101,12 +102,13 @@ pub struct Git2PkgApp {
     /// they belong to. A retry of the same selection reuses them.
     resolved_packages: Vec<String>,
     resolved_target: Option<String>,
-    /// Selection (URL, target family and release) the packages belong to.
-    resolved_selection: Option<String>,
-    /// Selection of the build that is currently running.
-    build_selection: Option<String>,
+    /// Selection (URL, target family and release) the state above belongs to.
+    state_selection: Option<String>,
+    /// Strategies that already failed for this selection. A retry never repeats
+    /// one of them, and the retry offer disappears once the list is complete.
+    tried_strategies: HashSet<&'static str>,
     last_log_dir: Option<PathBuf>,
-    next_strategy: BuildStrategy,
+    next_strategy: Option<BuildStrategy>,
     confirm_install: bool,
     hint: Option<String>,
     show_info: bool,
@@ -402,10 +404,10 @@ impl Git2PkgApp {
             last_workspace: None,
             resolved_packages: Vec::new(),
             resolved_target: None,
-            resolved_selection: None,
-            build_selection: None,
+            state_selection: None,
+            tried_strategies: HashSet::new(),
             last_log_dir: settings.last_log_dir.clone(),
-            next_strategy: BuildStrategy::Default,
+            next_strategy: None,
             confirm_install: false,
             hint: None,
             show_info: false,
@@ -538,8 +540,9 @@ impl Git2PkgApp {
     }
 
     /// Human-readable name of the next strategy in the active language.
-    fn next_strategy_label(&self) -> &'static str {
-        self.texts().strategy_label(self.next_strategy)
+    fn next_strategy_label(&self) -> Option<&'static str> {
+        self.next_strategy
+            .map(|strategy| self.texts().strategy_label(strategy))
     }
 
     /// New attempt with the existing source code and the next strategy.
@@ -547,7 +550,9 @@ impl Git2PkgApp {
         let Some(url) = self.last_failed_url.clone() else {
             return;
         };
-        let strategy = self.next_strategy;
+        let Some(strategy) = self.next_strategy else {
+            return;
+        };
         // If the log was already saved manually for this attempt, no
         // second, identical file is created.
         let saved = if self.manual_log_saved_attempt == Some(self.build_attempt) {
@@ -594,19 +599,21 @@ impl Git2PkgApp {
         Some(result)
     }
 
-    /// Drops the remembered packages as soon as the user changes the
-    /// repository or the target. They belong to exactly one selection.
-    fn drop_packages_if_selection_changed(&mut self) {
-        if self.resolved_selection.is_none() {
+    /// Drops the remembered packages and the strategy history as soon as the
+    /// user changes the repository or the target. Both belong to one selection.
+    fn drop_state_if_selection_changed(&mut self) {
+        if self.state_selection.is_none() {
             return;
         }
         let current = selection_key(&self.url, self.target_distro, &self.target_image);
-        if self.resolved_selection.as_deref() == Some(current.as_str()) {
+        if self.state_selection.as_deref() == Some(current.as_str()) {
             return;
         }
         self.resolved_packages.clear();
         self.resolved_target = None;
-        self.resolved_selection = None;
+        self.tried_strategies.clear();
+        self.next_strategy = None;
+        self.state_selection = None;
     }
 
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
@@ -632,7 +639,11 @@ impl Git2PkgApp {
         self.persist_settings();
         self.last_failed_url = Some(url.clone());
         let has_deps = cached_repo_has_local_dependencies(&url);
-        self.next_strategy = strategy.next(has_deps);
+        let family =
+            effective_target_family(self.target_distro, &self.target_image, &self.distro.family);
+        let has_script = cached_repo_has_build_script(&url, &family);
+        self.next_strategy =
+            next_untried_strategy(strategy, has_deps, has_script, &self.tried_strategies);
         self.building = true;
         self.had_build_in_session = true;
         self.build_cancelled = false;
@@ -656,8 +667,15 @@ impl Git2PkgApp {
         // Only the same selection may reuse the earlier packages: another URL
         // is another project, another target another package source.
         let selection = selection_key(&url, self.target_distro, &self.target_image);
-        let carry = self.resolved_selection.as_deref() == Some(selection.as_str());
-        self.build_selection = Some(selection);
+        if self.state_selection.as_deref() != Some(selection.as_str()) {
+            self.resolved_packages.clear();
+            self.resolved_target = None;
+            self.tried_strategies.clear();
+            self.next_strategy = None;
+        }
+        let carry = self.state_selection.as_deref() == Some(selection.as_str());
+        self.state_selection = Some(selection);
+        self.tried_strategies.insert(strategy.key());
         let config = BuildConfig {
             url,
             git_ref: None,
@@ -776,9 +794,10 @@ impl Git2PkgApp {
                     Ok(BuildEvent::ResolvedPackages { target, packages }) => {
                         // Keep them for exactly the selection this build was
                         // started with; a later target change drops them.
-                        self.resolved_selection = self.build_selection.clone();
-                        self.resolved_target = Some(target);
-                        self.resolved_packages = packages;
+                        if self.state_selection.is_some() {
+                            self.resolved_target = Some(target);
+                            self.resolved_packages = packages;
+                        }
                     }
                     Ok(BuildEvent::Finished(outcome)) => {
                         self.step = self.texts().success_step().to_string();
@@ -996,7 +1015,7 @@ impl eframe::App for Git2PkgApp {
         self.ensure_app_icon(ctx);
         self.ensure_linux_badge(ctx);
         self.poll(ctx);
-        self.drop_packages_if_selection_changed();
+        self.drop_state_if_selection_changed();
         let texts = self.texts();
 
         // Toolbar: top right theme, language and container engine.
@@ -1290,6 +1309,12 @@ impl eframe::App for Git2PkgApp {
             let question = self.texts().retry_failed_question().to_string();
             let yes = self.texts().retry_failed_yes().to_string();
             let no = self.texts().retry_failed_cancel().to_string();
+            // Without an untried strategy there is nothing to retry: the offer
+            // disappears and the dialog explains why.
+            let next = self
+                .next_strategy_label()
+                .map(|label| self.texts().next_strategy(label));
+            let exhausted = self.texts().retry_exhausted().to_string();
             let mut retry = false;
             let mut cancel = false;
             egui::Window::new(&title)
@@ -1301,17 +1326,19 @@ impl eframe::App for Git2PkgApp {
                 .frame(dialog_frame(ctx))
                 .show(ctx, |ui| {
                     ui.set_max_width(440.0);
-                    let next = self.texts().next_strategy(self.next_strategy_label());
                     egui::ScrollArea::vertical()
                         .max_height(dialog_scroll_height(ctx))
                         .show(ui, |ui| {
-                            ui.strong(&next);
+                            match &next {
+                                Some(next) => ui.strong(next),
+                                None => ui.strong(&exhausted),
+                            };
                             ui.add_space(6.0);
                             ui.label(&question);
                         });
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button(&yes).clicked() {
+                        if next.is_some() && ui.button(&yes).clicked() {
                             retry = true;
                         }
                         if ui.button(&no).clicked() {

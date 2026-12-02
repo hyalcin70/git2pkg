@@ -649,16 +649,6 @@ pub enum BuildStrategy {
 }
 
 impl BuildStrategy {
-    /// Next sensible stage. Without local deps/ stage 2 is skipped.
-    pub fn next(self, has_deps: bool) -> Self {
-        match self {
-            BuildStrategy::Default if has_deps => BuildStrategy::SystemLibsOnly,
-            BuildStrategy::Default | BuildStrategy::SystemLibsOnly => BuildStrategy::RepoScript,
-            BuildStrategy::RepoScript => BuildStrategy::DirectStagingFallback,
-            BuildStrategy::DirectStagingFallback => BuildStrategy::Default,
-        }
-    }
-
     pub fn key(self) -> &'static str {
         match self {
             BuildStrategy::Default => "Default",
@@ -718,6 +708,40 @@ fn next_unvisited_strategy(
         .skip(start + 1)
         .copied()
         .find(|strategy| !visited.contains(strategy.key()))
+}
+
+/// A strategy only makes sense when its precondition exists in the project.
+pub fn strategy_applies(strategy: BuildStrategy, has_repo_script: bool, has_deps: bool) -> bool {
+    match strategy {
+        BuildStrategy::RepoScript => has_repo_script,
+        BuildStrategy::SystemLibsOnly => has_deps,
+        BuildStrategy::Default | BuildStrategy::DirectStagingFallback => true,
+    }
+}
+
+/// Next strategy that is neither tried nor inapplicable.
+pub fn next_untried_strategy(
+    current: BuildStrategy,
+    has_deps: bool,
+    has_repo_script: bool,
+    tried: &HashSet<&'static str>,
+) -> Option<BuildStrategy> {
+    let mut candidate = current;
+    loop {
+        let next = next_unvisited_strategy(candidate, has_deps, tried)?;
+        if strategy_applies(next, has_repo_script, has_deps) {
+            return Some(next);
+        }
+        candidate = next;
+    }
+}
+
+fn strategy_skip_reason(strategy: BuildStrategy) -> &'static str {
+    match strategy {
+        BuildStrategy::RepoScript => "no repository build script for this target",
+        BuildStrategy::SystemLibsOnly => "the project has no local dependency tree",
+        BuildStrategy::Default | BuildStrategy::DirectStagingFallback => "not applicable",
+    }
 }
 
 /// Default output folder: `~/Downloads/git2pkg`, relative to the home
@@ -3298,6 +3322,53 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         let _ = tx.send(BuildEvent::Log(texts.unknown_system().to_string()));
     }
 
+    // A strategy whose precondition is missing would only start a container and
+    // repeat the same failure. Mark it as tried and begin with the next one that
+    // can actually run.
+    let mut forced_strategy: Option<BuildStrategy>;
+    let mut visited_strategies: HashSet<&'static str> = HashSet::new();
+    {
+        let has_repo_script = repo_script.is_some();
+        let order: &[BuildStrategy] = if has_deps {
+            &[
+                BuildStrategy::Default,
+                BuildStrategy::RepoScript,
+                BuildStrategy::DirectStagingFallback,
+                BuildStrategy::SystemLibsOnly,
+            ]
+        } else {
+            &[
+                BuildStrategy::Default,
+                BuildStrategy::RepoScript,
+                BuildStrategy::DirectStagingFallback,
+            ]
+        };
+        let start = order
+            .iter()
+            .position(|strategy| *strategy == config.strategy)
+            .unwrap_or(0);
+        let rotated: Vec<BuildStrategy> = order[start..]
+            .iter()
+            .chain(order[..start].iter())
+            .copied()
+            .collect();
+        let mut chosen = rotated[0];
+        for candidate in &rotated {
+            if strategy_applies(*candidate, has_repo_script, has_deps) {
+                chosen = *candidate;
+                break;
+            }
+            visited_strategies.insert(candidate.key());
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[strategy] {} skipped - {}",
+                candidate.label(),
+                strategy_skip_reason(*candidate)
+            )));
+        }
+        config.strategy = chosen;
+        forced_strategy = Some(chosen);
+    }
+
     // One container for the entire build including search and post-install.
     let mut container = BuildContainer::start(config, &work, tx)?;
     let watch_done = Arc::new(AtomicBool::new(false));
@@ -3353,13 +3424,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // The initial value is only a placeholder; every attempt sets it anew.
     #[allow(unused_assignments)]
     let mut last_output = String::new();
-    let mut forced_strategy: Option<BuildStrategy> = None;
     // Once per run the dependencies of post-installed packages may be
     // reconfigured when CMake cached the old state.
     let mut deps_reconfigured = false;
 
     let mut strategy_attempt: u8 = 1;
-    let mut visited_strategies: HashSet<&'static str> = HashSet::new();
     let mut heal_round: u8 = 1;
     // Modules that are provably present in the container but are still
     // rejected by the project's own find module.
@@ -3390,6 +3459,31 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             stubs: stubbed_libraries.clone(),
         };
         let effective_strategy = forced_strategy.unwrap_or(config.strategy);
+        // A switch can land on a strategy that no longer applies (for example
+        // the repository script, which does not exist for this target). Skip it
+        // without running a build.
+        if !strategy_applies(effective_strategy, repo_script.is_some(), has_deps) {
+            visited_strategies.insert(effective_strategy.key());
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[strategy] {} skipped - {}",
+                effective_strategy.label(),
+                strategy_skip_reason(effective_strategy)
+            )));
+            let Some(next) = next_untried_strategy(
+                effective_strategy,
+                has_deps,
+                repo_script.is_some(),
+                &visited_strategies,
+            ) else {
+                break;
+            };
+            strategy_attempt += 1;
+            heal_round = 1;
+            allowed_rounds = INITIAL_HEAL_ROUNDS;
+            config.skip_deps = next == BuildStrategy::SystemLibsOnly;
+            forced_strategy = Some(next);
+            continue 'attempt;
+        }
         let strategy_name = effective_strategy.label();
         step(
             tx,
@@ -6446,12 +6540,21 @@ fn build_script_full(
     let extra_cmd = install_packages_command(&target.family, &extra);
     if !extra_cmd.is_empty() {
         lines.push(echo_line(&texts.log_extra(&extra.join(" "))));
-        // Pre-declared packages may have been renamed meanwhile. A failure must not
-        // prevent the build: otherwise the resolver finds nothing.
-        lines.push(format!(
-            "if ! ( {} ); then echo '[pkg] some extra packages could not be installed - continuing' >&2; fi",
-            extra_cmd
-        ));
+        // Pre-declared packages may have been renamed meanwhile, and a prebuilt
+        // builder image may carry a package database that is older than the
+        // repository (the named version is gone with a 404). A failure must not
+        // prevent the build: refresh once, retry, then continue.
+        match package_database_sync(&target.family) {
+            Some(sync) => lines.push(format!(
+                "if ! ( {cmd} ); then {sync} || true; if ! ( {cmd} ); then echo '[pkg] some extra packages could not be installed - continuing' >&2; fi; fi",
+                cmd = extra_cmd,
+                sync = sync
+            )),
+            None => lines.push(format!(
+                "if ! ( {cmd} ); then echo '[pkg] some extra packages could not be installed - continuing' >&2; fi",
+                cmd = extra_cmd
+            )),
+        }
     }
     if config.rustup_fix && *system == BuildSystem::Cargo {
         lines.extend(rustup_bootstrap_step(&target.family));
@@ -6738,6 +6841,12 @@ fn source_cache_key(url: &str) -> String {
 pub fn cached_repo_has_local_dependencies(url: &str) -> bool {
     let src = repo_cache_root().join(repo_cache_dir_name(url));
     has_local_dependencies(&src)
+}
+
+/// Does the cached repository carry a build script for this target family?
+pub fn cached_repo_has_build_script(url: &str, family: &DistroFamily) -> bool {
+    let src = repo_cache_root().join(repo_cache_dir_name(url));
+    find_repo_script(&src, crate::core::resolver::family_key(family)).is_some()
 }
 
 /// An existing workspace is only valid when its source tree still exists.
@@ -9106,25 +9215,78 @@ mod tests {
             source_cache_key("sample-tool/y.git"),
             source_cache_key("sample-tool/z.git")
         );
+    }
+
+    /// The retry chain only moves forward. After the last strategy it ends
+    /// instead of jumping back to the first one.
+    #[test]
+    fn a_retry_never_restarts_the_strategy_chain() {
+        let mut tried: HashSet<&'static str> = HashSet::new();
+        let mut current = BuildStrategy::Default;
+        tried.insert(current.key());
+        let mut order = vec![current];
+        while let Some(next) = next_untried_strategy(current, true, true, &tried) {
+            tried.insert(next.key());
+            order.push(next);
+            current = next;
+        }
         assert_eq!(
-            BuildStrategy::Default.next(true),
-            BuildStrategy::SystemLibsOnly
+            order,
+            vec![
+                BuildStrategy::Default,
+                BuildStrategy::RepoScript,
+                BuildStrategy::DirectStagingFallback,
+                BuildStrategy::SystemLibsOnly
+            ]
         );
+        // Exhausted: no new Default, no endless circle.
+        assert_eq!(next_untried_strategy(current, true, true, &tried), None);
+    }
+
+    /// A strategy whose precondition is missing is skipped instead of being
+    /// attempted once more.
+    #[test]
+    fn inapplicable_strategies_are_skipped() {
+        let empty: HashSet<&'static str> = HashSet::new();
+        // No script in the repository: straight to the generic fallback.
         assert_eq!(
-            BuildStrategy::Default.next(false),
-            BuildStrategy::RepoScript
+            next_untried_strategy(BuildStrategy::Default, false, false, &empty),
+            Some(BuildStrategy::DirectStagingFallback)
         );
+        // No deps/ tree: "system libraries only" is not part of the chain.
         assert_eq!(
-            BuildStrategy::SystemLibsOnly.next(true),
-            BuildStrategy::RepoScript
+            next_untried_strategy(BuildStrategy::DirectStagingFallback, false, true, &empty),
+            None
         );
+        // Both preconditions exist: the script strategy is offered.
         assert_eq!(
-            BuildStrategy::RepoScript.next(true),
-            BuildStrategy::DirectStagingFallback
+            next_untried_strategy(BuildStrategy::Default, true, true, &empty),
+            Some(BuildStrategy::RepoScript)
         );
+    }
+
+    /// A prebuilt builder image can name a package version that the repository
+    /// no longer offers. The script refreshes the database once and retries
+    /// instead of losing the package.
+    #[test]
+    fn extra_packages_are_retried_after_a_database_refresh() {
+        let script = build_script(
+            &config(DistroFamily::Arch, TargetFormat::NativePackage),
+            &BuildSystem::CMake,
+            &["pkg-a".to_string()],
+        );
+        assert!(script.contains("pacman -Sy --noconfirm"), "{script}");
+        assert!(
+            script.contains("some extra packages could not be installed"),
+            "{script}"
+        );
+        // Once before the failure and once after the refresh.
         assert_eq!(
-            BuildStrategy::DirectStagingFallback.next(true),
-            BuildStrategy::Default
+            script
+                .matches("pacman -S --noconfirm --needed -- pkg-a")
+                .count(),
+            2,
+            "{script}"
         );
     }
 

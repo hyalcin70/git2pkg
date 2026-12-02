@@ -1206,6 +1206,17 @@ impl Texts {
             "Voulez-vous réessayer avec le cache des sources et une autre stratégie ?",
         )
     }
+    /// Shown when every applicable strategy has already failed for this
+    /// repository and target; the retry offer disappears with it.
+    pub fn retry_exhausted(&self) -> &'static str {
+        self.get(
+            "Every build strategy has already failed for this repository and target. Change the repository or the target, or close this dialog.",
+            "Für dieses Repository und Ziel sind bereits alle Build-Strategien fehlgeschlagen. Ändere das Repository oder das Ziel oder schließe diesen Dialog.",
+            "Bu depo ve hedef için tüm derleme stratejileri zaten başarısız oldu. Depoyu veya hedefi değiştirin ya da bu pencereyi kapatın.",
+            "Todas las estrategias de compilación ya han fallado para este repositorio y objetivo. Cambia el repositorio o el objetivo, o cierra este diálogo.",
+            "Toutes les stratégies de compilation ont déjà échoué pour ce dépôt et cette cible. Changez le dépôt ou la cible, ou fermez cette fenêtre.",
+        )
+    }
     pub fn retry_failed_yes(&self) -> &'static str {
         self.get(
             "Yes, try another strategy",
@@ -1275,6 +1286,17 @@ mod tests {
         let en = Texts::new(Language::En);
         assert!(en.err_module_rejected("libnoise").contains("libnoise"));
         assert!(en.err_module_rejected("libnoise").contains("finder"));
+    }
+
+    #[test]
+    fn the_exhausted_retry_message_exists_in_every_language() {
+        for language in Language::ALL {
+            let text = Texts::new(language).retry_exhausted();
+            assert!(
+                text.contains("build strategy") || text.len() > 40,
+                "{language:?}"
+            );
+        }
     }
 
     #[test]
