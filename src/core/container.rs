@@ -2121,13 +2121,24 @@ fn finder_broken_flags(
     flags
 }
 
+/// Basename of a header without its extension (`GL/glu.h` -> `glu`).
+fn dep_search_stem(header: &str) -> String {
+    let base = header.rsplit('/').next().unwrap_or(header);
+    base.rsplit_once('.')
+        .map(|(name, _)| name)
+        .unwrap_or(base)
+        .to_ascii_lowercase()
+}
+
 /// pkg-config names a library or CMake module may advertise.
 ///
 /// The names are derived, not guessed per project: `GL` -> `gl`, `X11` -> `x11`,
 /// `ZLIB` -> `zlib`, and the `lib` prefix is tried in both directions.
 fn capability_module_candidates(dep: &MissingDep) -> Vec<String> {
     let raw = match dep {
-        MissingDep::Library(name) | MissingDep::CMakeModule(name) => name,
+        MissingDep::Library(name) | MissingDep::CMakeModule(name) => name.clone(),
+        // `GL/glu.h` advertises `pkgconfig(glu)`, `quadmath.h` has no module.
+        MissingDep::Header(name) => dep_search_stem(name),
         _ => return Vec::new(),
     };
     let lower = raw.to_ascii_lowercase();

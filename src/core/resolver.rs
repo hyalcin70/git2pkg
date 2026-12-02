@@ -74,7 +74,13 @@ impl MissingDep {
 
     pub fn search_term(&self) -> String {
         match self {
-            MissingDep::Header(h) => h.trim_end_matches(".h").to_ascii_lowercase(),
+            // A header can carry a directory (`GL/glu.h`); the package is named
+            // after the stem (`glu`, `quadmath`), never after the path.
+            MissingDep::Header(h) => {
+                let base = h.rsplit('/').next().unwrap_or(h);
+                let stem = base.rsplit_once('.').map(|(name, _)| name).unwrap_or(base);
+                stem.to_ascii_lowercase()
+            }
             MissingDep::PkgConfig(p) | MissingDep::CMakeModule(p) => p
                 .trim_end_matches("-config")
                 .trim_end_matches("Config")
@@ -3230,6 +3236,21 @@ mod tests {
         assert!(analyze_output(out)
             .iter()
             .any(|d| matches!(d, MissingDep::CMakeModule(m) if m == "ZLIB")));
+    }
+
+    #[test]
+    fn header_terms_use_the_stem_without_a_path() {
+        // Aufgezeichnet: GL/glu.h und quadmath.h. Der Paketname folgt dem
+        // Stamm (glu-devel, libquadmath-devel), nicht dem Pfad.
+        assert_eq!(MissingDep::Header("GL/glu.h".into()).search_term(), "glu");
+        assert_eq!(
+            MissingDep::Header("quadmath.h".into()).search_term(),
+            "quadmath"
+        );
+        assert_eq!(
+            MissingDep::Header("boost/multiprecision/cpp_bin_float.hpp".into()).search_term(),
+            "cpp_bin_float"
+        );
     }
 
     #[test]
