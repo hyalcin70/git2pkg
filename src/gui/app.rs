@@ -4,7 +4,8 @@
 use crate::core::container::{
     cached_repo_has_local_dependencies, cleanup_all_builds_with, cleanup_all_cache_with,
     container_engine_available, container_engine_installed, default_output_dir, detect_engine,
-    run_build, BuildConfig, BuildEvent, BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
+    repository_slug, run_build, BuildConfig, BuildEvent, BuildOutcome, BuildStrategy,
+    ContainerEngine, TargetFormat,
 };
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -123,13 +124,21 @@ fn dialog_scroll_height(ctx: &egui::Context) -> f32 {
 
 /// Uniform, opaque dialog frame with calm inner padding.
 /// Suggested file name for the current build log.
-fn suggested_log_filename(attempt: u32) -> String {
-    format!("{}-build-{}.log", env!("CARGO_PKG_NAME"), attempt.max(1))
+///
+/// `git2pkg-build-<repo>-<attempt>.log`: the repository identifies the build,
+/// the number keeps the attempts apart.
+fn suggested_log_filename(attempt: u32, url: &str) -> String {
+    format!(
+        "{}-build-{}-{}.log",
+        env!("CARGO_PKG_NAME"),
+        repository_slug(url),
+        attempt.max(1)
+    )
 }
 
 /// Collision-free log path: existing logs are never overwritten.
-fn unique_log_path(dir: &Path, attempt: u32) -> PathBuf {
-    let base = suggested_log_filename(attempt);
+fn unique_log_path(dir: &Path, attempt: u32, url: &str) -> PathBuf {
+    let base = suggested_log_filename(attempt, url);
     let stem = base.strip_suffix(".log").unwrap_or(&base);
     let mut path = dir.join(&base);
     let mut index = 2;
@@ -140,9 +149,9 @@ fn unique_log_path(dir: &Path, attempt: u32) -> PathBuf {
     path
 }
 
-fn save_log_to(dir: &Path, attempt: u32, log: &str) -> Result<PathBuf, String> {
+fn save_log_to(dir: &Path, attempt: u32, url: &str, log: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    let path = unique_log_path(dir, attempt);
+    let path = unique_log_path(dir, attempt, url);
     fs::write(&path, log.as_bytes())
         .map_err(|error| error.to_string())
         .map(|_| path)
@@ -555,7 +564,11 @@ impl Git2PkgApp {
             .last_log_dir
             .clone()
             .unwrap_or_else(|| self.output_dir.clone());
-        let result = save_log_to(&dir, self.build_attempt, &self.log);
+        let url = self
+            .last_failed_url
+            .clone()
+            .unwrap_or_else(|| self.url.clone());
+        let result = save_log_to(&dir, self.build_attempt, &url, &self.log);
         if result.is_ok() {
             self.last_log_dir = Some(dir);
             self.persist_settings();
@@ -1981,7 +1994,7 @@ impl eframe::App for Git2PkgApp {
                 {
                     let log_text = self.log.clone();
                     let mut dialog = rfd::FileDialog::new()
-                        .set_file_name(suggested_log_filename(self.build_attempt))
+                        .set_file_name(suggested_log_filename(self.build_attempt, &self.url))
                         .add_filter("Log files", &["log", "txt"]);
                     if let Some(dir) = &self.last_log_dir {
                         dialog = dialog.set_directory(dir);
@@ -2269,10 +2282,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn log_filename_contains_the_attempt() {
-        assert_eq!(suggested_log_filename(1), "git2pkg-build-1.log");
-        assert_eq!(suggested_log_filename(3), "git2pkg-build-3.log");
-        assert_eq!(suggested_log_filename(0), "git2pkg-build-1.log");
+    fn log_filename_contains_repository_and_attempt() {
+        let url = "https://example.invalid/sample-tool.git";
+        assert_eq!(
+            suggested_log_filename(1, url),
+            "git2pkg-build-sample-tool-1.log"
+        );
+        assert_eq!(
+            suggested_log_filename(3, url),
+            "git2pkg-build-sample-tool-3.log"
+        );
+        assert_eq!(
+            suggested_log_filename(0, url),
+            "git2pkg-build-sample-tool-1.log"
+        );
+        // Without a usable URL the neutral fallback keeps the scheme intact.
+        assert_eq!(suggested_log_filename(1, ""), "git2pkg-build-repo-1.log");
     }
 
     #[test]
@@ -2285,12 +2310,13 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        let first = save_log_to(&dir, 1, "a").unwrap();
-        let second = save_log_to(&dir, 1, "b").unwrap();
-        let third = save_log_to(&dir, 1, "c").unwrap();
-        assert!(first.ends_with("git2pkg-build-1.log"));
-        assert!(second.ends_with("git2pkg-build-1-2.log"));
-        assert!(third.ends_with("git2pkg-build-1-3.log"));
+        let url = "https://example.invalid/sample-tool.git";
+        let first = save_log_to(&dir, 1, url, "a").unwrap();
+        let second = save_log_to(&dir, 1, url, "b").unwrap();
+        let third = save_log_to(&dir, 1, url, "c").unwrap();
+        assert!(first.ends_with("git2pkg-build-sample-tool-1.log"));
+        assert!(second.ends_with("git2pkg-build-sample-tool-1-2.log"));
+        assert!(third.ends_with("git2pkg-build-sample-tool-1-3.log"));
         assert!(!second.display().to_string().contains("-1-1"));
         let _ = fs::remove_dir_all(dir);
     }
@@ -2305,10 +2331,11 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        let first = save_log_to(&dir, 1, "first attempt").unwrap();
-        let second = save_log_to(&dir, 1, "second attempt").unwrap();
-        assert!(first.ends_with("git2pkg-build-1.log"));
-        assert!(second.ends_with("git2pkg-build-1-2.log"));
+        let url = "https://example.invalid/sample-tool.git";
+        let first = save_log_to(&dir, 1, url, "first attempt").unwrap();
+        let second = save_log_to(&dir, 1, url, "second attempt").unwrap();
+        assert!(first.ends_with("git2pkg-build-sample-tool-1.log"));
+        assert!(second.ends_with("git2pkg-build-sample-tool-1-2.log"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "first attempt");
         assert_eq!(fs::read_to_string(&second).unwrap(), "second attempt");
         let _ = fs::remove_dir_all(dir);

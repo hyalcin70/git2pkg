@@ -256,7 +256,8 @@ the repository structure or the workflow changes.
   reads `*-err.log`/`CMakeFiles/CMakeError.log` of ExternalProject subprojects
   and `*_DIR-NOTFOUND` from their `CMakeCache.txt`, because the main log often
   ends at `Error 1` without the actual cause. The headless CLI writes the
-  complete run to `builds/<id>/build.log` before the workspace is cleaned up.
+  complete run to `builds/<id>/git2pkg-build-<repo>-1.log` before the workspace
+  is cleaned up.
 - **Runtime dependency metadata:** a package that stages files under
   `usr/share/icons/hicolor/` depends on `hicolor-icon-theme`. Libraries that a
   program only loads with `dlopen` are found by scanning the staged ELF files

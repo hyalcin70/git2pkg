@@ -43,7 +43,8 @@ pub fn explain_learning() {
     }
 }
 
-/// Writes the run to `builds/<id>/build.log` once the workspace is known.
+/// Writes the run to `builds/<id>/git2pkg-build-<repo>-1.log` once the
+/// workspace is known.
 ///
 /// A failure is reported once on stderr instead of silently truncating the
 /// log: beta testers send this file in bug reports.
@@ -74,9 +75,12 @@ impl BuildLog {
         }
     }
 
-    /// Opens `builds/<id>/build.log` and writes the buffered lines into it.
-    fn attach(&mut self, path: &Path) {
-        let target = path.join("build.log");
+    /// Opens the run log in the workspace and writes the buffered lines into it.
+    fn attach(&mut self, path: &Path, url: &str) {
+        let target = path.join(format!(
+            "git2pkg-build-{}-1.log",
+            crate::core::container::repository_slug(url)
+        ));
         let mut file = match std::fs::File::create(&target) {
             Ok(file) => file,
             Err(error) => {
@@ -257,7 +261,7 @@ pub fn run_cli(url: &str) {
                 build_log.push(&line);
             }
             BuildEvent::Workspace(path) => {
-                build_log.attach(&path);
+                build_log.attach(&path, url);
             }
             BuildEvent::Cancelled => {
                 let line = "[warn] build cancelled by the user.";
@@ -296,11 +300,11 @@ mod tests {
         log.push("second line");
         assert!(log.file.is_none());
         assert_eq!(log.pending.len(), 2);
-        log.attach(&dir);
+        log.attach(&dir, "https://example.invalid/sample-tool.git");
         assert!(log.pending.is_empty());
         drop(log);
         assert_eq!(
-            std::fs::read_to_string(dir.join("build.log")).unwrap(),
+            std::fs::read_to_string(dir.join("git2pkg-build-sample-tool-1.log")).unwrap(),
             "first line\nsecond line\n"
         );
         let _ = std::fs::remove_dir_all(&dir);

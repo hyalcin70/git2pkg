@@ -4828,6 +4828,39 @@ fn version_slug(raw: &str) -> String {
     }
 }
 
+/// File-name-safe repository slug for build log names.
+///
+/// Takes the last path segment of the URL, drops a `.git` suffix and keeps only
+/// `[a-zA-Z0-9._-]`; every other character becomes a single dash. Falls back to
+/// `repo` when the URL is empty or leaves nothing usable.
+pub fn repository_slug(url: &str) -> String {
+    let clean = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .trim_end_matches('/');
+    let last = clean.rsplit('/').next().unwrap_or("");
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    let mut slug = String::with_capacity(name.len());
+    let mut previous_dash = false;
+    for ch in name.chars() {
+        let allowed = ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-';
+        if allowed {
+            slug.push(ch);
+            previous_dash = ch == '-';
+        } else if !previous_dash && !slug.is_empty() {
+            slug.push('-');
+            previous_dash = true;
+        }
+    }
+    let slug = slug.trim_matches(|c| c == '-' || c == '.').to_string();
+    if slug.is_empty() {
+        "repo".to_string()
+    } else {
+        slug.chars().take(60).collect()
+    }
+}
+
 fn repo_name_from_url(url: &str) -> Option<String> {
     let clean = url.split('?').next().unwrap_or(url).trim_end_matches('/');
     let last = clean.rsplit('/').next()?;
@@ -6679,6 +6712,38 @@ fn package_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repository_slug_is_file_name_safe() {
+        assert_eq!(
+            repository_slug("https://example.invalid/sample-tool.git"),
+            "sample-tool"
+        );
+        // A trailing slash and a query string do not change the name.
+        assert_eq!(
+            repository_slug("https://example.invalid/sample-tool/"),
+            "sample-tool"
+        );
+        assert_eq!(
+            repository_slug("https://example.invalid/sample-tool?ref=main"),
+            "sample-tool"
+        );
+        // Spaces and punctuation collapse into a single dash.
+        assert_eq!(
+            repository_slug("https://example.invalid/My Tool!!.git"),
+            "My-Tool"
+        );
+        // Dots and underscores are safe file-name characters and stay.
+        assert_eq!(
+            repository_slug("https://example.invalid/a/b/c_d.e"),
+            "c_d.e"
+        );
+        // Nothing usable left: the neutral fallback keeps the scheme intact.
+        assert_eq!(repository_slug(""), "repo");
+        assert_eq!(repository_slug("   "), "repo");
+        assert_eq!(repository_slug("///"), "repo");
+        assert_eq!(repository_slug("!!!"), "repo");
+    }
 
     #[test]
     fn long_output_is_shortened_for_errors() {
