@@ -633,6 +633,11 @@ without a major bump; `1.0.0` is a promise about interface and scope, not a
 progress bar, and is set only when the deferred roadmap list is empty and the
 VM matrix stands.
 
+**Changelog scope.** The native recipes (`packaging/git2pkg.spec`,
+`debian/changelog`) carry the published milestones only: beta, rc and stable.
+Alpha tags are internal snapshots and get no changelog entry, so both files stay
+short and agree with the release page.
+
 `--reset-learning` deletes `learned_mappings.json` without touching the Git
 repository cache and prints a confirmation.
 
