@@ -6126,6 +6126,9 @@ fn build_script_full(
     } else {
         lines.push(base_dependencies(&target.family, system));
     }
+    // A bundled superbuild installs its tools into /usr/local (the overlay),
+    // and finders such as FindwxWidgets look for `wx-config` in PATH.
+    lines.push("export PATH=\"/usr/local/bin:/usr/local/sbin:$PATH\"".to_string());
     // A bundled superbuild (`deps/`, `third_party/`) compiles third-party
     // sources; many of them ship Autotools `configure` scripts, which need m4 -
     // even when the project itself uses CMake. A missing m4 fails late inside
