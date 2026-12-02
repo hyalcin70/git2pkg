@@ -4802,11 +4802,35 @@ fn package_slug(raw: &str) -> String {
 /// Central version cleanup for all package formats.
 /// Removes `v`/`V` prefixes, replaces invalid characters with dots,
 /// merges multiple dots and enforces a leading digit.
-fn version_slug(raw: &str) -> String {
-    let mut text = raw.trim();
-    while let Some(rest) = text.strip_prefix('v').or_else(|| text.strip_prefix('V')) {
-        text = rest;
+/// Drops a version prefix that a tag may carry: `v1.2.3`, `jq-1.8.2` or
+/// `release_2024.1`. A prefix counts only when it ends with a separator or is
+/// the single letter `v`, so a name such as `x264` keeps its digits.
+fn strip_version_prefix(raw: &str) -> &str {
+    let Some(start) = raw.find(|ch: char| ch.is_ascii_digit()) else {
+        return raw;
+    };
+    let prefix = &raw[..start];
+    let prefixed = prefix.is_empty()
+        || prefix.eq_ignore_ascii_case("v")
+        || prefix.ends_with('-')
+        || prefix.ends_with('_')
+        || prefix.ends_with('.');
+    if start > 0 && prefixed {
+        &raw[start..]
+    } else {
+        raw
     }
+}
+
+/// A manifest may carry a placeholder instead of a version (`%{myver}` in a
+/// spec, `jq_version` in `configure.ac`). Only a value with a number is a
+/// version; anything else must not stop the lookup of the next source.
+fn is_version_like(raw: &str) -> bool {
+    raw.chars().any(|ch| ch.is_ascii_digit())
+}
+
+fn version_slug(raw: &str) -> String {
+    let text = strip_version_prefix(raw.trim());
 
     let mut cleaned = String::with_capacity(text.len());
     let mut last_dot = false;
@@ -5374,6 +5398,15 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
             .ok()
             .and_then(|text| debian_changelog_version(&text));
         let from_spec = spec.as_ref().map(|(_, version)| version.clone());
+        // A recipe or manifest can carry a placeholder such as `%{myver}`
+        // instead of a version. Such a value is not a version and must not
+        // hide a real tag behind it.
+        let from_debian = from_debian.filter(|value| is_version_like(value));
+        let from_spec = from_spec.filter(|value| is_version_like(value));
+        let from_cargo = from_cargo.filter(|value| is_version_like(value));
+        let from_cmake = from_cmake.filter(|value| is_version_like(value));
+        let from_python = from_python.filter(|value| is_version_like(value));
+        let from_autotools = from_autotools.filter(|value| is_version_like(value));
         // An own Debian/RPM recipe ships its own version;
         // dpkg-buildpackage resp. rpmbuild use exactly this value.
         project_versioned = from_debian.is_some() || from_spec.is_some();
@@ -7537,13 +7570,64 @@ mod tests {
             ("1.0.0+git", "1.0.0.git"),
             ("1..2..3", "1.2.3"),
             (".1.2.", "1.2"),
+            // Prefixed tags are versions too: the newest tag of a repository
+            // is often called `jq-1.8.2` or `release_2024.1`.
+            ("jq-1.8.2", "1.8.2"),
+            ("release_2024.1", "2024.1"),
+            ("libfoo-2.3", "2.3"),
+            // A name whose prefix carries no separator keeps its meaning and is
+            // not turned into a version.
             ("release: 3.1", "0.1.0"),
             ("abc123", "0.1.0"),
+            ("x264", "0.1.0"),
             ("", "0.1.0"),
         ];
         for (input, expected) in cases {
             assert_eq!(version_slug(input), expected, "Version: {:?}", input);
         }
+    }
+
+    #[test]
+    fn only_values_with_a_number_are_versions() {
+        for value in ["%{myver}", "jq_version", "unknown", "%{?dist}", ""] {
+            assert!(!is_version_like(value), "{value}");
+        }
+        for value in ["1.8.2", "v1.8.2", "jq-1.8.2", "2024.1"] {
+            assert!(is_version_like(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_placeholder_version_does_not_stop_the_lookup() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-version-chain-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        fs::write(
+            dir.join("example-app.spec"),
+            "Name: example-app\nVersion: %{myver}\nRelease: 1\n",
+        )
+        .expect("spec");
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"example-app\"\nversion = \"2.3.4\"\n",
+        )
+        .expect("cargo");
+
+        // The placeholder in the recipe must not hide the manifest version.
+        let identity = project_identity("https://example.invalid/sample-tool.git", &dir);
+        assert_eq!(identity.name, "example-app");
+        assert_eq!(identity.version, "2.3.4");
+
+        // A real version in the same recipe still wins over the manifest.
+        fs::write(
+            dir.join("example-app.spec"),
+            "Name: example-app\nVersion: 1.9.0\nRelease: 1\n",
+        )
+        .expect("spec");
+        let identity = project_identity("https://example.invalid/sample-tool.git", &dir);
+        assert_eq!(identity.version, "1.9.0");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7868,6 +7952,12 @@ mod tests {
             Some("v2.0.0")
         );
         assert_eq!(pick_version_tag("1.4.5\n1.3.0").as_deref(), Some("1.4.5"));
+        // A project prefix must not hide the version, and a release candidate
+        // must not win over the final release of the same number.
+        assert_eq!(
+            pick_version_tag("jq-1.8.2rc1\njq-1.8.2\njq-1.8.1").as_deref(),
+            Some("jq-1.8.2")
+        );
         assert_eq!(pick_version_tag("nightly\nstable").as_deref(), None);
         assert_eq!(pick_version_tag("").as_deref(), None);
         assert_eq!(
