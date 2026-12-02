@@ -309,4 +309,6 @@ et Noto Sans Mono dans `assets/` sont sous SIL Open Font License 1.1.
 
 <a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode avec DeepSeek V4.1 Flash 1017" height="28"></a>
 
-Un grand merci à [OpenCode](https://opencode.ai) avec le modèle **DeepSeek V4.1 Flash 1017**, qui a servi d'outil de développement local lors de la création de `git2pkg` (tandis que `git2pkg` lui-même fonctionne de manière 100 % déterministe et sans aucune dépendance à l'IA).
+`git2pkg` a été écrit avec l’aide de l’outil d’IA [OpenCode](https://opencode.ai) et du modèle **DeepSeek V4.1 Flash 1017**. Il a tourné en local sur l’ordinateur du développeur et a aidé à écrire le code et les tests.
+
+Le programme fini ne contient pas d’IA : `git2pkg` travaille avec des règles fixes et donne toujours le même résultat pour la même entrée.
