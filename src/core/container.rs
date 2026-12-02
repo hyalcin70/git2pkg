@@ -3560,7 +3560,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             strategy_attempt += 1;
             heal_round = 1;
             allowed_rounds = INITIAL_HEAL_ROUNDS;
-            config.skip_deps = false;
+            // Same rule as every other switch site: only the system-libraries
+            // strategy works without the bundled deps.
+            config.skip_deps = next == BuildStrategy::SystemLibsOnly;
             forced_strategy = Some(next);
             continue 'attempt;
         }
