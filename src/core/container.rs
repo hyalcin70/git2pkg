@@ -4334,10 +4334,13 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
         DistroFamily::Fedora => {
             // `@development-tools` in newer Fedora versions no longer includes a C++
             // compiler; CMake projects absolutely need it.
-            "dnf install -y @development-tools gcc gcc-c++ make git pkgconf-pkg-config python3-pip cmake meson ninja-build rpm-build rpmdevtools dnf-plugins-core"
+            "dnf install -y @development-tools gcc gcc-c++ make git pkgconf-pkg-config python3-pip cmake meson ninja-build rpm-build rpmdevtools dnf-plugins-core findutils"
         }
         DistroFamily::Suse => {
-            "zypper --non-interactive install git pkgconf-pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build"
+            // findutils is missing in the minimal image and in the optional
+            // builder images; nearly every healing step searches files with
+            // `find` and silently found nothing without it.
+            "zypper --non-interactive install git pkgconf-pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils"
         }
         DistroFamily::Unknown => "true",
     };
@@ -5848,6 +5851,15 @@ fn build_script_full(
     // the dependency build ("No usable m4 in $PATH"), so the tools are ensured
     // up front. Checked at runtime: a project without a superbuild installs
     // nothing extra.
+    // Nearly every healing step searches files with `find`. The minimal image
+    // and the optional builder images do not always ship findutils, and then
+    // those steps silently found nothing (a missing config was never healed).
+    let findutils = install_packages_command(&target.family, &["findutils".to_string()]);
+    if !findutils.is_empty() {
+        lines.push(format!(
+            "command -v find >/dev/null 2>&1 || {{ {findutils} || true; }}"
+        ));
+    }
     let autotools = install_packages_command(
         &target.family,
         &[
