@@ -514,6 +514,13 @@ for them.
    correct them as soon as evidence contradicts them. A quick check is always
    cheaper than a wrong answer.
 
+8. **English-only repository.** Every file is written in English: code comments,
+   doc comments, generated shell snippets, scripts, packaging files, CI
+   configuration and release notes. The only exceptions are the five
+   `README*.md` files (their translations) and `src/gui/i18n.rs`, which *is* the
+   five-language UI catalog. Build logs, diagnostics and test function names are
+   English as well. A German string in a log line or a CLI message is a bug.
+
 Additional practical rules:
 
 - The main GUI is `src/gui/app.rs`; never look for or create `src/ui.rs` as the
