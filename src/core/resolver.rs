@@ -4394,7 +4394,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             );
         }
 
-        // Recorded from FreeCAD: its own helper prints "Failed to find XercesC"
+        // Recorded from a project whose own helper prints "Failed to find XercesC"
         // instead of CMake's "Could NOT find".
         let deps = analyze_output(
             "CMake Error at /usr/share/cmake/Modules/FindPackageHandleStandardArgs.cmake:290:\n  \

@@ -6853,8 +6853,8 @@ mod tests {
 
     #[test]
     fn the_project_switch_is_kept_while_the_bundled_tree_is_used() {
-        // Mit gebündeltem deps/-Baum bleiben die statischen Schalter des
-        // Projekts: der Baum liefert die statischen Bibliotheken.
+        // With the bundled deps tree the project's static switches stay: that
+        // tree delivers the static libraries.
         let current = vec!["-DEXAMPLE_STATIC=1".to_string()];
         let output =
             "get_property could not find TARGET GLEW::glew_s.  Perhaps it has not yet been created.";
@@ -7032,7 +7032,7 @@ mod tests {
         cfg.skip_deps = true;
         let script = build_script(&cfg, &BuildSystem::CMake, &[]);
         assert!(script.contains("export G2P_USE_DEPS_PREFIX=0"), "{script}");
-        // /usr/local muss mit, sonst scheitern Finder mit NO_DEFAULT_PATH.
+        // /usr/local has to stay: finders with NO_DEFAULT_PATH fail without it.
         assert!(script.contains("/usr;/usr/local"), "{script}");
         assert!(script.contains("G2P_USE_DEPS_PREFIX:-1"), "{script}");
 
