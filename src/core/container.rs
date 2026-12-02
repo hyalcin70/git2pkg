@@ -342,6 +342,25 @@ fn static_switch_is_on(flag: &str) -> bool {
 ///
 /// A config that only knows shared libraries cannot satisfy a static build: the
 /// project then trips over a missing `*::*_s` or `*::*-static` target.
+/// Does a CMake config offer a shared variant?
+fn config_has_shared_variant(
+    container: &BuildContainer,
+    config: &str,
+    tx: &Sender<BuildEvent>,
+) -> bool {
+    let Some(dir) = std::path::Path::new(config).parent() else {
+        return false;
+    };
+    let command = format!(
+        "grep -rlE 'SHARED IMPORTED|\\.so' {} 2>/dev/null",
+        shell_quote(&dir.display().to_string())
+    );
+    container
+        .exec(&command, tx)
+        .map(|output| first_output_line(&output).is_some())
+        .unwrap_or(false)
+}
+
 fn config_has_static_variant(
     container: &BuildContainer,
     config: &str,
@@ -3334,6 +3353,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             // own CMakeLists. When the distribution ships a config for X, point
             // the project at it right away. A project-owned finder otherwise
             // fails on "(missing: X_DIR)" although everything is installed.
+            let bundled_disabled = config.skip_deps;
             for name in crate::core::detector::declared_cmake_modules(&src) {
                 let Some(safe) = sanitized_cmake_name(&name) else {
                     continue;
@@ -3347,19 +3367,24 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 let Some(dir) = std::path::Path::new(&config).parent() else {
                     continue;
                 };
-                // A static build must not be pointed at a config that only knows
-                // shared libraries: the project would look for a static target that
-                // does not exist. Leaving the config out lets CMake fall back to the
-                // static overlay.
+                // A config must match the linkage of this build. A static build
+                // needs a static variant (the project asks for targets such as
+                // GLEW::glew_s); a system-libraries build needs a shared one, otherwise
+                // the project runs ldd on a bundled static archive. Leaving the config
+                // out lets CMake pick one that fits.
                 let static_build = cmake_flags.iter().any(|flag| static_switch_is_on(flag));
-                let system_config = config.starts_with("/usr") && !config.starts_with("/usr/local");
-                if static_build
-                    && system_config
-                    && !config_has_static_variant(&container, &config, tx)
-                {
+                let wants_shared = bundled_disabled;
+                let fits = if wants_shared {
+                    config_has_shared_variant(&container, &config, tx)
+                } else {
+                    !static_build || config_has_static_variant(&container, &config, tx)
+                };
+                if !fits {
                     let _ = tx.send(BuildEvent::Log(format!(
-                        "[cmake] {} config {} offers no static variant in a static build - not using it",
-                        safe, config
+                        "[cmake] {} config {} does not fit a {} build - not using it",
+                        safe,
+                        config,
+                        if wants_shared { "shared" } else { "static" }
                     )));
                     continue;
                 }
