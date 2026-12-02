@@ -3479,38 +3479,6 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             push_unique_string(&mut cmake_flags, flag);
         }
 
-        // CMake often names alternative -D flags in the error text or needs
-        // policy/eigen compatibility flags. This applies only to the next attempt
-        // of the same strategy, never to later runs.
-        let discovered_flags = cmake_retry_flags(&last_output, &cmake_flags);
-        if !discovered_flags.is_empty() {
-            let _ = tx.send(BuildEvent::Log(format!(
-                "[cmake] retry flags taken from the error message: {}",
-                discovered_flags.join(" ")
-            )));
-            for flag in discovered_flags {
-                push_unique_string(&mut cmake_flags, flag);
-            }
-            heal_round += 1;
-            if heal_round > allowed_rounds {
-                let Some(next) =
-                    next_unvisited_strategy(effective_strategy, has_deps, &visited_strategies)
-                else {
-                    break;
-                };
-                strategy_attempt += 1;
-                heal_round = 1;
-                allowed_rounds = INITIAL_HEAL_ROUNDS;
-                config.skip_deps = next == BuildStrategy::SystemLibsOnly;
-                forced_strategy = Some(next);
-                let _ = tx.send(BuildEvent::Log(format!(
-                    "[strategy] {} (self-healing rounds exhausted)",
-                    next.label()
-                )));
-            }
-            continue;
-        }
-
         // A finder that insists on <Name>_DIR although the library ships a
         // config: point it at that directory. Generic shape, no library names:
         // "Could NOT find TBB (missing: TBB_DIR)" with /usr/lib64/cmake/TBB.
@@ -3540,6 +3508,38 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 allowed_rounds = INITIAL_HEAL_ROUNDS;
                 config.skip_deps = next == BuildStrategy::SystemLibsOnly;
                 forced_strategy = Some(next);
+            }
+            continue;
+        }
+
+        // CMake often names alternative -D flags in the error text or needs
+        // policy/eigen compatibility flags. This applies only to the next attempt
+        // of the same strategy, never to later runs.
+        let discovered_flags = cmake_retry_flags(&last_output, &cmake_flags);
+        if !discovered_flags.is_empty() {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] retry flags taken from the error message: {}",
+                discovered_flags.join(" ")
+            )));
+            for flag in discovered_flags {
+                push_unique_string(&mut cmake_flags, flag);
+            }
+            heal_round += 1;
+            if heal_round > allowed_rounds {
+                let Some(next) =
+                    next_unvisited_strategy(effective_strategy, has_deps, &visited_strategies)
+                else {
+                    break;
+                };
+                strategy_attempt += 1;
+                heal_round = 1;
+                allowed_rounds = INITIAL_HEAL_ROUNDS;
+                config.skip_deps = next == BuildStrategy::SystemLibsOnly;
+                forced_strategy = Some(next);
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[strategy] {} (self-healing rounds exhausted)",
+                    next.label()
+                )));
             }
             continue;
         }
