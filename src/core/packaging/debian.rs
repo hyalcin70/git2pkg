@@ -4,16 +4,61 @@ use super::{line_echo, metadata_line, PackageContext};
 
 /// Appends a dependency entry to `$depends` without a duplicate.
 ///
-/// Entries are joined with `", "`, so the check must know both forms:
-/// `",x,"` (first entry) and `", x,"` (all following). Checking only the
-/// first doubles every entry from the second on - exactly how `libgcc-s1`
-/// ended up twice in the `Depends` field of a real package, because `libc6`
-/// always comes first and `libgcc-s1` second.
-const ADD_DEP: &str = r#"add_dep() {
-  case ",$depends," in
-    *",$1,"*|*", $1,"*) ;;
-    *) depends="${depends:+$depends, }$1" ;;
+/// Entries are joined with `", "`. Two things have to be handled:
+///
+/// * the same entry can appear twice - `",x,"` (first entry) and `", x,"` (all
+///   following). Checking only the first doubles every entry from the second
+///   on, exactly how `libgcc-s1` ended up twice in the `Depends` field of a
+///   real package because `libc6` always comes first.
+/// * `dpkg-shlibdeps` runs once per ELF file, so the same package can arrive
+///   with different version floors (`libc6 (>= 2.38)`, `libc6 (>= 2.14)`,
+///   `libc6 (>= 2.39)`). Only the highest floor is kept.
+const ADD_DEP: &str = r#"version_of() {
+  local value
+  case "$1" in
+    *'>= '*) value="${1##*>= }"; printf '%s' "${value%)*}" ;;
+    *) printf '' ;;
   esac
+}
+version_newer() {
+  local greatest
+  [ -z "$1" ] && return 1
+  [ -z "$2" ] && return 0
+  if command -v dpkg >/dev/null 2>&1; then
+    dpkg --compare-versions "$1" gt "$2"
+    return $?
+  fi
+  greatest=$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)
+  [ "$greatest" = "$1" ] && [ "$1" != "$2" ]
+}
+add_dep() {
+  local entry name kept placed saved_ifs item other
+  entry="$1"
+  name="${entry%% *}"
+  name="${name%%(*}"
+  kept=""
+  placed=0
+  saved_ifs="$IFS"
+  IFS=','
+  for item in $depends; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    [ -z "$item" ] && continue
+    other="${item%% *}"
+    other="${other%%(*}"
+    if [ "$other" = "$name" ]; then
+      if version_newer "$(version_of "$entry")" "$(version_of "$item")"; then
+        item="$entry"
+      fi
+      placed=1
+    fi
+    kept="${kept:+$kept, }$item"
+  done
+  IFS="$saved_ifs"
+  if [ "$placed" = 0 ]; then
+    kept="${kept:+$kept, }$entry"
+  fi
+  depends="$kept"
 }"#;
 
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
@@ -392,6 +437,55 @@ mod tests {
             "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
             "{program}"
         );
+    }
+
+    /// `dpkg-shlibdeps` runs once per ELF file, so the same library arrives
+    /// with several version floors. Only the highest may remain, and it keeps
+    /// the position of the first entry.
+    #[test]
+    fn shlibdeps_version_floors_are_merged_to_the_highest() {
+        let entries = [
+            "libc6 (>= 2.38)",
+            "libgcc-s1 (>= 4.2)",
+            "libc6 (>= 2.14)",
+            "libc6 (>= 2.39)",
+        ];
+        let quoted: Vec<String> = entries.iter().map(|entry| format!("'{}'", entry)).collect();
+        let program = format!(
+            "depends=\"\"\n{}\nfor entry in {}; do add_dep \"$entry\"; done\nprintf '%s' \"$depends\"",
+            super::ADD_DEP,
+            quoted.join(" ")
+        );
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&program)
+            .output()
+            .expect("bash");
+        assert!(out.status.success(), "{program}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
+            "{program}"
+        );
+    }
+
+    /// The caller sets `IFS=,` around its own loop and restores it afterwards.
+    /// A helper that leaves its own `IFS` behind breaks the next command that
+    /// relies on word splitting - in a real build that made `dpkg-shlibdeps`
+    /// receive one concatenated `-l` argument.
+    #[test]
+    fn add_dep_keeps_the_callers_ifs() {
+        let program = format!(
+            "depends=\"\"\n{}\nbefore=\"$IFS\"\nadd_dep 'libc6 (>= 2.39)'\n[ \"$IFS\" = \"$before\" ] && printf 'ifs-ok'",
+            super::ADD_DEP
+        );
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&program)
+            .output()
+            .expect("bash");
+        assert!(out.status.success(), "{program}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ifs-ok", "{program}");
     }
 
     /// The generated packaging must use the same function, otherwise the test
