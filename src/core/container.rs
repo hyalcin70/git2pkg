@@ -269,7 +269,7 @@ fn push_unique_string(list: &mut Vec<String>, value: String) {
 }
 
 /// All CMake flags that a configure error suggests for the next attempt.
-fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
+fn cmake_retry_flags(output: &str, current: &[String], relax_static: bool) -> Vec<String> {
     let mut flags: Vec<String> = Vec::new();
     for flag in cmake_alternative_flags(output) {
         push_unique_string(&mut flags, flag);
@@ -312,7 +312,7 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
     // project ask for static libraries that this distribution does not ship.
     // The value is flipped to 0 - the switch itself stays, so the retry is a
     // configuration change, not a rewrite of the project.
-    if !static_modules.is_empty() {
+    if relax_static && !static_modules.is_empty() {
         for flag in relaxed_static_flags(current) {
             push_unique_string(&mut flags, flag);
         }
@@ -3666,7 +3666,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // CMake often names alternative -D flags in the error text or needs
         // policy/eigen compatibility flags. This applies only to the next attempt
         // of the same strategy, never to later runs.
-        let discovered_flags = cmake_retry_flags(&last_output, &cmake_flags);
+        let discovered_flags = cmake_retry_flags(&last_output, &cmake_flags, config.skip_deps);
         if !discovered_flags.is_empty() {
             let _ = tx.send(BuildEvent::Log(format!(
                 "[cmake] retry flags taken from the error message: {}",
@@ -6686,9 +6686,28 @@ mod tests {
             vec!["-DEXAMPLE_STATIC=0".to_string()]
         );
         let output = "get_property could not find TARGET GLEW::glew_s.  Perhaps it has not yet been created.";
-        let flags = cmake_retry_flags(output, &current);
+        let flags = cmake_retry_flags(output, &current, true);
         assert!(
             flags.contains(&"-DEXAMPLE_STATIC=0".to_string()),
+            "{flags:?}"
+        );
+    }
+
+    #[test]
+    fn the_project_switch_is_kept_while_the_bundled_tree_is_used() {
+        // Mit gebündeltem deps/-Baum bleiben die statischen Schalter des
+        // Projekts: der Baum liefert die statischen Bibliotheken.
+        let current = vec!["-DEXAMPLE_STATIC=1".to_string()];
+        let output =
+            "get_property could not find TARGET GLEW::glew_s.  Perhaps it has not yet been created.";
+        let flags = cmake_retry_flags(output, &current, false);
+        assert!(
+            !flags.iter().any(|flag| flag.contains("EXAMPLE_STATIC=0")),
+            "{flags:?}"
+        );
+        // Die bibliotheksbezogene Variante bleibt erlaubt.
+        assert!(
+            flags.contains(&"-DGLEW_USE_STATIC_LIBS=OFF".to_string()),
             "{flags:?}"
         );
     }
@@ -6701,7 +6720,7 @@ mod tests {
                       (get_property):\n  get_property could not find TARGET GLEW::glew_s.  \
                       Perhaps it has not yet been created.\n";
         assert_eq!(static_variant_modules(output), vec!["GLEW".to_string()]);
-        let flags = cmake_retry_flags(output, &[]);
+        let flags = cmake_retry_flags(output, &[], true);
         assert!(
             flags.contains(&"-DGLEW_USE_STATIC_LIBS=OFF".to_string()),
             "{flags:?}"
@@ -9428,18 +9447,18 @@ mod tests {
     #[test]
     fn cmake_retry_flags_from_error_text_and_policy() {
         let output = "CMake Error: Missing backend, or pass -DFOO_BAR=ON\nmirrors: set -DUSE_SYSTEM_FOO=ON\nCompatibility with CMake < 3.5 has been removed.\n";
-        let flags = cmake_retry_flags(output, &[]);
+        let flags = cmake_retry_flags(output, &[], true);
         assert!(flags.contains(&"-DFOO_BAR=ON".to_string()));
         assert!(flags.contains(&"-DUSE_SYSTEM_FOO=ON".to_string()));
         assert!(flags.contains(&"-DCMAKE_POLICY_VERSION_MINIMUM=3.5".to_string()));
         assert!(!flags
             .iter()
             .any(|flag| flag.to_ascii_lowercase().contains("eigen")));
-        let again = cmake_retry_flags(output, &flags);
+        let again = cmake_retry_flags(output, &flags, true);
         assert!(again.is_empty());
 
         let dso = "libwx_gtk3u_core-3.1.a(utilsx11.cpp.o): undefined reference to symbol 'XGetWindowAttributes'\n/lib/x86_64-linux-gnu/libX11.so.6: error adding symbols: DSO missing from command line\n";
-        let linker_flags = cmake_retry_flags(dso, &[]);
+        let linker_flags = cmake_retry_flags(dso, &[], true);
         assert!(
             linker_flags
                 .iter()
