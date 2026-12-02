@@ -43,28 +43,66 @@ pub fn explain_learning() {
     }
 }
 
-/// Writes each line to the run log as long as the workspace is known.
-/// Before that it is buffered so the first messages are not lost.
-fn record_line(log: &mut Option<std::fs::File>, pending: &mut Vec<String>, line: &str) {
-    match log {
-        Some(file) => {
-            let _ = writeln!(file, "{line}");
-        }
-        None => {
-            if pending.len() < 5000 {
-                pending.push(line.to_string());
-            }
-        }
-    }
+/// Writes the run to `builds/<id>/build.log` once the workspace is known.
+///
+/// A failure is reported once on stderr instead of silently truncating the
+/// log: beta testers send this file in bug reports.
+#[derive(Default)]
+struct BuildLog {
+    file: Option<std::fs::File>,
+    pending: Vec<String>,
+    warned: bool,
 }
 
-/// Opens `builds/<id>/build.log` and writes the buffered lines into it.
-fn open_build_log(path: &Path, pending: &mut Vec<String>) -> Option<std::fs::File> {
-    let mut file = std::fs::File::create(path.join("build.log")).ok()?;
-    for line in pending.drain(..) {
-        let _ = writeln!(file, "{line}");
+impl BuildLog {
+    /// Maximum number of lines buffered before the workspace exists.
+    const MAX_PENDING: usize = 5000;
+
+    fn push(&mut self, line: &str) {
+        if let Some(file) = self.file.as_mut() {
+            if let Err(error) = writeln!(file, "{line}") {
+                self.warn(format_args!("cannot write the build log: {error}"));
+            }
+            return;
+        }
+        if self.pending.len() < Self::MAX_PENDING {
+            self.pending.push(line.to_string());
+        } else {
+            self.warn(format_args!(
+                "build log buffer is full, further lines are dropped until the workspace exists"
+            ));
+        }
     }
-    Some(file)
+
+    /// Opens `builds/<id>/build.log` and writes the buffered lines into it.
+    fn attach(&mut self, path: &Path) {
+        let target = path.join("build.log");
+        let mut file = match std::fs::File::create(&target) {
+            Ok(file) => file,
+            Err(error) => {
+                self.warn(format_args!(
+                    "cannot create {}: {error}; the run is not logged to a file",
+                    target.display()
+                ));
+                return;
+            }
+        };
+        let pending = std::mem::take(&mut self.pending);
+        for line in pending {
+            if let Err(error) = writeln!(file, "{line}") {
+                self.warn(format_args!("cannot write the build log: {error}"));
+                break;
+            }
+        }
+        self.file = Some(file);
+    }
+
+    fn warn(&mut self, message: std::fmt::Arguments<'_>) {
+        if !self.warned {
+            self.warned = true;
+            say_err(&format!("[warn] {message}"));
+        }
+    }
 }
 
 pub fn run_cli(url: &str) {
@@ -78,7 +116,9 @@ pub fn run_cli(url: &str) {
         std::process::exit(2);
     }
     let _ = MappingStore::load();
-    let language = Language::detect();
+    // Build logs are English technical diagnostics for bug reports, whatever
+    // the desktop language is. The GUI keeps `Language::detect()`.
+    let language = Language::En;
     let texts = Texts::new(language);
 
     // `--target=family` or `--target=family:tag` (e.g. `ubuntu:24.04`).
@@ -147,7 +187,15 @@ pub fn run_cli(url: &str) {
         drop_cmake_config: None,
         jobs: None,
         distro: detect_distro(),
-        engine: detect_engine(),
+        engine: match detect_engine() {
+            Some(engine) => engine,
+            None => {
+                say_err(
+                    "git2pkg: no container engine found. Install podman or docker and try again.",
+                );
+                std::process::exit(2);
+            }
+        },
         output_dir: default_output_dir(),
         language,
         strategy: crate::core::container::BuildStrategy::Default,
@@ -170,51 +218,51 @@ pub fn run_cli(url: &str) {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || run_build(config, tx));
 
-    let mut build_log: Option<std::fs::File> = None;
-    let mut pending: Vec<String> = vec![header];
+    let mut build_log = BuildLog::default();
+    build_log.push(&header);
     for event in rx {
         match event {
             BuildEvent::Step(step) => {
                 let line = format!("==> {step}");
                 say(&line);
-                record_line(&mut build_log, &mut pending, &line);
+                build_log.push(&line);
             }
             BuildEvent::Log(line) => {
                 say(&line);
-                record_line(&mut build_log, &mut pending, &line);
+                build_log.push(&line);
             }
             BuildEvent::Finished(outcome) => {
                 let done = texts.cli_done();
                 say(done);
-                record_line(&mut build_log, &mut pending, done);
+                build_log.push(done);
                 for artifact in &outcome.artifacts {
                     let line = format!("    {}", artifact.to_string_lossy());
                     say(&line);
-                    record_line(&mut build_log, &mut pending, &line);
+                    build_log.push(&line);
                 }
                 let install = texts.cli_install(&outcome.install_command);
                 say(&install);
-                record_line(&mut build_log, &mut pending, &install);
+                build_log.push(&install);
                 return;
             }
             BuildEvent::Failed(error) => {
                 let line = texts.cli_failed(&error);
                 say_err(&line);
-                record_line(&mut build_log, &mut pending, &line);
+                build_log.push(&line);
                 std::process::exit(1);
             }
             BuildEvent::ContainerStarted(id) => {
                 let line = format!("==> {id}");
                 say(&line);
-                record_line(&mut build_log, &mut pending, &line);
+                build_log.push(&line);
             }
             BuildEvent::Workspace(path) => {
-                build_log = open_build_log(&path, &mut pending);
+                build_log.attach(&path);
             }
             BuildEvent::Cancelled => {
                 let line = "[warn] build cancelled by the user.";
                 say_err(line);
-                record_line(&mut build_log, &mut pending, line);
+                build_log.push(line);
                 std::process::exit(130);
             }
         }
@@ -223,7 +271,7 @@ pub fn run_cli(url: &str) {
     // Without this branch that would be a silent success with status 0.
     let line = "[err] build thread ended unexpectedly without a result";
     say_err(line);
-    record_line(&mut build_log, &mut pending, line);
+    build_log.push(line);
     std::process::exit(1);
 }
 
@@ -243,11 +291,14 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
-        let mut pending = vec!["first line".to_string(), "second line".to_string()];
-        let file = open_build_log(&dir, &mut pending);
-        assert!(file.is_some());
-        drop(file);
-        assert!(pending.is_empty());
+        let mut log = BuildLog::default();
+        log.push("first line");
+        log.push("second line");
+        assert!(log.file.is_none());
+        assert_eq!(log.pending.len(), 2);
+        log.attach(&dir);
+        assert!(log.pending.is_empty());
+        drop(log);
         assert_eq!(
             std::fs::read_to_string(dir.join("build.log")).unwrap(),
             "first line\nsecond line\n"

@@ -810,8 +810,13 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
         if cache.exists() {
             remove_build_dir_recursively(cache)?;
         }
-        fs::create_dir_all(cache.parent().unwrap_or_else(|| Path::new("/")))
-            .map_err(|error| error.to_string())?;
+        let Some(parent) = cache.parent() else {
+            return Err(format!(
+                "repository cache '{}' has no parent directory",
+                cache.display()
+            ));
+        };
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         let cloned = run_streamed(
             "git",
             &[
@@ -1400,16 +1405,18 @@ pub fn container_engine_installed(engine: &ContainerEngine) -> bool {
     engine_is_available(engine.binary())
 }
 
-pub fn detect_engine() -> ContainerEngine {
+/// The container engine to use, or `None` when neither Podman nor Docker is
+/// installed. Callers must not report a default engine that is not there.
+pub fn detect_engine() -> Option<ContainerEngine> {
     for (name, engine) in [
         ("podman", ContainerEngine::Podman),
         ("docker", ContainerEngine::Docker),
     ] {
         if engine_is_available(name) {
-            return engine;
+            return Some(engine);
         }
     }
-    ContainerEngine::Docker
+    None
 }
 
 #[derive(Debug, Clone)]
@@ -6870,7 +6877,7 @@ mod tests {
             !flags.iter().any(|flag| flag.contains("EXAMPLE_STATIC=0")),
             "{flags:?}"
         );
-        // Die bibliotheksbezogene Variante bleibt erlaubt.
+        // The library-level switch is still allowed.
         assert!(
             flags.contains(&"-DGLEW_USE_STATIC_LIBS=OFF".to_string()),
             "{flags:?}"
@@ -6988,7 +6995,7 @@ mod tests {
             missing_var_prefixes(output),
             vec![("DBUS".to_string(), true), ("DBUS".to_string(), false)]
         );
-        // Nur Include-Variablen.
+        // Include variables only.
         let only_headers = "-- Could NOT find GLEW (missing: GLEW_INCLUDE_DIR)\n";
         assert_eq!(
             missing_var_prefixes(only_headers),

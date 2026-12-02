@@ -866,6 +866,11 @@ struct LearnedFile {
 /// `learned_mappings.json`, not prose. Translating them would make the filter
 /// stop matching existing files, so obsolete markers would never be dropped.
 /// `BuildStrategy::label()` returns the English canonical names for new data.
+/// Strategy labels that older builds wrote into `learned_mappings.json`.
+///
+/// The strings are stored data, not user-facing text: they keep their original
+/// spelling so existing files are recognised. New profiles store the English
+/// `BuildStrategy::label()`.
 fn is_obsolete_incomplete_strategy(strategy: &str) -> bool {
     matches!(
         strategy,

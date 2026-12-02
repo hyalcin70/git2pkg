@@ -48,12 +48,13 @@ impl EngineMode {
         }
     }
 
-    /// `Auto` prefers Podman if both engines are installed.
-    fn resolve(self) -> ContainerEngine {
+    /// `Auto` prefers Podman if both engines are installed. `None` means no
+    /// engine is installed at all.
+    fn resolve(self) -> Option<ContainerEngine> {
         match self {
             EngineMode::Auto => detect_engine(),
-            EngineMode::Podman => ContainerEngine::Podman,
-            EngineMode::Docker => ContainerEngine::Docker,
+            EngineMode::Podman => Some(ContainerEngine::Podman),
+            EngineMode::Docker => Some(ContainerEngine::Docker),
         }
     }
 }
@@ -327,9 +328,18 @@ impl Git2PkgApp {
         // A saved release also determines the family; otherwise the
         // GUI shows the host again after a restart and the install dialog
         // offers the wrong package manager.
-        let target_distro = crate::core::distro::parse_target(target_image.trim())
-            .map(|(distro, _)| distro)
-            .unwrap_or(TargetDistro::Auto);
+        let saved_target = target_image.trim();
+        let target_distro = match crate::core::distro::parse_target(saved_target) {
+            Some((distro, _)) => distro,
+            None => {
+                // Do not switch to the host silently: a value that no longer
+                // parses would build for a distribution the user never chose.
+                eprintln!(
+                    "[warn] saved target '{saved_target}' is not valid - using the host distribution"
+                );
+                TargetDistro::Auto
+            }
+        };
         Self {
             url: String::new(),
             target: TargetFormat::NativePackage,
@@ -342,7 +352,9 @@ impl Git2PkgApp {
             theme_applied: false,
             last_theme_check: Instant::now(),
             engine_mode: EngineMode::Auto,
-            engine: detect_engine(),
+            // Only a label until an engine exists: `engine_available` and the
+            // disabled start button guard every build.
+            engine: detect_engine().unwrap_or(ContainerEngine::Docker),
             engine_available: container_engine_available(),
             distro: detect_distro(),
             log: String::new(),
@@ -973,7 +985,10 @@ impl eframe::App for Git2PkgApp {
                                     .selectable_value(&mut self.engine_mode, option, option.label())
                                     .clicked()
                                 {
-                                    self.engine = self.engine_mode.resolve();
+                                    self.engine = self
+                                        .engine_mode
+                                        .resolve()
+                                        .unwrap_or(ContainerEngine::Docker);
                                     self.engine_available =
                                         container_engine_installed(&self.engine);
                                 }
