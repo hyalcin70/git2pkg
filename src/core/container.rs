@@ -4122,8 +4122,10 @@ fn cmake_prefix_flag_function() -> String {
 g2p_cmake_prefix_flag() {
   # A system-libraries build must not use the bundled superbuild: that prefix
   # contains the static libraries of the deps/ build, and mixing them into a
-  # shared build breaks (get_prerequisites on a .a file).
-  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then return 0; fi
+  # shared build breaks (get_prerequisites on a .a file). The value is passed
+  # explicitly, because CMake keeps a cached CMAKE_PREFIX_PATH when the option
+  # is simply omitted.
+  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then printf '%s' "-DCMAKE_PREFIX_PATH=/usr"; return 0; fi
   local out=""
   local base
   local sub
