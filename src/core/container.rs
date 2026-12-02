@@ -2044,9 +2044,11 @@ fn find_cmake_config(
     let lower = safe.to_ascii_lowercase();
     // First the configs installed by the superbuild itself: otherwise a system
     // package (e.g. Boost 1.83) replaces the version against which the project
-    // was built (Boost 1.84 in the destdir).
+    // was built (Boost 1.84 in the destdir). A system-libraries attempt leaves
+    // the marker file behind, and then only system paths are searched - the
+    // bundled tree ships static libraries and must not be used there.
     let command = format!(
-        "find /work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
+        "if [ -f /work/.g2p_no_bundled ]; then roots='/usr /usr/local'; else roots='/work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local'; fi; find $roots -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
         safe, lower
     );
     container
@@ -5799,6 +5801,9 @@ fn build_script_full(
     // into a shared build (CMake's get_prerequisites fails on a .a file).
     if config.skip_deps {
         lines.push("export G2P_USE_DEPS_PREFIX=0".to_string());
+        lines.push("touch /work/.g2p_no_bundled".to_string());
+    } else {
+        lines.push("rm -f /work/.g2p_no_bundled".to_string());
     }
     // Upstream bootstrap projects (`x.py`, e.g. the Rust compiler) download their
     // stage0 toolchain and LLVM themselves. The files are checked only at runtime
