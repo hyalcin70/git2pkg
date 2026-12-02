@@ -297,8 +297,55 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
             push_unique_string(&mut flags, format!("-D{variable}={value}"));
         }
     }
+    // The project asked for the static variant of a library
+    // (`-D<Lib>_USE_STATIC_LIBS=ON`) while the distribution only ships the
+    // shared one. The library's CMake file then trips over its own missing
+    // target: "get_property could not find TARGET GLEW::glew_s". `<Lib>` is the
+    // library's documented switch, not a project-specific name.
+    for module in static_variant_modules(output) {
+        push_unique_string(&mut flags, format!("-D{module}_USE_STATIC_LIBS=OFF"));
+    }
     flags.retain(|flag| !current.contains(flag));
     flags
+}
+
+/// Libraries whose static CMake target the build looked for and did not find.
+///
+/// Only the `<Lib>::<name>_s` shape counts, and only with `could not find
+/// TARGET` in the same block - that is the signature of a static-only request
+/// against a shared-only distribution.
+fn static_variant_modules(output: &str) -> Vec<String> {
+    let mut modules: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains("could not find target") {
+            continue;
+        }
+        let Some(token) = line.split_whitespace().find(|part| part.contains("::")) else {
+            continue;
+        };
+        // The sentence usually continues: "TARGET GLEW::glew_s.  Perhaps ...".
+        let token = token.trim_matches(|c: char| c == '.' || c == ',' || c == ';');
+        let module = token.split("::").next().unwrap_or_default();
+        // CMake's own namespaces (`IMPORTED`, `Boost`) are not switches.
+        if module.is_empty()
+            || module.len() > 24
+            || !module
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            continue;
+        }
+        let target = token.split("::").nth(1).unwrap_or_default();
+        if !target.ends_with("_s") {
+            continue;
+        }
+        let flag_module = module.to_string();
+        if !modules.contains(&flag_module) {
+            modules.push(flag_module);
+        }
+    }
+    modules
 }
 
 /// A learned recipe may force the direct fallback only for a project with
@@ -6157,6 +6204,23 @@ mod tests {
             Some("right".to_string())
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_static_target_switches_the_library_to_shared() {
+        // Aufgezeichnet aus dem Log eines Projekts mit -DSLIC3R_STATIC=1:
+        // openSUSE liefert von GLEW nur die gemeinsame Variante.
+        let output = "CMake Error at /usr/lib64/cmake/glew/CopyImportedTargetProperties.cmake:64 \
+                      (get_property):\n  get_property could not find TARGET GLEW::glew_s.  \
+                      Perhaps it has not yet been created.\n";
+        assert_eq!(static_variant_modules(output), vec!["GLEW".to_string()]);
+        let flags = cmake_retry_flags(output, &[]);
+        assert!(
+            flags.contains(&"-DGLEW_USE_STATIC_LIBS=OFF".to_string()),
+            "{flags:?}"
+        );
+        // Ohne den statischen Zielnamen entsteht kein Schalter.
+        assert!(static_variant_modules("get_property could not find TARGET Foo::foo").is_empty());
     }
 
     #[test]
