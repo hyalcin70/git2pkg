@@ -103,16 +103,28 @@ pub fn dlopen_optional_step() -> &'static str {
 provided_libs=$(find /work/out/usr/lib /work/out/usr/lib64 -maxdepth 2 \( -type f -o -type l \) -printf '%f\n' 2>/dev/null || true)
 if command -v strings >/dev/null 2>&1; then
   raw=/work/g2p_strings
+  needed=/work/g2p_needed
   : > "$raw"
+  : > "$needed"
   for dir in /work/out/usr/bin /work/out/usr/lib /work/out/usr/lib64 /work/out/usr/libexec; do
     [ -d "$dir" ] || continue
     find "$dir" -type f -print0 2>/dev/null | while IFS= read -r -d '' file; do
       magic=$(head -c 4 "$file" 2>/dev/null | od -An -tx1 | tr -d ' \n')
       [ "$magic" = "7f454c46" ] || continue
       strings -a -n 6 "$file" 2>/dev/null || true
+      # Sonames, die das Binary selbst linkt, erscheinen auch in `strings`.
+      # Ohne diese Liste wird aus `libc.so.6` eine Empfehlung fuer glibc.
+      if command -v readelf >/dev/null 2>&1; then
+        readelf -d "$file" 2>/dev/null | awk '/\(NEEDED\)/ { gsub(/[\[\]]/, "", $NF); print $NF }' >> "$needed" || true
+      fi
     done
   done > "$raw"
-  candidates=$(grep -E '^lib[A-Za-z0-9._+-]+\.so(\.[0-9]+)*$' "$raw" 2>/dev/null | sort -u | awk 'NR <= 40' || true)
+  # Nur echte Laufzeit-Sonames: eine Soname traegt ihre Version (`libfoo.so.1`).
+  # Der unversionierte Name (`libfoo.so`) gehoert zum Entwicklerpaket oder wird
+  # von fremden Paketen mitgeliefert - so wurde aus einem einzelnen String
+  # `Recommends: julia` fuer ein CAD-Programm. Zusaetzlich entfaellt alles, was
+  # das Paket ohnehin schon hart linkt.
+  candidates=$(grep -E '^lib[A-Za-z0-9._+-]+\.so\.[0-9]+(\.[0-9]+)*$' "$raw" 2>/dev/null | sort -u | grep -vxF -f "$needed" | awk 'NR <= 40' || true)
   manager=""
   if command -v pacman >/dev/null 2>&1; then manager=pacman
   elif command -v apt-get >/dev/null 2>&1; then manager=apt
@@ -818,6 +830,19 @@ mod tests {
         // Die Abfrage bleibt beim vorhandenen Muster: mehrere Treffer werden
         // ueber den kuerzesten Pfad aufgeloest.
         assert!(step.contains("apt-file search"), "{step}");
+    }
+
+    /// Ein unversionierter Name (`libfoo.so`) gehoert zum Entwicklerpaket oder
+    /// wird von fremden Paketen mitgeliefert: im Fedora-Repo ergab ein String
+    /// `libjulia.so` die Empfehlung `julia` fuer ein CAD-Programm. Nur
+    /// versionierte Sonames zaehlen, und was das Binary selbst linkt, ist nie
+    /// optional - sonst entsteht `Recommends: glibc`.
+    #[test]
+    fn dlopen_stufe_verlangt_versionierte_sonames_und_ignoriert_needed() {
+        let step = dlopen_optional_step();
+        assert!(step.contains(r"\.so\.[0-9]+"), "{step}");
+        assert!(step.contains("grep -vxF -f \"$needed\""), "{step}");
+        assert!(step.contains("readelf -d \"$file\""), "{step}");
     }
 
     /// `dpkg -S` und `apt-file` nennen fuer `libc.so.6` auch `libc6-i386` -
