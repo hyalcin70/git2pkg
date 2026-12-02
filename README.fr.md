@@ -22,6 +22,16 @@ conteneur.
 > [!WARNING]
 > **Statut alpha :** `git2pkg` est en cours de développement actif. Des changements incompatibles et des fonctionnalités incomplètes sont à prévoir. Testez dans des conteneurs jetables, conservez des sauvegardes et signalez les échecs avec le journal complet.
 
+## Captures d’écran
+
+<p align="center">
+  <img src="assets/screenshots/working-build-dark.png" alt="Compilation en cours : journal du conteneur en direct, système de compilation détecté et compilation" width="49%">
+  <img src="assets/screenshots/finished-package-light.png" alt="Paquet terminé avec son chemin de sortie et la commande d’installation native" width="49%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/multi-distro-target.png" alt="Choix d’une autre version cible" width="49%">
+</p>
+
 ## Périmètre pris en charge
 
 `git2pkg` est conçu pour les projets natifs Linux de bureau et en ligne de

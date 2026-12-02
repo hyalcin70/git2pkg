@@ -21,6 +21,16 @@ del compilador y el gestor de paquetes del contenedor.
 > [!WARNING]
 > **Estado alfa:** `git2pkg` está en desarrollo activo. Es previsible que haya cambios incompatibles y funciones incompletas. Pruebe en contenedores desechables, conserve copias de seguridad e informe de los fallos con el registro completo.
 
+## Capturas de pantalla
+
+<p align="center">
+  <img src="assets/screenshots/working-build-dark.png" alt="Una compilación en curso: registro en vivo del contenedor, sistema de compilación detectado y compilación" width="49%">
+  <img src="assets/screenshots/finished-package-light.png" alt="Paquete terminado con su ruta de salida y el comando de instalación nativo" width="49%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/multi-distro-target.png" alt="Selección de otra versión de destino" width="49%">
+</p>
+
 ## Alcance compatible
 
 `git2pkg` está pensado para proyectos nativos de escritorio y CLI en Linux. **No

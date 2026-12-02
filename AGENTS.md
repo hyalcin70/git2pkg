@@ -462,6 +462,12 @@ for them.
 - `assets/NotoSans-Regular.ttf`
 - `assets/NotoSansMono-Regular.ttf`
 
+### Screenshots (not protected)
+
+- `assets/screenshots/` — README views of the GUI in real use (920×680, English
+  file names). They show a running build, a finished package and the target
+  release selection. Regenerate them from a real build instead of editing them.
+
 ### User documentation
 
 - `README.md`, `README.de.md`, `README.tr.md`, `README.es.md`, `README.fr.md`

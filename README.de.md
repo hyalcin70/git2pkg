@@ -21,6 +21,16 @@ den Paketmanager im Container.
 > [!WARNING]
 > **Alpha-Status:** `git2pkg` befindet sich in aktiver Entwicklung. Mit Änderungen an Schnittstellen und unfertigen Funktionen ist zu rechnen. Bitte in Wegwerf-Containern testen, Backups behalten und Fehler mit dem vollständigen Log melden.
 
+## Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/working-build-dark.png" alt="Laufender Build: Live-Log aus dem Container, erkanntes Build-System und Kompilierung" width="49%">
+  <img src="assets/screenshots/finished-package-light.png" alt="Fertiges Paket mit Ausgabepfad und nativem Installationsbefehl" width="49%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/multi-distro-target.png" alt="Auswahl eines anderen Ziel-Release" width="49%">
+</p>
+
 ## Unterstützter Anwendungsbereich
 
 `git2pkg` ist für native Linux-Desktop- und CLI-Projekte gebaut. Es ist **kein

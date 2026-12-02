@@ -19,6 +19,16 @@ regular expressions over compiler output, and the container's package manager.
 > [!WARNING]
 > **Alpha status:** `git2pkg` is under active development. Expect breaking changes and incomplete features. Please test with disposable containers, keep backups, and report failures with the complete log.
 
+## Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/working-build-dark.png" alt="A running build: live container log, detected build system and compilation" width="49%">
+  <img src="assets/screenshots/finished-package-light.png" alt="A finished package with its output path and the native install command" width="49%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/multi-distro-target.png" alt="Choosing a different target release" width="49%">
+</p>
+
 ## Supported scope
 
 `git2pkg` is built for native Linux desktop and CLI projects. It is **not a

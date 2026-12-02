@@ -21,6 +21,16 @@ ile alınır.
 > [!WARNING]
 > **Alfa durumu:** `git2pkg` aktif geliştirme aşamasındadır. Uyumsuz değişiklikler ve tamamlanmamış özellikler beklenmelidir. Lütfen tek kullanımlık konteynerlerde test edin, yedeklerinizi saklayın ve hataları tam günlükle bildirin.
 
+## Ekran görüntüleri
+
+<p align="center">
+  <img src="assets/screenshots/working-build-dark.png" alt="Çalışan bir derleme: canlı konteyner günlüğü, algılanan derleme sistemi ve derleme" width="49%">
+  <img src="assets/screenshots/finished-package-light.png" alt="Hazır paket: çıktı yolu ve yerel kurulum komutu" width="49%">
+</p>
+<p align="center">
+  <img src="assets/screenshots/multi-distro-target.png" alt="Farklı bir hedef sürüm seçimi" width="49%">
+</p>
+
 ## Desteklenen kapsam
 
 `git2pkg` yerel Linux masaüstü ve CLI projeleri için tasarlanmıştır. **Evrensel
