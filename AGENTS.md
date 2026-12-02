@@ -78,8 +78,14 @@ the repository structure or the workflow changes.
   verified mapping: it switches to CMake config mode and sets `<Module>_DIR`
   when an installed config is found, without guessing package names. A
   `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
-  missing dependency; a finder installed by a package (OpenVDB ships one there)
-  is valid evidence for that package. `CMAKE_PREFIX_PATH` is assembled at
+  missing dependency; a finder installed by a package is valid evidence only
+  when it sits in a directory named after the module (OpenVDB installs
+  `.../cmake/OpenVDB/FindOpenVDB.cmake`). Module collections such as ECM also
+  ship finders for libraries they do not contain:
+  `/usr/share/ECM/find-modules/FindWayland.cmake` exists while the Wayland
+  client libraries are missing, so a finder alone proves nothing. CMake object
+  kinds (`TARGET`, `VARIABLE`, ...) are never dependency names.
+  `CMAKE_PREFIX_PATH` is assembled at
   configure time from existing superbuild prefixes only; a nonexistent path
   must never be passed to CMake. An install counts as successful when the
   package is in the package database afterwards, even if a post-transaction

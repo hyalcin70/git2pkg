@@ -2366,7 +2366,13 @@ pub fn last_build_error(output: &str) -> Option<String> {
 fn is_generic_tool_word(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "tool"
+        // CMake object kinds: "get_property could not find TARGET GLEW::glew_s"
+        // names no dependency, only a CMake target. The list below already
+        // covers "header", "target" and "tool".
+        "variable" | "property" | "directory" | "cache" | "source" | "component"
+            | "config" | "policy" | "generator" | "toolchain" | "interface"
+            | "imported" | "alias" | "range"
+            | "tool"
             | "tools"
             | "command"
             | "program"
@@ -2681,8 +2687,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         for caps in cmake_find_re.captures_iter(trimmed) {
             let name = &caps[1];
-            // `Could not find a package configuration file ...` yields `a`.
-            if name.eq_ignore_ascii_case("a") {
+            // `Could not find a package configuration file ...` yields `a`;
+            // CMake object kinds such as TARGET or VARIABLE are not modules.
+            if name.eq_ignore_ascii_case("a") || is_generic_tool_word(name) {
                 continue;
             }
             push_unique(&mut deps, MissingDep::CMakeModule(name.to_string()));
@@ -4241,6 +4248,18 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
                  libboost_filesystem.so.1.92.0 (shared, Boost_USE_STATIC_LIBS=ON)"
             ),
             FailureKind::BuildVariant
+        );
+        // Aufgezeichnet: CMake nennt hier ein Ziel, keine Abhaengigkeit.
+        let deps = analyze_output(
+            "CMake Error at CMakeLists.txt:352 (get_property):\n  \
+             get_property could not find TARGET GLEW::glew_s.  Perhaps it has \
+             not yet been created.",
+        );
+        assert!(
+            !deps
+                .iter()
+                .any(|dep| matches!(dep, MissingDep::CMakeModule(name) if name == "TARGET")),
+            "{deps:?}"
         );
         assert_eq!(classify_failure("something odd"), FailureKind::Unknown);
     }

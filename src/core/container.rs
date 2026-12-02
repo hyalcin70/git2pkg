@@ -1936,7 +1936,29 @@ fn find_cmake_finder_module(
         "find /usr /usr/local -maxdepth 6 -name 'Find{}.cmake' -print -quit 2>/dev/null",
         safe
     );
-    first_line(container.exec(&command, tx).ok()?)
+    let path = first_line(container.exec(&command, tx).ok()?)?;
+    finder_is_evidence(&path, safe).then_some(path)
+}
+
+/// A finder alone does not prove that the library is installed.
+///
+/// A finder shipped by the library's own package sits in a directory named
+/// after it (`/usr/share/cmake/OpenVDB/FindOpenVDB.cmake`). Module collections
+/// such as ECM or KDE also ship finders for libraries they do not contain:
+/// `/usr/share/ECM/find-modules/FindWayland.cmake` exists while the Wayland
+/// client libraries are missing, and the project then fails with
+/// "Could NOT find Wayland (missing: ...)". Only a directory named after the
+/// module counts as evidence.
+fn finder_is_evidence(path: &str, module: &str) -> bool {
+    let Some(parent) = std::path::Path::new(path)
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+    else {
+        return false;
+    };
+    let module = module.to_ascii_lowercase();
+    !module.is_empty() && parent.contains(&module)
 }
 
 /// Generically redirects a broken version finder to the installed CMake
@@ -5306,6 +5328,26 @@ fn build_script_full(
     } else {
         lines.push(base_dependencies(&target.family, system));
     }
+    // A bundled superbuild (`deps/`, `third_party/`) compiles third-party
+    // sources; many of them ship Autotools `configure` scripts, which need m4 -
+    // even when the project itself uses CMake. A missing m4 fails late inside
+    // the dependency build ("No usable m4 in $PATH"), so the tools are ensured
+    // up front. Checked at runtime: a project without a superbuild installs
+    // nothing extra.
+    let autotools = install_packages_command(
+        &target.family,
+        &[
+            "m4".to_string(),
+            "autoconf".to_string(),
+            "automake".to_string(),
+            "libtool".to_string(),
+        ],
+    );
+    if !autotools.is_empty() {
+        lines.push(format!(
+            "if [ -f /work/src/deps/CMakeLists.txt ] || [ -f /work/src/third_party/CMakeLists.txt ]; then\n  {autotools} || true\nfi"
+        ));
+    }
     // Upstream bootstrap projects (`x.py`, e.g. the Rust compiler) download their
     // stage0 toolchain and LLVM themselves. The files are checked only at runtime
     // so that normal Cargo projects install nothing extra.
@@ -5890,6 +5932,46 @@ mod tests {
             Some("right".to_string())
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_finder_alone_is_no_evidence() {
+        // Aufgezeichnet aus dem Log eines Superbuilds: ECM liefert das Find-
+        // Modul, die Wayland-Bibliotheken fehlen aber.
+        assert!(!finder_is_evidence(
+            "/usr/share/ECM/find-modules/FindWayland.cmake",
+            "Wayland"
+        ));
+        assert!(!finder_is_evidence(
+            "/usr/share/cmake/Modules/FindPNG.cmake",
+            "PNG"
+        ));
+        // Ein Finder, den das Bibliothekspaket selbst mitbringt, bleibt Beweis.
+        assert!(finder_is_evidence(
+            "/usr/share/cmake/OpenVDB/FindOpenVDB.cmake",
+            "OpenVDB"
+        ));
+        assert!(finder_is_evidence(
+            "/usr/local/cmake/wayland/FindWayland.cmake",
+            "Wayland"
+        ));
+    }
+
+    #[test]
+    fn superbuild_provisions_the_autotools_toolchain() {
+        // A deps/ superbuild compiles third-party sources whose `configure`
+        // needs m4 - even when the project itself uses CMake. The tools are
+        // installed only when the directory really exists.
+        let script = build_script(
+            &config(DistroFamily::Suse, TargetFormat::NativePackage),
+            &BuildSystem::CMake,
+            &[],
+        );
+        assert!(script.contains("/work/src/deps/CMakeLists.txt"), "{script}");
+        assert!(script.contains("third_party/CMakeLists.txt"), "{script}");
+        assert!(script.contains("m4"), "{script}");
+        assert!(script.contains("autoconf"), "{script}");
+        assert!(script.contains("zypper"), "{script}");
     }
 
     #[test]
