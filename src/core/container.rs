@@ -6665,29 +6665,29 @@ mod tests {
 
     #[test]
     fn a_missing_static_target_also_relaxes_the_project_switch() {
-        // -DSLIC3R_STATIC=1 stammt aus dem Buildskript des Projekts und wird
-        // beim Retry auf 0 gesetzt; der Schalter selbst bleibt erhalten.
+        // -DEXAMPLE_STATIC=1 comes from the project's build script; the retry
+        // flips it to 0 and keeps the switch itself.
         let current = vec![
-            "-DSLIC3R_STATIC=1".to_string(),
-            "-DSLIC3R_GTK=3".to_string(),
+            "-DEXAMPLE_STATIC=1".to_string(),
+            "-DEXAMPLE_GTK=3".to_string(),
             "-DFOO_STATIC=OFF".to_string(),
         ];
         assert_eq!(
             relaxed_static_flags(&current),
-            vec!["-DSLIC3R_STATIC=0".to_string()]
+            vec!["-DEXAMPLE_STATIC=0".to_string()]
         );
         let output = "get_property could not find TARGET GLEW::glew_s.  Perhaps it has not yet been created.";
         let flags = cmake_retry_flags(output, &current);
         assert!(
-            flags.contains(&"-DSLIC3R_STATIC=0".to_string()),
+            flags.contains(&"-DEXAMPLE_STATIC=0".to_string()),
             "{flags:?}"
         );
     }
 
     #[test]
     fn a_missing_static_target_switches_the_library_to_shared() {
-        // Aufgezeichnet aus dem Log eines Projekts mit -DSLIC3R_STATIC=1:
-        // openSUSE liefert von GLEW nur die gemeinsame Variante.
+        // Recorded from a project built with -DEXAMPLE_STATIC=1: the
+        // distribution ships only the shared GLEW variant.
         let output = "CMake Error at /usr/lib64/cmake/glew/CopyImportedTargetProperties.cmake:64 \
                       (get_property):\n  get_property could not find TARGET GLEW::glew_s.  \
                       Perhaps it has not yet been created.\n";
@@ -6697,7 +6697,7 @@ mod tests {
             flags.contains(&"-DGLEW_USE_STATIC_LIBS=OFF".to_string()),
             "{flags:?}"
         );
-        // Ohne den statischen Zielnamen entsteht kein Schalter.
+        // Without the static target name no switch is produced.
         assert!(static_variant_modules("get_property could not find TARGET Foo::foo").is_empty());
     }
 
@@ -6721,8 +6721,8 @@ mod tests {
 
     #[test]
     fn compatibility_packages_are_not_chosen_as_provider() {
-        // Aufgezeichnet: zypper nennt fuer pkgconfig(libpng) zuerst das
-        // Kompatibilitaetspaket.
+        // Recorded: zypper names the compatibility package first for
+        // pkgconfig(libpng).
         let candidates = vec![
             "libpng12-compat-devel".to_string(),
             "libpng16-devel".to_string(),
@@ -6736,11 +6736,11 @@ mod tests {
 
     #[test]
     fn pkg_config_evidence_needs_a_prefix_match() {
-        // Aufgezeichnet: xwaylandproto enthaelt "wayland" und galt dadurch als
-        // Beweis, obwohl die Wayland-Entwicklungspakete fehlten.
+        // Recorded: xwaylandproto contains "wayland" and therefore counted as
+        // proof although the Wayland development packages were missing.
         assert!(!pkg_config_matches("xwaylandproto", "Wayland"));
         assert!(pkg_config_matches("wayland-client", "Wayland"));
-        // Die Faelle, fuer die der Vergleich gedacht ist.
+        // The cases the comparison is meant for.
         assert!(pkg_config_matches("gtk+-3.0", "GTK3"));
         assert!(pkg_config_matches("libxml-2.0", "XML2"));
         assert!(!pkg_config_matches("", "Wayland"));
@@ -6748,8 +6748,8 @@ mod tests {
 
     #[test]
     fn package_names_from_the_manager_suggestion_are_used() {
-        // Aufgezeichnet aus zypper: der Name unterscheidet sich nur in der
-        // Gross-/Kleinschreibung, die Distribution kennt nur "Imath-devel".
+        // Recorded from zypper: the name differs only in case, and the
+        // distribution knows only "Imath-devel".
         assert_eq!(
             suggested_package_name("- Did you mean Imath-devel?").as_deref(),
             Some("Imath-devel")
@@ -6765,8 +6765,8 @@ mod tests {
 
     #[test]
     fn a_finder_alone_is_no_evidence() {
-        // Aufgezeichnet aus dem Log eines Superbuilds: ECM liefert das Find-
-        // Modul, die Wayland-Bibliotheken fehlen aber.
+        // Recorded from a superbuild: ECM ships the finder module while the
+        // Wayland libraries are missing.
         assert!(!finder_is_evidence(
             "/usr/share/ECM/find-modules/FindWayland.cmake",
             "Wayland"
@@ -6775,7 +6775,7 @@ mod tests {
             "/usr/share/cmake/Modules/FindPNG.cmake",
             "PNG"
         ));
-        // Ein Finder, den das Bibliothekspaket selbst mitbringt, bleibt Beweis.
+        // A finder shipped by the library package itself stays evidence.
         assert!(finder_is_evidence(
             "/usr/share/cmake/OpenVDB/FindOpenVDB.cmake",
             "OpenVDB"
@@ -6788,7 +6788,7 @@ mod tests {
 
     #[test]
     fn missing_variables_split_into_prefix_and_kind() {
-        // Aufgezeichnet: "Could NOT find DBus (missing: DBUS_INCLUDE_DIRS
+        // Recorded: "Could NOT find DBus (missing: DBUS_INCLUDE_DIRS
         // DBUS_LIBRARIES)".
         let output = "-- Could NOT find DBus (missing: DBUS_INCLUDE_DIRS DBUS_LIBRARIES)\n";
         assert_eq!(
@@ -6806,7 +6806,7 @@ mod tests {
 
     #[test]
     fn zypper_search_reads_the_name_column() {
-        // Aufgezeichnete Ausgabe von `zypper search opengl`.
+        // Recorded output of `zypper search opengl`.
         let text = "Refreshing service 'openSUSE'.\n\
                     Loading repository data...\n\
                     Reading installed packages...\n\
@@ -6819,7 +6819,7 @@ mod tests {
             parse_search_output("zypper", text, "opengl").as_deref(),
             Some("libQt5OpenGL-devel")
         );
-        // Nur Statuszeilen ergeben keinen Kandidaten.
+        // Status lines alone yield no candidate.
         assert_eq!(
             parse_search_output("zypper", "Loading repository data...\n", "loading"),
             None
@@ -6828,20 +6828,20 @@ mod tests {
 
     #[test]
     fn missing_dir_variables_name_a_module() {
-        // Aufgezeichnet: "Could NOT find TBB (missing: TBB_DIR)".
+        // Recorded: "Could NOT find TBB (missing: TBB_DIR)".
         assert_eq!(
             missing_dir_modules("-- Could NOT find TBB (missing: TBB_DIR)\n"),
             vec!["TBB".to_string()]
         );
-        // Nur _DIR zaehlt, Bibliotheken und Header nicht.
+        // Only _DIR counts, not libraries or headers.
         assert!(missing_dir_modules("-- Could NOT find PNG (missing: PNG_LIBRARY)").is_empty());
         assert!(missing_dir_modules("no missing marker here").is_empty());
     }
 
     #[test]
     fn system_libraries_do_not_use_the_bundled_prefix() {
-        // Der deps/-Baum enthaelt statische Bibliotheken; im Modus
-        // "System libraries only" darf er nicht im CMAKE_PREFIX_PATH landen.
+        // The deps/ tree ships static libraries; in "system libraries only"
+        // mode it must not end up in CMAKE_PREFIX_PATH.
         let mut cfg = config(DistroFamily::Suse, TargetFormat::NativePackage);
         cfg.skip_deps = true;
         let script = build_script(&cfg, &BuildSystem::CMake, &[]);
@@ -9345,7 +9345,7 @@ mod tests {
         assert!(language_specific_package(
             "librust-cargo-credential-libsecret-dev"
         ));
-        // Aufgezeichnet aus einer openSUSE-Suche nach dem CMake-Modul `OpenGL`.
+        // Recorded from an openSUSE search for the CMake module `OpenGL`.
         assert!(language_specific_package("python313-opengl"));
         assert!(language_specific_package("python314-opengl"));
         assert!(language_specific_package("qemu-ui-opengl"));

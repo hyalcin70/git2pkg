@@ -535,8 +535,8 @@ lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> exampl
 
     #[test]
     fn shared_libraries_in_usr_bin_are_not_programs() {
-        // Aufgezeichnet: ein Buildskript kopierte seine ffmpeg-Bibliotheken nach
-        // usr/bin, das Paket enthielt aber kein Programm.
+        // Recorded: a build script copied its ffmpeg libraries into usr/bin,
+        // yet the package contained no program.
         let listing = "\
 -rwxr-xr-x root/root  100 2026-12-02 09:20 usr/bin/libavcodec.so.61.3.100
 -rwxr-xr-x root/root  100 2026-12-02 09:20 usr/bin/libavutil.so.59
@@ -545,7 +545,7 @@ lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> exampl
         assert_eq!(listing_program_files(listing, "pkg"), 1);
         assert!(is_shared_library("usr/bin/libavcodec.so.61.3.100"));
         assert!(is_shared_library("usr/bin/libfoo.so"));
-        assert!(!is_shared_library("usr/bin/bambu-studio"));
+        assert!(!is_shared_library("usr/bin/example-app"));
         assert!(!is_shared_library("usr/bin/foo.so.backup"));
     }
 

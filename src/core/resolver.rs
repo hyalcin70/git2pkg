@@ -3240,8 +3240,8 @@ mod tests {
 
     #[test]
     fn header_terms_use_the_stem_without_a_path() {
-        // Aufgezeichnet: GL/glu.h und quadmath.h. Der Paketname folgt dem
-        // Stamm (glu-devel, libquadmath-devel), nicht dem Pfad.
+        // Recorded: GL/glu.h and quadmath.h. The package name follows the stem
+        // (glu-devel, libquadmath-devel), never the path.
         assert_eq!(MissingDep::Header("GL/glu.h".into()).search_term(), "glu");
         assert_eq!(
             MissingDep::Header("quadmath.h".into()).search_term(),
@@ -3551,7 +3551,7 @@ but this file does not exist"
     #[test]
     fn pkg_config_names_from_project_messages() {
         let deps = analyze_output(
-            "CMake Error at src/slic3r/CMakeLists.txt:992 (message):\n  Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found.\n",
+            "CMake Error at src/example/CMakeLists.txt:992 (message):\n  Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found.\n",
         );
         assert!(
             deps.contains(&MissingDep::PkgConfig("webkit2gtk-4.1".to_string())),
@@ -4330,9 +4330,8 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             classify_failure("error: implicit declaration of function 'mvaddwstr'"),
             FailureKind::SourceCode
         );
-        // Aufgezeichnet aus dem Log eines CMake-Builds auf openSUSE: das
-        // Projekt verlangt statisches Boost, die Distribution liefert nur die
-        // gemeinsame Variante.
+        // Recorded from a CMake build on openSUSE: the project asks for static
+        // Boost while the distribution ships only the shared variant.
         assert_eq!(
             classify_failure(
                 "CMake Error at /usr/lib64/cmake/Boost-1.92.0/BoostConfig.cmake:126 \
@@ -4342,8 +4341,8 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             ),
             FailureKind::BuildVariant
         );
-        // Aufgezeichnet aus einem echten Log: Statuszeilen der Paketmanager
-        // wurden als Paketnamen gedeutet ("loading", "reading", "refreshing").
+        // Recorded from a real log: package-manager status lines were read as
+        // package names ("loading", "reading", "refreshing").
         for noise in [
             "Refreshing service 'openSUSE'.",
             "Loading repository data...",
@@ -4365,14 +4364,14 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             "fatal error: GL/gl.h: No such file or directory"
         ));
 
-        // Aufgezeichnet aus einem Buildskript, das ohne Flags nur die Hilfe zeigt.
-        assert!(printed_usage("Usage: ./BuildLinux.sh [-1][-b][-c]"));
+        // Recorded from a build script that only prints help without flags.
+        assert!(printed_usage("Usage: ./build.sh [-1][-b]"));
         assert!(printed_usage("usage: script.py [-h]"));
         assert!(!printed_usage("Building target all"));
 
-        // Aufgezeichnet: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found."
-        // Beide Namen sind pkg-config-Module und muessen einzeln aufgeloest
-        // werden - der Paketname ist in keiner Distribution abzuleiten.
+        // Recorded: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found."
+        // Both names are pkg-config modules and must be resolved one by one -
+        // no distribution package name can be derived from them.
         let deps = analyze_output(
             "CMake Error at src/example/CMakeLists.txt:992 (message):\n  Neither \
              webkit2gtk-4.1 nor webkit2gtk-4.0 was found.\n",
@@ -4385,7 +4384,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             );
         }
 
-        // Aufgezeichnet: CMake nennt hier ein Ziel, keine Abhaengigkeit.
+        // Recorded: CMake names a target here, not a dependency.
         let deps = analyze_output(
             "CMake Error at CMakeLists.txt:352 (get_property):\n  \
              get_property could not find TARGET GLEW::glew_s.  Perhaps it has \
