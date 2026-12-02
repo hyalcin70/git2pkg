@@ -5,12 +5,31 @@ use crate::core::resolver::MappingStore;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 
-pub fn archive_listing_command(kind: &str, path: &str) -> String {
+pub fn archive_listing_command(kind: &str, path: &str) -> Option<String> {
     match kind {
-        "pkg" => format!("tar -tvf '{0}' 2>/dev/null || tar --zstd -tvf '{0}'", path),
-        "deb" => format!("dpkg-deb -c '{}'", path),
-        "rpm" => format!("rpm -qlp '{}'", path),
-        _ => String::new(),
+        "pkg" => Some(format!(
+            "tar -tvf '{0}' 2>/dev/null || tar --zstd -tvf '{0}'",
+            path
+        )),
+        "deb" => Some(format!("dpkg-deb -c '{}'", path)),
+        "rpm" => Some(format!("rpm -qlp '{}'", path)),
+        // An unknown package kind must never turn into an empty command: the
+        // caller has to treat it as a failed verification.
+        _ => None,
+    }
+}
+
+/// Package kind from the artifact suffix. Anything else is not a package and
+/// must not be verified or executed as a shell command.
+fn artifact_kind(path: &str) -> Option<&'static str> {
+    if path.ends_with(".pkg.tar.zst") {
+        Some("pkg")
+    } else if path.ends_with(".deb") {
+        Some("deb")
+    } else if path.ends_with(".rpm") {
+        Some("rpm")
+    } else {
+        None
     }
 }
 
@@ -346,7 +365,12 @@ pub fn verify_built_packages(
     mappings: &mut MappingStore,
 ) -> VerifyOutcome {
     let Ok(listing) = container.exec("find /work/dist -maxdepth 1 -type f", tx) else {
-        return VerifyOutcome::Ok;
+        // Without a listing nothing can be verified. Passing here would record
+        // an unchecked package as valid, so the run counts as failed.
+        let _ = tx.send(crate::core::container::BuildEvent::Log(
+            "[err] could not list /work/dist - package verification failed".to_string(),
+        ));
+        return VerifyOutcome::Invalid;
     };
     let mut checked = 0usize;
     let mut invalid: Vec<String> = Vec::new();
@@ -366,17 +390,15 @@ pub fn verify_built_packages(
         {
             continue;
         }
-        let kind = if path.ends_with(".pkg.tar.zst") {
-            "pkg"
-        } else if path.ends_with(".deb") {
-            "deb"
-        } else if path.ends_with(".rpm") {
-            "rpm"
-        } else {
+        let Some(kind) = artifact_kind(path) else {
             continue;
         };
         checked += 1;
-        let Ok(output) = container.exec(&archive_listing_command(kind, path), tx) else {
+        let Some(command) = archive_listing_command(kind, path) else {
+            invalid.push(path.to_string());
+            continue;
+        };
+        let Ok(output) = container.exec(&command, tx) else {
             invalid.push(path.to_string());
             continue;
         };
@@ -474,7 +496,18 @@ pub fn verify_built_packages(
 
 #[cfg(test)]
 mod exec_tests {
-    use super::desktop_exec_names;
+    use super::{archive_listing_command, artifact_kind, desktop_exec_names};
+
+    #[test]
+    fn only_known_package_kinds_are_verified() {
+        assert_eq!(artifact_kind("/work/dist/app.pkg.tar.zst"), Some("pkg"));
+        assert_eq!(artifact_kind("/work/dist/app.deb"), Some("deb"));
+        assert_eq!(artifact_kind("/work/dist/app.rpm"), Some("rpm"));
+        // An unknown artifact cannot be verified and gets no command at all,
+        // so it can never pass as a valid package.
+        assert_eq!(artifact_kind("/work/dist/app.zip"), None);
+        assert!(archive_listing_command("zip", "/work/dist/app.zip").is_none());
+    }
 
     #[test]
     fn exec_behind_shell_is_detected() {

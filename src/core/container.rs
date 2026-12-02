@@ -8672,9 +8672,15 @@ mod tests {
         assert_eq!(files, 2);
         assert!(!has_size);
 
-        assert!(archive_listing_command("pkg", "/work/dist/app.pkg.tar.zst").contains("tar -tvf"));
-        assert!(archive_listing_command("deb", "/work/dist/app.deb").contains("dpkg-deb -c"));
-        assert!(archive_listing_command("rpm", "/work/dist/app.rpm").contains("rpm -qlp"));
+        assert!(archive_listing_command("pkg", "/work/dist/app.pkg.tar.zst")
+            .unwrap_or_default()
+            .contains("tar -tvf"));
+        assert!(archive_listing_command("deb", "/work/dist/app.deb")
+            .unwrap_or_default()
+            .contains("dpkg-deb -c"));
+        assert!(archive_listing_command("rpm", "/work/dist/app.rpm")
+            .unwrap_or_default()
+            .contains("rpm -qlp"));
     }
 
     #[test]

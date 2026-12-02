@@ -876,6 +876,41 @@ fn is_obsolete_incomplete_strategy(strategy: &str) -> bool {
     )
 }
 
+/// Backup path for a file that cannot be parsed. An existing backup is kept;
+/// a second one gets a numeric suffix.
+fn corrupt_backup_path(path: &Path) -> PathBuf {
+    let mut candidate = PathBuf::from(format!("{}.corrupt", path.display()));
+    let mut index = 1;
+    while candidate.exists() {
+        candidate = PathBuf::from(format!("{}.corrupt.{index}", path.display()));
+        index += 1;
+    }
+    candidate
+}
+
+/// Copies a damaged learning file next to itself and reports it. Returns the
+/// backup path when the copy succeeded.
+fn preserve_corrupt_file(path: &Path, error: &serde_json::Error) -> Option<PathBuf> {
+    let backup = corrupt_backup_path(path);
+    match fs::copy(path, &backup) {
+        Ok(_) => {
+            eprintln!(
+                "[warn] {} cannot be parsed ({error}); kept as {} - learnings are not saved in this run",
+                path.display(),
+                backup.display()
+            );
+            Some(backup)
+        }
+        Err(copy_error) => {
+            eprintln!(
+                "[warn] {} cannot be parsed ({error}) and could not be copied ({copy_error}); learnings are not saved in this run",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
 pub struct MappingStore {
     path: PathBuf,
     learned: HashMap<String, String>,
@@ -893,6 +928,10 @@ pub struct MappingStore {
     cleared_deps: HashSet<String>,
     cleared_learned: HashSet<String>,
     defaults: HashMap<String, String>,
+    /// A damaged file was preserved under `<file>.corrupt`. Nothing may be
+    /// written in this run, otherwise the damage would be replaced by an
+    /// empty store and the learnings would be gone for good.
+    read_only: bool,
 }
 
 impl MappingStore {
@@ -919,8 +958,32 @@ impl MappingStore {
     fn from_path(path: PathBuf) -> Self {
         let defaults: HashMap<String, String> =
             serde_json::from_str(DEFAULT_MAPPINGS).unwrap_or_default();
-        let text = fs::read_to_string(&path).unwrap_or_default();
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            Err(error) => {
+                eprintln!(
+                    "[warn] cannot read {}: {error}; starting without learned mappings",
+                    path.display()
+                );
+                String::new()
+            }
+        };
+        // A file that exists but does not parse is kept as a backup and never
+        // overwritten: it is the only copy of the user's learnings.
+        let mut read_only = false;
+        let value: serde_json::Value = if text.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(error) => {
+                    read_only = true;
+                    preserve_corrupt_file(&path, &error);
+                    serde_json::Value::Null
+                }
+            }
+        };
 
         // New file with sections; old flat files are taken over.
         let (learned, deps, negative_cache, build_fixes, repo_profiles, build_recipes, last_used) =
@@ -1004,6 +1067,7 @@ impl MappingStore {
             cleared_deps: HashSet::new(),
             cleared_learned: HashSet::new(),
             defaults,
+            read_only,
         };
         // Take over old flat mappings as unverified entries.
         for (key, package) in &store.learned {
@@ -1071,11 +1135,18 @@ impl MappingStore {
     /// merged with the existing state and replaced atomically. That way
     /// parallel learnings (GUI + CLI) are not lost.
     fn save(&mut self) {
+        if self.read_only {
+            return;
+        }
         if let Some(parent) = self.path.parent() {
             let _ = fs::create_dir_all(parent);
         }
         let _lock = FileLock::acquire(&lock_path_for(&self.path));
         self.merge_from_disk();
+        // Another writer may have damaged the file since loading.
+        if self.read_only {
+            return;
+        }
         self.prune();
         let file = LearnedFile {
             packages: self.learned.clone(),
@@ -1100,8 +1171,15 @@ impl MappingStore {
         let Ok(text) = fs::read_to_string(&self.path) else {
             return;
         };
-        let Ok(disk) = serde_json::from_str::<LearnedFile>(&text) else {
-            return;
+        let disk = match serde_json::from_str::<LearnedFile>(&text) {
+            Ok(disk) => disk,
+            Err(error) => {
+                if !text.trim().is_empty() {
+                    self.read_only = true;
+                    preserve_corrupt_file(&self.path, &error);
+                }
+                return;
+            }
         };
         for (key, value) in disk.packages {
             if self.cleared_learned.contains(&key) {
@@ -2951,6 +3029,50 @@ pub fn search_command(package_manager: &str, dep: &MissingDep) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_corrupt_learning_file_is_preserved_and_not_overwritten() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-corrupt-learning-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        let damaged = "{\"packages\": {\"arch:example\": ";
+        fs::write(&path, damaged).expect("write damaged file");
+        let backup = PathBuf::from(format!("{}.corrupt", path.display()));
+
+        let mut store = MappingStore::from_path(path.clone());
+        assert!(
+            store.read_only,
+            "a damaged file must make the store read-only"
+        );
+        assert!(backup.is_file(), "the damaged file must be backed up");
+        assert_eq!(fs::read_to_string(&backup).expect("backup"), damaged);
+
+        // Saving must not replace the damaged file with an empty store.
+        store.save();
+        assert_eq!(fs::read_to_string(&path).expect("original"), damaged);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_damaged_backup_does_not_replace_the_first() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-corrupt-twice-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        fs::write(&path, "first").expect("write");
+        let first = corrupt_backup_path(&path);
+        fs::copy(&path, &first).expect("copy");
+        assert_eq!(first, PathBuf::from(format!("{}.corrupt", path.display())));
+        let second = corrupt_backup_path(&path);
+        assert_eq!(
+            second,
+            PathBuf::from(format!("{}.corrupt.1", path.display()))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn detects_missing_library_and_findpkgconfig() {
