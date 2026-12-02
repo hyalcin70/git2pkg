@@ -2116,6 +2116,12 @@ fn finder_broken_flags(
             if safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 flags.push(shell_quote(&format!("-D{}_DIR={}", safe, dir.display())));
             }
+            // The project may ship an outdated Find<Name>.cmake that checks
+            // paths the distribution no longer uses. Preferring the installed
+            // config for this retry makes CMake use the distribution's file.
+            // Only set here, for a module whose own finder already failed -
+            // never for the whole build.
+            flags.push("-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string());
             let _ = tx.send(BuildEvent::Log(format!(
                 "[cmake] installed config for '{}' found at {}",
                 safe, config
@@ -2165,6 +2171,117 @@ fn dep_search_stem(header: &str) -> String {
         .map(|(name, _)| name)
         .unwrap_or(base)
         .to_ascii_lowercase()
+}
+
+/// Splits `<NAME>_INCLUDE_DIRS` / `<NAME>_LIBRARIES` tokens into the CMake
+/// variable prefix and the artifact kind.
+///
+/// The shape comes from CMake: `Could NOT find DBus (missing: DBUS_INCLUDE_DIRS
+/// DBUS_LIBRARIES)`. The prefix keeps its original spelling because CMake
+/// variables are case sensitive.
+fn missing_var_prefixes(output: &str) -> Vec<(String, bool)> {
+    let mut entries: Vec<(String, bool)> = Vec::new();
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(start) = lower.find("(missing:") else {
+            continue;
+        };
+        let rest = &line[start + "(missing:".len()..];
+        let Some(end) = rest.find(')') else { continue };
+        for token in rest[..end].split_whitespace() {
+            let token = token.trim_matches(|c: char| c == ',' || c == ';');
+            let (prefix, is_header) = if let Some(stem) = token
+                .strip_suffix("_INCLUDE_DIRS")
+                .or_else(|| token.strip_suffix("_INCLUDE_DIR"))
+            {
+                (stem, true)
+            } else if let Some(stem) = token
+                .strip_suffix("_LIBRARIES")
+                .or_else(|| token.strip_suffix("_LIBRARY"))
+            {
+                (stem, false)
+            } else {
+                continue;
+            };
+            if prefix.is_empty()
+                || prefix.len() > 24
+                || !prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                continue;
+            }
+            let entry = (prefix.to_string(), is_header);
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+    }
+    entries
+}
+
+/// Fills `<NAME>_INCLUDE_DIRS` / `<NAME>_LIBRARIES` from pkg-config.
+///
+/// A project-owned finder can fail although the `-devel` package is installed
+/// (Leap: `Could NOT find DBus (missing: DBUS_INCLUDE_DIRS DBUS_LIBRARIES)`).
+/// The distribution's pkg-config file knows the paths it installed.
+fn pkg_config_var_flags(
+    container: &BuildContainer,
+    output: &str,
+    tx: &Sender<BuildEvent>,
+) -> Vec<String> {
+    let mut flags: Vec<String> = Vec::new();
+    for (prefix, is_header) in missing_var_prefixes(output) {
+        let Some(module) = first_pkg_config_module(container, &prefix, tx) else {
+            continue;
+        };
+        let query = if is_header {
+            "--cflags-only-I"
+        } else {
+            "--libs"
+        };
+        let command = format!("pkg-config {} {} 2>/dev/null", query, shell_quote(&module));
+        let Ok(result) = container.exec(&command, tx) else {
+            continue;
+        };
+        let value = result.text.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let variable = if is_header {
+            format!("{prefix}_INCLUDE_DIRS")
+        } else {
+            format!("{prefix}_LIBRARIES")
+        };
+        let flag = shell_quote(&format!("-D{variable}={value}"));
+        if !flags.contains(&flag) {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] {} reported missing - using pkg-config {}",
+                variable, module
+            )));
+            flags.push(flag);
+        }
+    }
+    flags
+}
+
+/// First pkg-config module whose name matches the given stem.
+fn first_pkg_config_module(
+    container: &BuildContainer,
+    stem: &str,
+    tx: &Sender<BuildEvent>,
+) -> Option<String> {
+    let Ok(output) = container.exec("pkg-config --list-all 2>/dev/null | awk '{print $1}'", tx)
+    else {
+        return None;
+    };
+    output
+        .text
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .find(|name| pkg_config_matches(name, stem))
+        .map(str::to_string)
 }
 
 /// pkg-config names a library or CMake module may advertise.
@@ -3516,6 +3633,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             for flag in finder_broken_flags(&container, &module, tx) {
                 push_unique_string(&mut dir_flags, flag);
             }
+        }
+        // A finder that cannot find the paths although the -devel package is
+        // installed: take them from pkg-config.
+        for flag in pkg_config_var_flags(&container, &last_output, tx) {
+            push_unique_string(&mut dir_flags, flag);
         }
         if !dir_flags.is_empty() {
             let _ = tx.send(BuildEvent::Log(format!(
@@ -6662,6 +6784,24 @@ mod tests {
             "/usr/local/cmake/wayland/FindWayland.cmake",
             "Wayland"
         ));
+    }
+
+    #[test]
+    fn missing_variables_split_into_prefix_and_kind() {
+        // Aufgezeichnet: "Could NOT find DBus (missing: DBUS_INCLUDE_DIRS
+        // DBUS_LIBRARIES)".
+        let output = "-- Could NOT find DBus (missing: DBUS_INCLUDE_DIRS DBUS_LIBRARIES)\n";
+        assert_eq!(
+            missing_var_prefixes(output),
+            vec![("DBUS".to_string(), true), ("DBUS".to_string(), false)]
+        );
+        // Nur Include-Variablen.
+        let only_headers = "-- Could NOT find GLEW (missing: GLEW_INCLUDE_DIR)\n";
+        assert_eq!(
+            missing_var_prefixes(only_headers),
+            vec![("GLEW".to_string(), true)]
+        );
+        assert!(missing_var_prefixes("no missing marker").is_empty());
     }
 
     #[test]
