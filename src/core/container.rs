@@ -3845,7 +3845,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             // strategy: the project's own switch asks for static libraries the
             // distribution does not ship. Relax it once, but only when a new
             // value is really added - otherwise the retry would loop.
-            if matches!(kind, FailureKind::BuildVariant) {
+            // Only relax the project's static switches when the bundled deps are
+            // not used. With them the project's static intent is correct: the
+            // superbuild ships the static libraries, and a relaxed switch makes
+            // the project expect shared ones while it still links the bundled
+            // static build (OpenVDB then runs ldd on a .a file).
+            if matches!(kind, FailureKind::BuildVariant) && config.skip_deps {
                 let fresh: Vec<String> = relaxed_static_flags(&cmake_flags)
                     .into_iter()
                     .filter(|flag| !cmake_flags.contains(flag))
