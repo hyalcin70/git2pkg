@@ -3184,10 +3184,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             // own CMakeLists. When the distribution ships a config for X, point
             // the project at it right away. A project-owned finder otherwise
             // fails on "(missing: X_DIR)" although everything is installed.
-            for name in crate::core::detector::declared_cmake_packages(
-                &src,
-                &declared_target.package_manager,
-            ) {
+            for name in crate::core::detector::declared_cmake_modules(&src) {
                 let Some(safe) = sanitized_cmake_name(&name) else {
                     continue;
                 };

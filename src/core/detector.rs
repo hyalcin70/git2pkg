@@ -468,6 +468,51 @@ pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
 /// Healing otherwise reacts only when CMake aborts - for projects with their
 /// own superbuild many minutes pass in between. What the project itself
 /// requires via `find_package`, by contrast, is known immediately.
+/// Raw `find_package(...)` names from the project's own CMake files.
+///
+/// The package mapping loses the spelling: `find_package(TBB)` becomes the
+/// package `tbb-devel`, while CMake needs `TBB_DIR`. These names keep it.
+pub fn declared_cmake_modules(root: &Path) -> Vec<String> {
+    const MAX_MODULES: usize = 40;
+    let mut files: Vec<PathBuf> = Vec::new();
+    collect_cmake_files(root, 0, &mut files);
+    let mut modules: Vec<String> = Vec::new();
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            let Some(start) = lower.find("find_package") else {
+                continue;
+            };
+            let rest = &trimmed[start + "find_package".len()..];
+            let Some(rest) = rest.trim_start().strip_prefix('(') else {
+                continue;
+            };
+            let name: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if name.is_empty() || name.len() > 40 {
+                continue;
+            }
+            if !modules.iter().any(|seen| seen.eq_ignore_ascii_case(&name)) {
+                modules.push(name);
+            }
+            if modules.len() >= MAX_MODULES {
+                return modules;
+            }
+        }
+    }
+    modules
+}
+
 pub fn declared_cmake_packages(root: &Path, package_manager: &str) -> Vec<String> {
     const MAX_PACKAGES: usize = 20;
     // Read nested CMakeLists too: large projects often declare their
@@ -796,6 +841,21 @@ mod tests {
         let packages = declared_cmake_packages(&root, "pacman");
         assert!(packages.contains(&"cgal".to_string()), "{packages:?}");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn declared_modules_keep_the_find_package_spelling() {
+        let root = std::env::temp_dir().join(format!("g2p-modules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("CMakeLists.txt"),
+            "find_package(TBB REQUIRED)\nfind_package(tbb)\n# find_package(IGNORED)\n",
+        )
+        .unwrap();
+        let modules = declared_cmake_modules(&root);
+        assert_eq!(modules, vec!["TBB".to_string()], "{modules:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
