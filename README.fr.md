@@ -13,8 +13,8 @@ pris en charge** depuis des dépôts Git **dans un conteneur jetable
 (`~/Downloads/git2pkg` par défaut). L'hôte n'a besoin ni de chaîne de
 compilation ni de bibliothèques de compilation.
 
-`git2pkg` fonctionne à 100 % en local, de manière déterministe et basée sur des
-règles. **Il ne contient aucune IA, aucun LLM et aucun appel à une API externe.**
+`git2pkg` fonctionne entièrement en local, suit des règles fixes et chaque étape
+reste vérifiable. **Il ne contient aucune IA, aucun LLM et aucun appel à une API externe.**
 Les décisions de compilation proviennent de la détection de fichiers, d'expressions
 régulières appliquées à la sortie du compilateur et du gestionnaire de paquets du
 conteneur.

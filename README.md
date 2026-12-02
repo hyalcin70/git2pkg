@@ -12,7 +12,7 @@ Git repositories **inside a disposable Podman/Docker container** and drops the
 finished artifact into a visible output folder (`~/Downloads/git2pkg` by
 default). The host never needs a compiler toolchain or build libraries.
 
-`git2pkg` is 100 % local, deterministic and rule-based. **It contains no AI,
+`git2pkg` works entirely locally, follows fixed rules and every step can be traced. **It contains no AI,
 no LLM and no external API calls.** Build decisions come from file detection,
 regular expressions over compiler output, and the container's package manager.
 

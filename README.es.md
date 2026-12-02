@@ -13,7 +13,7 @@ compatibles** desde repositorios Git **dentro de un contenedor desechable
 (`~/Downloads/git2pkg` por defecto). El sistema anfitrión nunca necesita una
 cadena de compilación ni bibliotecas de compilación.
 
-`git2pkg` funciona al 100 % en local, de forma determinista y basada en reglas.
+`git2pkg` funciona completamente en local, sigue reglas fijas y cada paso se puede seguir.
 **No contiene IA, LLM ni llamadas a APIs externas.** Las decisiones de compilación
 se toman mediante detección de archivos, expresiones regulares sobre la salida
 del compilador y el gestor de paquetes del contenedor.

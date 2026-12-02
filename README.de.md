@@ -13,7 +13,7 @@ und das Ergebnis in einen sichtbaren Ausgabeordner legt (standardmäßig
 `~/Downloads/git2pkg`). Das Host-System braucht weder Compiler-Toolchain noch
 Build-Bibliotheken.
 
-`git2pkg` arbeitet zu 100 % lokal, deterministisch und regelbasiert. **Es enthält
+`git2pkg` arbeitet vollständig lokal, folgt festen Regeln und jeder Schritt ist nachvollziehbar. **Es enthält
 keine KI, kein LLM und keine externen API-Aufrufe.** Build-Entscheidungen
 erfolgen durch Dateierkennung, reguläre Ausdrücke über Compiler-Ausgaben und
 den Paketmanager im Container.

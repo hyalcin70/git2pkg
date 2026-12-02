@@ -13,7 +13,7 @@ sonucu görünür bir çıktı klasörüne (varsayılan olarak `~/Downloads/git2
 koyan küçük bir Linux masaüstü arayüzü. Ana sistemin derleyici araç zincirine
 veya derleme kütüphanelerine ihtiyacı yoktur.
 
-`git2pkg` tamamen yerel, deterministik ve kural tabanlıdır. **İçinde yapay
+`git2pkg` tamamen yerel çalışır, sabit kuralları izler ve her adım izlenebilir. **İçinde yapay
 zekâ, LLM veya harici API çağrısı yoktur.** Derleme kararları dosya tespiti,
 derleyici çıktısı üzerinde düzenli ifadeler ve konteynerdeki paket yöneticisi
 ile alınır.
