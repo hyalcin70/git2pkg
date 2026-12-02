@@ -83,9 +83,15 @@ pub struct PackageContext<'a> {
     pub optional_deps: &'a [String],
 }
 
-/// Remove debug symbols from installed binaries when `strip` is available.
-pub fn strip_binaries_step() -> &'static str {
-    "strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
+/// Remove debug symbols from the staged programs and libraries.
+///
+/// Every format ships from this tree, so one step covers Arch, Debian and RPM.
+/// A missing `strip` leaves the files untouched instead of failing the build.
+pub fn strip_payload_step() -> &'static str {
+    r#"for dir in usr/bin usr/sbin usr/lib usr/lib64 usr/libexec; do
+  [ -d "$pkgdir/$dir" ] || continue
+  find "$pkgdir/$dir" -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' \) -exec strip --strip-unneeded -- {} + 2>/dev/null || true
+done"#
 }
 
 /// Looks for libraries that are only loaded via `dlopen`. This is a
@@ -649,7 +655,47 @@ mod tests {
         assert!(install.contains("selected=0"));
         assert!(install.contains("if [ \"$selected\" -eq 0 ]"));
         assert!(install.contains("[ \"$matched\" -eq 1 ]"));
-        assert!(strip_binaries_step().contains("--strip-unneeded"));
+        let strip = strip_payload_step();
+        assert!(strip.contains("--strip-unneeded"));
+        assert!(strip.contains("usr/bin usr/sbin usr/lib usr/lib64 usr/libexec"));
+    }
+
+    /// The step must survive files that are not ELF (scripts, placeholder
+    /// libraries) and must never touch a symlink.
+    #[cfg(unix)]
+    #[test]
+    fn strip_payload_step_handles_scripts_and_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("git2pkg-strip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(dir.join("usr/lib")).unwrap();
+        let tool = dir.join("usr/bin/example-tool");
+        std::fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("usr/lib/libexample.so.1.0"), "not an elf").unwrap();
+        std::os::unix::fs::symlink("libexample.so.1.0", dir.join("usr/lib/libexample.so")).unwrap();
+
+        let program = format!("pkgdir='{}'\n{}", dir.display(), strip_payload_step());
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&program)
+            .output()
+            .expect("bash");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tool.exists());
+        assert!(dir.join("usr/lib/libexample.so.1.0").exists());
+        assert!(dir
+            .join("usr/lib/libexample.so")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

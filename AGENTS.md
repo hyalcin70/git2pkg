@@ -284,10 +284,11 @@ the repository structure or the workflow changes.
   packages compute `Depends` via `dpkg-shlibdeps` (the temporary
   `debian/control` needs a `Source:` stanza or the parser refuses to run); RPM
   packages use `AutoReqProv`, ignore standard RPATHs (`QA_RPATHS=0x0001`) and
-  compress man pages before the `%files` list is generated. The generated spec
-  also strips the staged programs and libraries itself: Fedora's
-  `__os_install_post` runs `brp-strip`, openSUSE's chains only `brp-compress` and
-  `brp-suse`. The target libdir
+  compress man pages before the `%files` list is generated. The shared staging
+  step strips programs and libraries for every format (`usr/bin`, `usr/sbin`,
+  `usr/lib`, `usr/lib64`, `usr/libexec`); the generated RPM spec repeats the
+  strip because Fedora's `__os_install_post` runs `brp-strip` while openSUSE's
+  chains only `brp-compress` and `brp-suse`. The target libdir
   and `CMAKE_INSTALL_PREFIX=/usr` are passed explicitly (`/usr/lib64` on
   Fedora/openSUSE) so installed files land where packages expect them and
   binaries can find their libraries. Packages that contain executables under

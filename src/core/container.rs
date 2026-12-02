@@ -5632,7 +5632,7 @@ touch /work/g2p_python"#
     format!(
         "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}",
         step,
-        crate::core::packaging::strip_binaries_step(),
+        crate::core::packaging::strip_payload_step(),
         dev_artifacts_cleanup_step()
     )
 }
