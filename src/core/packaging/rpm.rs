@@ -1,14 +1,14 @@
-//! Fedora/RHEL/openSUSE: `.rpm` mit AutoReqProv und sauberer Dateiliste.
+//! Fedora/RHEL/openSUSE: `.rpm` with AutoReqProv and a clean file list.
 
 use super::{line_echo, metadata_line, PackageContext};
 
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
-    // RPM sortiert `~` ebenfalls vor der Endversion (rpm >= 4.10).
+    // RPM also sorts `~` before the final release (rpm >= 4.10).
     let package_version = super::tilde_version(ctx.version);
     let mut lines = vec![line_echo("[pkg] building RPM package")];
-    // Liefert das Projekt eine eigene `.spec` mit, uebernimmt `rpmbuild` mit
-    // diesem Rezept: Dateilisten, Abhaengigkeiten (AutoReqProv) und Doku kommen
-    // dann vom Projekt statt von unserer generierten Spezifikation.
+    // If the project ships its own `.spec`, `rpmbuild` takes over with this
+    // recipe: file lists, dependencies (AutoReqProv) and docs then come from
+    // the project instead of our generated specification.
     lines.push(format!(
         r#"if ls /work/src/*.spec >/dev/null 2>&1; then
   echo '[pkg] in-tree RPM spec detected - using rpmbuild with the project spec' >&2
@@ -66,15 +66,15 @@ fi"#,
         url = metadata_line(ctx.url),
         arch = ctx.arch.rpm(),
     ));
-    // Icons unter hicolor/ brauchen das Icon-Theme-Paket; dlopen-Treffer
-    // werden nur empfohlen. Der Spec wird nach dem Staging erzeugt, die
-    // Verzeichnispruefung ist also aktuell.
+    // Icons under hicolor/ need the icon theme package; dlopen matches are
+    // only recommended. The spec is generated after staging, so the directory
+    // check is up to date.
     lines.push(
         r#": > /tmp/g2p-extra
 if [ -d /work/out/usr/share/icons/hicolor ]; then echo 'Requires: hicolor-icon-theme' >> /tmp/g2p-extra; fi
 if [ -f /work/g2p_python ]; then echo 'Requires: python3' >> /tmp/g2p-extra; fi
-# Schwache Abhaengigkeiten gibt es erst ab RPM 4.12. Aeltere Ziele bauen
-# weiter, ohne den Vorschlag zu uebernehmen.
+# Weak dependencies exist only from RPM 4.12 on. Older targets keep
+# building without adopting the suggestion.
 if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" { found = 1 } END { exit(found ? 0 : 1) }'; then
   if [ -s /work/g2p_optional_deps ]; then
     while IFS= read -r pkg; do
@@ -123,7 +123,7 @@ mod tests {
     use crate::core::packaging::PackageArch;
 
     #[test]
-    fn eigene_spec_nutzt_rpmbuild() {
+    fn own_spec_uses_rpmbuild() {
         let ctx = PackageContext {
             name: "example-app",
             version: "1.0.0",
@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn spec_enthaelt_autoreqprov_und_defattr() {
+    fn spec_contains_autoreqprov_and_defattr() {
         for family in [DistroFamily::Fedora, DistroFamily::Suse] {
             let ctx = PackageContext {
                 name: "repo",
@@ -176,7 +176,7 @@ mod tests {
             assert!(script.contains("__brp_python_bytecompile"), "{script}");
             assert!(script.contains("--strip-unneeded"));
             assert!(script.contains("> /tmp/package-files.list"));
-            // /etc-Dateien bleiben bei Upgrades erhalten.
+            // /etc files are preserved on upgrades.
             assert!(script.contains("%config(noreplace)"), "{script}");
             assert!(script.contains("hicolor-icon-theme"), "{script}");
             assert!(script.contains("g2p_python"), "{script}");
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_install_step_beruecksichtigt_cargo_target_dir() {
+    fn cargo_install_step_respects_cargo_target_dir() {
         let family = DistroFamily::Fedora;
         let install = crate::core::packaging::cargo_install_step("repo");
         let ctx = PackageContext {
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn rpm_script_setzt_topdir_und_finde_rpm() {
+    fn rpm_script_sets_topdir_and_finds_rpm() {
         for family in [DistroFamily::Fedora, DistroFamily::Suse] {
             let ctx = PackageContext {
                 name: "sample-tool",

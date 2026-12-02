@@ -1,4 +1,4 @@
-//! Persistente, kleine GUI-Einstellungen (`~/.config/git2pkg/settings.json`).
+//! Persistent, small GUI settings (`~/.config/git2pkg/settings.json`).
 
 use crate::gui::i18n::ThemeMode;
 use serde::{Deserialize, Serialize};
@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 pub struct GuiSettings {
     pub output_dir: Option<PathBuf>,
     pub theme: Option<ThemeMode>,
-    /// Zuletzt genutzter Ordner für Build-Logs (manuell oder automatisch).
+    /// Last used folder for build logs (manual or automatic).
     pub last_log_dir: Option<PathBuf>,
-    /// Optionales Ziel-Release als Container-Image (z. B. `ubuntu:24.04`).
+    /// Optional target release as a container image (e.g. `ubuntu:24.04`).
     pub target_image: Option<String>,
 }
 
@@ -40,8 +40,8 @@ impl GuiSettings {
         let Some(json) = serde_json::to_string_pretty(self).ok() else {
             return false;
         };
-        // Erst daneben schreiben, dann ersetzen: ein Abbruch oder eine volle
-        // Platte darf die einzige Einstellungsdatei nicht zerstören.
+        // Write alongside first, then replace: an abort or a full disk
+        // must not destroy the only settings file.
         let tmp = path.with_extension("json.tmp");
         if fs::write(&tmp, json).is_err() {
             let _ = fs::remove_file(&tmp);
@@ -76,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_speichern_und_laden() {
+    fn settings_save_and_load() {
         let path = test_path("roundtrip");
         let settings = GuiSettings {
             output_dir: Some(PathBuf::from("/tmp/example-output")),
@@ -90,18 +90,18 @@ mod tests {
     }
 
     #[test]
-    fn settings_fallback_bei_fehlender_oder_defekter_datei() {
+    fn settings_fallback_for_missing_or_broken_file() {
         let path = test_path("fallback");
         let _ = fs::remove_file(&path);
         assert_eq!(GuiSettings::load_from(&path), GuiSettings::default());
 
-        fs::write(&path, "{ das ist kein json").unwrap();
+        fs::write(&path, "{ this is not json").unwrap();
         assert_eq!(GuiSettings::load_from(&path), GuiSettings::default());
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn settings_leere_datei_nutzt_defaults() {
+    fn settings_empty_file_uses_defaults() {
         let path = test_path("empty");
         fs::write(&path, "").unwrap();
         assert_eq!(GuiSettings::load_from(&path), GuiSettings::default());

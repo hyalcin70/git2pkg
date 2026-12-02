@@ -1,4 +1,4 @@
-//! Gemeinsame Inhaltsprüfung für `.pkg.tar.zst`, `.deb` und `.rpm`.
+//! Shared content verification for `.pkg.tar.zst`, `.deb` and `.rpm`.
 
 use crate::core::container::{BuildConfig, BuildContainer};
 use crate::core::resolver::MappingStore;
@@ -14,21 +14,21 @@ pub fn archive_listing_command(kind: &str, path: &str) -> String {
     }
 }
 
-/// `rpm -qlp` liefert keine Größen - die kommen aus der Paketabfrage.
+/// `rpm -qlp` reports no sizes - those come from the package query.
 pub fn rpm_size_command(path: &str) -> String {
     format!("rpm -qp --qf '%{{SIZE}}\\n' '{}'", path)
 }
 
-/// Zerlegt eine Listing-Zeile in (Rechte, Groesse, Pfad).
+/// Splits a listing line into (permissions, size, path).
 ///
-/// `tar -tvf` und `dpkg-deb -c` schreiben
-/// `Rechte Besitzer/Gruppe Groesse Datum Uhrzeit Pfad`. Die Spalten sind mit
-/// Leerzeichen aufgefuellt, deshalb wird der Pfad ueber seine Position bestimmt
-/// und nicht ueber den letzten Token: ein Symlink endet mit `-> Ziel`, ein
-/// Hardlink mit `link to Ziel`, und Dateinamen duerfen Leerzeichen enthalten.
+/// `tar -tvf` and `dpkg-deb -c` write
+/// `permissions owner/group size date time path`. The columns are padded with
+/// spaces, so the path is determined by its position and not by the last
+/// token: a symlink ends with `-> target`, a hardlink with `link to target`,
+/// and file names may contain spaces.
 fn listing_entry(line: &str, kind: &str) -> Option<(String, Option<u64>, String)> {
     if kind == "rpm" {
-        // `rpm -qlp` gibt nur den Pfad aus.
+        // `rpm -qlp` prints only the path.
         let path = line.split_whitespace().next()?;
         return Some((String::new(), None, path.to_string()));
     }
@@ -41,7 +41,7 @@ fn listing_entry(line: &str, kind: &str) -> Option<(String, Option<u64>, String)
     let size = tokens.next().and_then(|value| value.parse::<u64>().ok());
     let _date = tokens.next()?;
     let _time = tokens.next()?;
-    // Beginn des sechsten Tokens ist der Pfadanfang.
+    // The start of the sixth token is the beginning of the path.
     let mut seen = 0usize;
     let mut previous_space = true;
     let mut start = None;
@@ -65,7 +65,7 @@ fn listing_entry(line: &str, kind: &str) -> Option<(String, Option<u64>, String)
     Some((flags, size, path.trim_end().to_string()))
 }
 
-/// Zählt echte Nutzdateien im Paket und ignoriert reine Metadaten.
+/// Counts real payload files in the package and ignores pure metadata.
 #[allow(dead_code)]
 pub fn listing_payload(text: &str, kind: &str) -> (usize, u64, bool) {
     listing_payload_with_size(text, kind, None)
@@ -130,7 +130,7 @@ pub fn listing_payload_with_size(
     (files, bytes, has_size)
 }
 
-/// Liefert alle Dateien unter den ausführbaren Standardpfaden.
+/// Returns all files below the standard executable paths.
 fn listing_program_paths(text: &str, kind: &str) -> Vec<String> {
     let prefixes = [
         "usr/bin/",
@@ -156,12 +156,12 @@ fn listing_program_paths(text: &str, kind: &str) -> Vec<String> {
     paths
 }
 
-/// Zählt echte Programmdateien in den ausführbaren Standardpfaden.
+/// Counts real program files in the standard executable paths.
 pub fn listing_program_files(text: &str, kind: &str) -> usize {
     listing_program_paths(text, kind).len()
 }
 
-/// Liefert die Basisnamen der Programmdateien in Kleinschreibung.
+/// Returns the base names of the program files in lowercase.
 fn listing_program_names(text: &str, kind: &str) -> Vec<String> {
     listing_program_paths(text, kind)
         .iter()
@@ -170,12 +170,12 @@ fn listing_program_names(text: &str, kind: &str) -> Vec<String> {
         .collect()
 }
 
-/// Shell-Befehl, der die `.desktop`-Dateien aus einem Paket ausliest.
+/// Shell command that reads the `.desktop` files from a package.
 ///
-/// Pakete ohne Desktop-Eintrag sind der Normalfall. `tar` und `cpio` enden
-/// dann mit Exit-Code 2 ("nicht im Archiv enthalten"), was in den Build-Logs
-/// wie ein Fehler aussah, obwohl die Pruefung erfolgreich war. Deshalb endet
-/// jeder Befehl neutral.
+/// Packages without a desktop entry are the normal case. `tar` and `cpio`
+/// then exit with code 2 ("not found in archive"), which looked like an error
+/// in the build logs even though the check succeeded. Therefore every command
+/// ends neutrally.
 pub fn desktop_entry_command(kind: &str, path: &str) -> String {
     match kind {
         "pkg" => format!(
@@ -194,12 +194,12 @@ pub fn desktop_entry_command(kind: &str, path: &str) -> String {
     }
 }
 
-/// Liest die Programmnamen aus den `Exec=`-Zeilen von Desktop-Dateien.
+/// Reads the program names from the `Exec=` lines of desktop files.
 pub fn desktop_exec_names(text: &str) -> Vec<String> {
-    // Huelle-Programme, die selbst nicht im Paket liegen muessen.
+    // Wrapper programs that do not need to be in the package themselves.
     const WRAPPERS: &[&str] = &["env", "sh", "bash", "dash", "zsh", "exec", "nohup"];
-    // Ein Interpreter startet ein Skript aus /usr/share; dessen Dateiname ist
-    // kein Programm im Paket und darf nicht als solches geprueft werden.
+    // An interpreter starts a script from /usr/share; its file name is
+    // not a program in the package and must not be checked as one.
     const INTERPRETERS: &[&str] = &[
         "python", "python3", "perl", "ruby", "java", "node", "electron", "wine",
     ];
@@ -227,9 +227,9 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
         if interpreter {
             continue;
         }
-        // Eintraege wie `Exec=/bin/sh -c "$SHELL -i -c example-app"` nennen das
-        // eigentliche Programm erst hinter der Shell. Deshalb wird der erste
-        // plausible Programmtoken gesucht, nicht nur der erste Token.
+        // Entries like `Exec=/bin/sh -c "$SHELL -i -c example-app"` name the
+        // actual program only behind the shell. Therefore the first plausible
+        // program token is searched for, not just the first token.
         let mut found: Option<String> = None;
         let mut interpreted = false;
         for raw in value.split_whitespace() {
@@ -270,12 +270,12 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
     names
 }
 
-/// Ein Paket mit Desktop-Eintrag muss die dort genannte Binary enthalten.
+/// A package with a desktop entry must contain the binary it names.
 ///
-/// Verglichen wird gegen *alle* Dateien im Paket, nicht nur gegen die
-/// Standard-Bin-Verzeichnisse: ein Desktop-Eintrag darf auf ein Startskript
-/// unter `/usr/share/...` zeigen. Mit der engeren Pruefung wurde ein solches
-/// Paket als unvollstaendig verworfen, obwohl die Datei enthalten war.
+/// The comparison is against *all* files in the package, not only the
+/// standard bin directories: a desktop entry may point to a start script
+/// under `/usr/share/...`. With the narrower check such a package was
+/// discarded as incomplete even though the file was contained.
 fn desktop_binary_missing(listing: &str, kind: &str, desktop_text: &str) -> bool {
     let execs = desktop_exec_names(desktop_text);
     if execs.is_empty() {
@@ -288,7 +288,7 @@ fn desktop_binary_missing(listing: &str, kind: &str, desktop_text: &str) -> bool
         .any(|exec| names.iter().any(|program| program == exec))
 }
 
-/// Basisnamen aller Dateien im Paket (Kleinschreibung), ohne Verzeichnisse.
+/// Base names of all files in the package (lowercase), without directories.
 fn listing_all_names(text: &str, kind: &str) -> Vec<String> {
     let mut names = Vec::new();
     for line in text.lines() {
@@ -306,21 +306,21 @@ fn listing_all_names(text: &str, kind: &str) -> Vec<String> {
     names
 }
 
-/// Ergebnis der Paketprüfung. Der Aufrufer entscheidet anhand dieses
-/// Ergebnisses, ob die nächste Strategiestufe versucht wird.
+/// Result of the package verification. The caller uses this result to decide
+/// whether the next strategy stage is attempted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyOutcome {
     Ok,
-    /// Kompiliertes Projekt, aber das Paket enthält keine Programmdateien.
+    /// Project compiled, but the package contains no program files.
     NoProgramFiles,
-    /// Desktop-Eintrag vorhanden, aber die dort genannte Binary fehlt.
+    /// Desktop entry present, but the binary it names is missing.
     MissingDesktopBinary,
-    /// Paket ist leer oder besteht nur aus Metadaten.
+    /// Package is empty or consists only of metadata.
     Invalid,
 }
 
-/// Prüft alle gebauten Pakete im Container. Ein Paket ohne Nutzdateien wird
-/// entfernt und führt zum automatischen Wechsel auf die nächste Strategie.
+/// Verifies all built packages in the container. A package without payload
+/// files is removed and triggers the automatic switch to the next strategy.
 pub fn verify_built_packages(
     container: &BuildContainer,
     config: &BuildConfig,
@@ -336,9 +336,9 @@ pub fn verify_built_packages(
     let mut invalid: Vec<String> = Vec::new();
     let mut compiled_without_program = false;
     let mut desktop_without_binary = false;
-    // Pakete dieses Laufs, die zwar Dateien enthalten, aber kein Programm.
+    // Packages of this run that contain files but no program.
     let mut without_program: Vec<String> = Vec::new();
-    // Mindestens ein Paket des Laufs enthaelt ein Programm.
+    // At least one package of the run contains a program.
     let mut produced_program = false;
 
     for raw in listing.text.lines() {
@@ -391,9 +391,9 @@ pub fn verify_built_packages(
             .unwrap_or_default();
         let missing_desktop_binary =
             compiled && desktop_binary_missing(&output.text, kind, &desktop_text);
-        // Ein enthaltenes Programm ist der staerkste Beleg fuer ein
-        // gueltiges Paket - unabhaengig von seiner Groesse. Die Groessen-
-        // heuristik greift nur, wenn keine Programmdatei erkannt wird.
+        // A contained program is the strongest evidence of a valid package -
+        // independent of its size. The size heuristic only applies when no
+        // program file is detected.
         let plausible = !missing_desktop_binary
             && if program_files > 0 {
                 true
@@ -408,9 +408,9 @@ pub fn verify_built_packages(
             desktop_without_binary = true;
             invalid.push(path.to_string());
         } else if program_files == 0 && files > 0 {
-            // Kann ein Teilpaket sein (Daten, Doku, Entwicklungsdateien). Erst
-            // nach der Schleife entscheiden: nur wenn kein einziges Paket dieses
-            // Laufs ein Programm enthaelt, ist es ein Fehler.
+            // May be a subpackage (data, docs, development files). Decide only
+            // after the loop: it is an error only if not a single package of
+            // this run contains a program.
             without_program.push(path.to_string());
         } else {
             invalid.push(path.to_string());
@@ -418,7 +418,7 @@ pub fn verify_built_packages(
     }
 
     if produced_program {
-        // Teilpakete ohne Programm sind bei geteilten Paketen normal.
+        // Subpackages without a program are normal for split packages.
         without_program.clear();
     } else if !without_program.is_empty() {
         compiled_without_program = true;
@@ -461,7 +461,7 @@ mod exec_tests {
     use super::desktop_exec_names;
 
     #[test]
-    fn exec_hinter_shell_wird_erkannt() {
+    fn exec_behind_shell_is_detected() {
         let text = "Name=example-app\nExec=/bin/sh -c \"\\$SHELL -i -c example-app\"\n";
         assert_eq!(desktop_exec_names(text), vec!["example-app".to_string()]);
 
@@ -470,8 +470,8 @@ mod exec_tests {
     }
 
     #[test]
-    fn interpreter_startet_das_eigentliche_programm() {
-        // Ein Python-/Java-Start ist keine Programmdatei im Paket.
+    fn interpreter_starts_the_actual_program() {
+        // A Python/Java start is not a program file in the package.
         assert!(desktop_exec_names("Exec=python3 /usr/share/example/app.py\n").is_empty());
         assert!(desktop_exec_names("Exec=java -jar /usr/share/example/app.jar\n").is_empty());
         assert!(
@@ -481,7 +481,7 @@ mod exec_tests {
     }
 
     #[test]
-    fn exec_mit_env_und_pfad_wird_erkannt() {
+    fn exec_with_env_and_path_is_detected() {
         assert_eq!(
             desktop_exec_names("Exec=env LC_ALL=C /usr/bin/sample-tool --run\n"),
             vec!["sample-tool".to_string()]
@@ -497,8 +497,8 @@ mod exec_tests {
 mod tests {
     use super::*;
 
-    // Aufgezeichnete Ausgaben echter Werkzeuge: GNU tar 1.35 auf einem
-    // .pkg.tar.zst und dpkg-deb (bsdtar) auf einem .deb.
+    // Recorded output of real tools: GNU tar 1.35 on a
+    // .pkg.tar.zst and dpkg-deb (bsdtar) on a .deb.
     const TAR_LISTING: &str = "\
 -rw-r--r-- root/root      6443 2026-11-08 08:20 .BUILDINFO
 -rw-r--r-- root/root       776 2026-11-08 08:20 .MTREE
@@ -518,8 +518,8 @@ lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> exampl
 ";
 
     #[test]
-    fn programmdateien_werden_in_allen_formaten_erkannt() {
-        // Symlinks zaehlen mit, weil das Ziel im Pfad steht (`-> ziel`).
+    fn program_files_are_detected_in_all_formats() {
+        // Symlinks count because the target is in the path (`-> target`).
         assert_eq!(listing_program_files(TAR_LISTING, "pkg"), 2);
         assert_eq!(listing_program_files(DEB_LISTING, "deb"), 2);
         assert_eq!(
@@ -533,18 +533,15 @@ lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> exampl
     }
 
     #[test]
-    fn groesse_steht_in_der_dritten_spalte() {
+    fn size_is_in_the_third_column() {
         let (files, bytes, has_size) = listing_payload_with_size(TAR_LISTING, "pkg", None);
-        assert!(
-            has_size,
-            "Groesse muss aus der echten Spalte gelesen werden"
-        );
+        assert!(has_size, "size must be read from the real column");
         assert_eq!(files, 3);
         assert_eq!(bytes, 1413);
     }
 
     #[test]
-    fn dateiname_mit_leerzeichen_bleibt_vollstaendig() {
+    fn file_name_with_spaces_stays_complete() {
         let (_, _, raw) = listing_entry(
             "-rw-r--r-- root/root 12 2026-11-08 08:20 usr/share/app/data file.txt",
             "pkg",
@@ -554,14 +551,14 @@ lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> exampl
     }
 
     #[test]
-    fn metadaten_und_verzeichnisse_zaehlen_nicht_als_inhalt() {
+    fn metadata_and_directories_do_not_count_as_payload() {
         let (files, _, _) = listing_payload_with_size(TAR_LISTING, "pkg", None);
-        assert_eq!(files, 3, "nur usr/-Dateien zaehlen");
+        assert_eq!(files, 3, "only usr/ files count");
         assert_eq!(listing_program_files(TAR_LISTING, "pkg"), 2);
     }
 
     #[test]
-    fn deb_metadaten_alleine_sind_unvollstaendig() {
+    fn deb_metadata_alone_is_incomplete() {
         let meta = "\
 drwxr-xr-x root/root         0 2026-11-29 13:38 ./
 -rw-r--r-- root/root       100 2026-11-29 13:38 ./usr/share/doc/example-app/copyright
@@ -571,7 +568,7 @@ drwxr-xr-x root/root         0 2026-11-29 13:38 ./
     }
 
     #[test]
-    fn paket_mit_desktop_eintrag_ohne_binary_wird_erkannt() {
+    fn package_with_desktop_entry_without_binary_is_detected() {
         let wrong = "\
 -rwxr-xr-x root/root      1401 2026-11-08 08:20 usr/bin/other-tool
 -rw-r--r-- root/root       120 2026-11-08 08:20 usr/share/applications/sample-tool.desktop
@@ -590,12 +587,12 @@ drwxr-xr-x root/root         0 2026-11-29 13:38 ./
         assert!(!desktop_binary_missing("/usr/bin/sample-tool\n", "pkg", ""));
     }
 
-    /// Aufgezeichnete Ausgabe von `tar -tvf` fuer ein Paket, dessen
-    /// Desktop-Eintrag auf ein Startskript unter `/usr/share` zeigt. Das
-    /// Skript ist im Paket enthalten und darf nicht als fehlend gelten; vorher
-    /// wurde ein solches Paket als unvollstaendig verworfen.
+    /// Recorded output of `tar -tvf` for a package whose desktop entry points
+    /// to a start script under `/usr/share`. The script is contained in the
+    /// package and must not count as missing; previously such a package was
+    /// discarded as incomplete.
     #[test]
-    fn desktop_eintrag_darf_auf_startskript_unter_share_zeigen() {
+    fn desktop_entry_may_point_to_start_script_under_share() {
         let listing = "\
 drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/
 drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/bin/
@@ -609,7 +606,7 @@ drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/share/example/
             "pkg",
             "Exec=/usr/share/example/example-app.sh\n"
         ));
-        // Ein wirklich fehlendes Programm bleibt ein Fehler.
+        // A genuinely missing program remains an error.
         assert!(desktop_binary_missing(
             listing,
             "pkg",
@@ -618,14 +615,14 @@ drwxr-xr-x root/root         0 2026-12-01 20:55 ./usr/share/example/
     }
 
     #[test]
-    fn desktop_befehl_kennt_alle_paketformate() {
+    fn desktop_command_knows_all_package_formats() {
         for kind in ["pkg", "deb", "rpm"] {
             let command = desktop_entry_command(kind, "/work/dist/app.pkg");
             assert!(
                 command.contains("usr/share/applications/*.desktop"),
                 "{kind}: {command}"
             );
-            // Ein Paket ohne Desktop-Eintrag darf keinen Fehlercode erzeugen.
+            // A package without a desktop entry must not produce an error code.
             assert!(command.ends_with("|| true"), "{kind}: {command}");
         }
     }

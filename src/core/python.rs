@@ -1,10 +1,9 @@
-//! Laufzeitabhaengigkeiten eines Python-Projekts.
+//! Runtime dependencies of a Python project.
 //!
-//! `pyproject.toml` nennt die Python-Distributionen (PEP 508). Sie werden
-//! ueber `assets/python_packages.json` und eine Namenskonvention auf
-//! Distributionspakete abgebildet. Es wird nichts aus PyPI installiert: die
-//! Pakete kommen aus der Distribution, damit sie mit dem System-Python
-//! zusammenpassen.
+//! `pyproject.toml` names the Python distributions (PEP 508). They are mapped
+//! to distribution packages via `assets/python_packages.json` and a naming
+//! convention. Nothing is installed from PyPI: the packages come from the
+//! distribution so that they match the system Python.
 
 use crate::core::distro::DistroFamily;
 use std::collections::BTreeMap;
@@ -14,13 +13,13 @@ const PYTHON_PACKAGES: &str = include_str!("../../assets/python_packages.json");
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PythonDependencies {
-    /// Harte Laufzeitabhaengigkeiten als Distributionspakete.
+    /// Hard runtime dependencies as distribution packages.
     pub required: Vec<String>,
-    /// Schwere/optionale Abhaengigkeiten (Arch: optdepends, Debian/RPM: weak).
+    /// Heavy/optional dependencies (Arch: optdepends, Debian/RPM: weak).
     pub optional: Vec<String>,
-    /// Namen ohne Distributionspaket oder mit fremdem Marker.
+    /// Names without a distribution package or with a foreign marker.
     pub skipped: Vec<String>,
-    /// Verteilungen ohne Distributionspaket, die ins Paket gebundelt werden.
+    /// Distributions without a distribution package that are bundled.
     pub vendor: Vec<String>,
 }
 
@@ -38,7 +37,7 @@ struct Table {
     families: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
-/// Liest `pyproject.toml` aus dem Projekt und bildet die Abhaengigkeiten ab.
+/// Reads `pyproject.toml` from the project and maps the dependencies.
 pub fn runtime_dependencies(src: &Path, family: &DistroFamily) -> PythonDependencies {
     let Ok(text) = std::fs::read_to_string(src.join("pyproject.toml")) else {
         return PythonDependencies::default();
@@ -92,8 +91,8 @@ pub fn runtime_dependencies_from_pyproject(
                     .iter()
                     .any(|name| normalize(name) == distribution)
                 {
-                    // Kein Distributionspaket: die Verteilung selbst ins Paket
-                    // legen. pip bekommt den Original-Spec (ohne Marker).
+                    // No distribution package: bundle the distribution itself
+                    // into the package. pip gets the original spec (no marker).
                     let spec = requirement
                         .split(';')
                         .next()
@@ -138,7 +137,7 @@ fn push_unique(list: &mut Vec<String>, value: String) {
     }
 }
 
-/// PEP 503: Kleinschreibung, `-`, `_` und `.` werden zu einem Bindestrich.
+/// PEP 503: lowercase, `-`, `_` and `.` collapse into a single hyphen.
 fn normalize(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut dash = false;
@@ -171,7 +170,7 @@ fn valid_package_name(name: &str) -> bool {
         && !name.starts_with('-')
 }
 
-/// Liefert den Inhalt eines TOML-Abschnitts ohne die Kopfzeile.
+/// Returns the body of a TOML section without its header line.
 fn toml_section<'a>(text: &'a str, header: &str) -> Option<&'a str> {
     let start = text.find(&format!("[{header}]"))?;
     let body = &text[start + header.len() + 2..];
@@ -181,9 +180,9 @@ fn toml_section<'a>(text: &'a str, header: &str) -> Option<&'a str> {
     }
 }
 
-/// Liest ein String-Array (`key = [ "a", "b" ]`) aus einem TOML-Abschnitt.
-/// Klammern innerhalb von Anfuehrungszeichen (z. B. `uvicorn[standard]`)
-/// beenden das Array nicht.
+/// Reads a string array (`key = [ "a", "b" ]`) from a TOML section.
+/// Brackets inside quotes (for example `uvicorn[standard]`) do not terminate
+/// the array.
 fn toml_array(section: &str, key: &str) -> Vec<String> {
     let needle = format!("{key} = [");
     let Some((start, _)) = section.match_indices(&needle).find(|(offset, _)| {
@@ -228,7 +227,7 @@ fn toml_array(section: &str, key: &str) -> Vec<String> {
     values
 }
 
-/// Zerlegt eine PEP-508-Abhaengigkeit in Name, Extras und Marker.
+/// Splits a PEP 508 requirement into name, extras and marker.
 fn parse_requirement(requirement: &str) -> Option<(String, Vec<String>, String)> {
     let (left, marker) = match requirement.split_once(';') {
         Some((left, marker)) => (left.trim(), marker.trim().to_string()),
@@ -255,7 +254,7 @@ fn parse_requirement(requirement: &str) -> Option<(String, Vec<String>, String)>
     Some((name, extras, marker))
 }
 
-/// Marker, die auf einem Linux-Ziel nie gelten. `!= 'win32'` bleibt gueltig.
+/// Markers that never apply to a Linux target. `!= 'win32'` stays valid.
 fn marker_is_foreign(marker: &str) -> bool {
     let marker = marker.to_ascii_lowercase();
     if marker.is_empty() {
@@ -284,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn liest_abhaengigkeiten_und_filtert_fremde_marker() {
+    fn reads_dependencies_and_filters_foreign_markers() {
         let text = r#"
 [project]
 name = "example"
@@ -305,7 +304,7 @@ dependencies = [
     }
 
     #[test]
-    fn ueberschreibt_bekannte_distributionen() {
+    fn overrides_known_distributions() {
         let text = "[project]\ndependencies = [\"PySide6>=6.5\"]\n";
         assert_eq!(
             deps(text, DistroFamily::Arch).required,
@@ -322,7 +321,7 @@ dependencies = [
     }
 
     #[test]
-    fn optionale_abhaengigkeiten_und_extras() {
+    fn optional_dependencies_and_extras() {
         let text =
             "[project]\ndependencies = [\"nvidia-ml-py>=11\", \"uvicorn[standard]>=0.20\", \"sounddevice>=0.4\"]\n";
         let arch = deps(text, DistroFamily::Arch);
@@ -337,7 +336,7 @@ dependencies = [
     }
 
     #[test]
-    fn vendort_verteilungen_ohne_distributionspaket() {
+    fn vendors_distributions_without_distro_package() {
         let text = "[project]\ndependencies = [\"sounddevice>=0.4.6\"]\n";
         let arch = deps(text, DistroFamily::Arch);
         assert_eq!(arch.vendor, vec!["sounddevice>=0.4.6".to_string()]);
@@ -349,7 +348,7 @@ dependencies = [
     }
 
     #[test]
-    fn ignoriert_kommentare_im_abhaengigkeitsarray() {
+    fn ignores_comments_in_dependency_array() {
         let text = "[project]\ndependencies = [\n  # (\"none_dealloc: deallocating\")\n  \"example-lib>=1\",\n  # ]\n  \"example-extra>=2\",\n]\n";
         let found = deps(text, DistroFamily::Arch);
         assert_eq!(
@@ -362,7 +361,7 @@ dependencies = [
     }
 
     #[test]
-    fn ignoriert_optional_dependency_gruppen() {
+    fn ignores_optional_dependency_groups() {
         let text = "[project]\ndependencies = [\"example-lib; extra == 'docs'\"]\n[project.optional-dependencies]\ndocs = [\"example-doc\"]\n";
         assert!(deps(text, DistroFamily::Arch).required.is_empty());
     }

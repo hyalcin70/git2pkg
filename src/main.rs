@@ -5,7 +5,7 @@ mod gui;
 use std::env;
 use std::process::Command;
 
-/// Eingebettetes Programm-Icon für Titelleiste, Taskleiste und Alt-Tab.
+/// Embedded program icon for title bar, task bar and Alt-Tab.
 fn app_icon() -> Option<egui::IconData> {
     const ICON: &[u8] = include_bytes!("../assets/app_icon.png");
     let image = image::load_from_memory(ICON).ok()?.to_rgba8();
@@ -17,8 +17,8 @@ fn app_icon() -> Option<egui::IconData> {
     })
 }
 
-/// Position des zweiten angeschlossenen Monitors aus `xrandr` lesen.
-/// Fällt auf `None` zurück, wenn nur ein Monitor vorhanden ist oder xrandr fehlt.
+/// Read the position of the second connected monitor from `xrandr`.
+/// Falls back to `None` when only one monitor is present or xrandr is missing.
 fn second_monitor_position() -> Option<egui::Pos2> {
     let output = Command::new("xrandr").arg("--query").output().ok()?;
     if !output.status.success() {
@@ -31,7 +31,7 @@ fn second_monitor_position() -> Option<egui::Pos2> {
             continue;
         }
         for token in line.split_whitespace() {
-            // Geometrie sieht z. B. aus wie `1920x1080+1920+0`.
+            // Geometry looks e.g. like `1920x1080+1920+0`.
             if token.contains('x') && (token.contains('+') || token.contains('-')) {
                 if let Some(offset) = parse_geometry(token) {
                     offsets.push(offset);
@@ -75,14 +75,14 @@ fn parse_geometry(token: &str) -> Option<(i32, i32)> {
     Some((*numbers.first()?, *numbers.get(1)?))
 }
 
-/// Schreibt auf stdout, ohne bei einer geschlossenen Pipe zu panicken
-/// (`git2pkg --help | head` beendet den Leser nach der ersten Zeile).
+/// Writes to stdout without panicking on a closed pipe
+/// (`git2pkg --help | head` closes the reader after the first line).
 pub fn say(text: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stdout(), "{text}");
 }
 
-/// Wie [`say`], aber auf stderr.
+/// Like [`say`], but on stderr.
 pub fn say_err(text: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "{text}");
@@ -136,9 +136,9 @@ fn main() -> eframe::Result<()> {
         cli::reset_learning();
         return Ok(());
     }
-    // `--cli` darf nicht nur an erster Stelle stehen: `--target=... --cli URL`
-    // ist eine gueltige Eingabe. Ein Aufruffehler endet mit Status 2, damit
-    // Skripte ihn von einem erfolgreichen GUI-Start unterscheiden koennen.
+    // `--cli` must not only be allowed in first position: `--target=... --cli URL`
+    // is a valid input. A usage error exits with status 2 so that
+    // scripts can distinguish it from a successful GUI start.
     if let Some(index) = args
         .iter()
         .position(|arg| arg == "--cli" || arg.starts_with("--cli="))
@@ -161,15 +161,15 @@ fn main() -> eframe::Result<()> {
     }
 
     let monitor_position = second_monitor_position();
-    // Wayland erlaubt Clients nicht, ihre Fenster selbst zu positionieren.
-    // Wenn ein zweiter Monitor vorhanden ist, daher X11/XWayland nutzen.
+    // Wayland does not allow clients to position their windows themselves.
+    // So if a second monitor is present, use X11/XWayland.
     if monitor_position.is_some() && env::var_os("WAYLAND_DISPLAY").is_some() {
         env::remove_var("WAYLAND_DISPLAY");
     }
 
     let viewport = egui::ViewportBuilder::default()
-        // App-ID = Name der Desktop-Datei: so ordnet die Taskleiste das Fenster
-        // der Anwendung zu und zeigt das richtige Symbol statt eines Ersatzes.
+        // App ID = name of the desktop file: this way the task bar associates the
+        // window with the application and shows the correct icon instead of a fallback.
         .with_app_id("git2pkg")
         .with_inner_size([1145.0, 780.0])
         .with_min_inner_size([785.0, 520.0])
@@ -204,7 +204,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_geometry_liest_monitor_offsets() {
+    fn parse_geometry_reads_monitor_offsets() {
         assert_eq!(parse_geometry("1920x1080+1920+0"), Some((1920, 0)));
         assert_eq!(parse_geometry("1920x1080+0+0"), Some((0, 0)));
         assert_eq!(parse_geometry("2560x1440+1920-40"), Some((1920, -40)));

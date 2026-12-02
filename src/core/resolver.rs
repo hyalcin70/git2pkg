@@ -1,5 +1,5 @@
-//! Regex-basierte Analyse von Compiler-Ausgaben: fehlende Header,
-//! pkg-config-Pakete und CMake-Module.
+//! Regex-based analysis of compiler output: missing headers,
+//! pkg-config packages and CMake modules.
 
 use crate::core::distro::DistroFamily;
 use regex::Regex;
@@ -10,14 +10,14 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Mitgelieferte Start-Wissensbasis; lokale Learnings ergänzen diese.
+/// Bundled starting knowledge base; local learnings extend it.
 const DEFAULT_MAPPINGS: &str = include_str!("../../assets/default_mappings.json");
-/// Bibliotheken, die eine Distribution nicht mehr anbietet. Bewusst eine
-/// eigene Datei: `default_mappings.json` ist eine flache Zuordnung.
+/// Libraries a distribution no longer offers. Deliberately a separate file:
+/// `default_mappings.json` is a flat mapping.
 const STUB_LIBRARIES: &str = include_str!("../../assets/stub_libraries.json");
 
-/// Obergrenzen für die Lerndatei. Sie verhindern unbegrenztes Wachstum; bei
-/// Überschreitung werden die am längsten nicht mehr benutzten Einträge entfernt.
+/// Upper bounds for the learning file. They prevent unbounded growth; when
+/// exceeded, the entries unused for the longest time are removed.
 const MAX_LEARNED_PACKAGES: usize = 2000;
 const MAX_NEGATIVE_ENTRIES: usize = 512;
 const MAX_BUILD_FIXES: usize = 128;
@@ -33,10 +33,10 @@ pub enum MissingDep {
     PkgConfig(String),
     CMakeModule(String),
     Tool(String),
-    /// Linker-Fehler `cannot find -l<name>` (soname ohne Entwicklungsdatei).
+    /// Linker error `cannot find -l<name>` (soname without a development file).
     Library(String),
-    /// Ein CMake-Finder meldet eine kaputte oder leere Version, obwohl das
-    /// Paket installiert ist. Das ist kein fehlendes Paket.
+    /// A CMake finder reports a broken or empty version although the package
+    /// is installed. That is not a missing package.
     FinderBroken(String),
 }
 
@@ -58,9 +58,9 @@ impl MissingDep {
         matches!(self, MissingDep::FinderBroken(_))
     }
 
-    /// Suchbegriff für den Paketmanager: immer kleingeschrieben, da Linux-
-    /// Paketnamen praktisch nie Großbuchstaben enthalten (`Boost` -> `boost`).
-    /// Ursprünglicher Name aus der Compiler-Ausgabe (mit Großschreibung).
+    /// Search term for the package manager: always lowercase, since Linux
+    /// package names practically never contain uppercase (`Boost` -> `boost`).
+    /// Original name from the compiler output (with capitalization).
     pub fn raw_name(&self) -> &str {
         match self {
             MissingDep::Header(h) => h,
@@ -85,21 +85,20 @@ impl MissingDep {
     }
 }
 
-/// Ein Finder-/Versionsfehler darf eine bereits verifizierte Zuordnung nicht
-/// abwerten: Das Paket ist installiert, der Find-Mechanismus des Projekts ist
-/// defekt.
+/// A finder/version error must not downgrade an already verified mapping:
+/// the package is installed, the project's find mechanism is broken.
 pub fn should_penalize_mapping(dep: &MissingDep) -> bool {
     !dep.is_finder_broken()
 }
 
-/// Generische Wissensbasis: CMake-Modul- und pkg-config-Namen auf die
-/// passenden Distributionspakete abbilden. Das ist ausdrücklich *keine*
-/// projekt- oder anwendungsspezifische Sonderbehandlung: Jeder Eintrag gilt
-/// für alle Projekte, die diese Bibliothek verwenden. Unbekannte Namen fallen
-/// auf den Namen selbst zurück und werden anschließend verifiziert.
-/// Verteilt die Konfigurationstabelle `family:Modul` einmalig und
-/// kleingeschrieben. Sie ist die gemeinsame Quelle; die `match`-Liste weiter
-/// unten bleibt nur als Rueckfall fuer Namen, die dort noch fehlen.
+/// Generic knowledge base: map CMake module and pkg-config names to the
+/// matching distribution packages. This is explicitly *not* a project- or
+/// application-specific special case: every entry applies to all projects that
+/// use this library. Unknown names fall back to the name itself and are
+/// verified afterwards.
+/// Distributes the `family:Module` configuration table once and in lowercase.
+/// It is the shared source; the `match` list further below remains only as a
+/// fallback for names that are still missing there.
 fn mapping_table() -> &'static std::collections::HashMap<String, String> {
     static TABLE: std::sync::OnceLock<std::collections::HashMap<String, String>> =
         std::sync::OnceLock::new();
@@ -112,7 +111,7 @@ fn mapping_table() -> &'static std::collections::HashMap<String, String> {
     })
 }
 
-/// Familienkuerzel aus dem Paketmanager-Namen.
+/// Family key from the package manager name.
 fn family_key_for_manager(package_manager: &str) -> Option<&'static str> {
     match package_manager {
         "pacman" => Some("arch"),
@@ -242,7 +241,7 @@ pub fn distro_package_name(name: &str, package_manager: &str) -> Option<&'static
     }
 }
 
-/// Aus der Ausgabe eines Paket-Suchbefehls den ersten brauchbaren Paketnamen ziehen.
+/// Pull the first usable package name from a package search command's output.
 pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> Vec<String> {
     let mut packages: Vec<String> = Vec::new();
     for line in output.lines() {
@@ -251,8 +250,8 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
             continue;
         }
         let name = match package_manager {
-            // `apt-cache search` liefert "name - Beschreibung", `apt-file search`
-            // dagegen "name: /pfad". Beide Formen muessen parsebar bleiben.
+            // `apt-cache search` yields "name - description", `apt-file search`
+            // instead "name: /path". Both forms must stay parseable.
             "apt" => match line.split_once(": /") {
                 Some((head, _)) => head.trim().to_string(),
                 None => line
@@ -265,7 +264,7 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
                 if let Some((head, _)) = line.split_once(':') {
                     head.rsplit('/').next().unwrap_or(head).to_string()
                 } else if line.contains('/') {
-                    continue; // reiner Dateipfad aus pacman -Fq
+                    continue; // pure file path from pacman -Fq
                 } else {
                     line.to_string()
                 }
@@ -288,8 +287,8 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
             packages.push(name);
         }
     }
-    // Exakter Name zuerst, dann Praefix (auch lib<term>), dann Suffix.
-    // Innerhalb einer Stufe bleibt die Reihenfolge der Paketmanager-Ausgabe.
+    // Exact name first, then prefix (also lib<term>), then suffix.
+    // Within a rank the order of the package manager output stays.
     let term = term.to_ascii_lowercase();
     let rank = |name: &str| -> u8 {
         if name == term {
@@ -306,16 +305,16 @@ pub fn packages_from_search(output: &str, term: &str, package_manager: &str) -> 
     packages
 }
 
-/// Dateiname eines Build-Stubs, falls die Distribution diese Bibliothek fuer
-/// diese Familie nicht mehr anbietet (`family:linker_name` -> Dateiname).
+/// File name of a build stub if the distribution no longer offers this
+/// library for this family (`family:linker_name` -> file name).
 pub fn stub_library_file(family: &str, library: &str) -> Option<String> {
     let table: HashMap<String, String> = serde_json::from_str(STUB_LIBRARIES).ok()?;
     let key = format!("{}:{}", family.to_ascii_lowercase(), library);
     table.get(&key).cloned()
 }
 
-/// Erster Treffer der generischen Suche. Die vollstaendige Liste liefert
-/// `packages_from_search`; mehrere Pakete koennen denselben Namensteil tragen.
+/// First hit of the generic search. The full list is provided by
+/// `packages_from_search`; several packages can share the same name part.
 #[cfg(test)]
 pub fn package_from_search(output: &str, term: &str, package_manager: &str) -> Option<String> {
     packages_from_search(output, term, package_manager)
@@ -323,8 +322,8 @@ pub fn package_from_search(output: &str, term: &str, package_manager: &str) -> O
         .next()
 }
 
-/// Paketnamen aus einer `zypper`-Tabellenzeile lesen
-/// (`   | libfoo-devel | Beschreibung | package`).
+/// Read package names from a `zypper` table row
+/// (`   | libfoo-devel | description | package`).
 fn zypper_package_name(line: &str) -> Option<String> {
     let trimmed = line.trim();
     let name = if trimmed.contains('|') {
@@ -339,15 +338,15 @@ fn zypper_package_name(line: &str) -> Option<String> {
     }
 }
 
-/// Paketnamen aus einer `dnf`-Zeile lesen. `dnf provides` liefert
-/// `name-version-release.arch : Beschreibung`, `dnf search` dagegen
-/// `name.arch<TAB>Beschreibung`.
+/// Read package names from a `dnf` line. `dnf provides` yields
+/// `name-version-release.arch : description`, `dnf search` instead
+/// `name.arch<TAB>description`.
 fn dnf_package_name(line: &str) -> Option<String> {
     let token = line.split_whitespace().next()?.trim();
     if token.is_empty() {
         return None;
     }
-    // Epoch-Präfix: `1:foo-1.0-1.x86_64` -> `foo-1.0-1.x86_64`
+    // Epoch prefix: `1:foo-1.0-1.x86_64` -> `foo-1.0-1.x86_64`
     let token = match token.rsplit_once(':') {
         Some((epoch, rest)) if !epoch.is_empty() && epoch.chars().all(|c| c.is_ascii_digit()) => {
             rest
@@ -372,7 +371,7 @@ fn dnf_package_name(line: &str) -> Option<String> {
             .map(|c| c.is_ascii_digit())
             .unwrap_or(false)
     {
-        // Version und Release abschneiden.
+        // Cut off version and release.
         name = parts[..parts.len() - 2].join("-");
     }
     if name.is_empty() {
@@ -382,10 +381,10 @@ fn dnf_package_name(line: &str) -> Option<String> {
     }
 }
 
-/// Prüft, ob ein Paketname wirklich zum Suchbegriff gehört. Reine
-/// Teilstring-Treffer sind zu unscharf (`ecm` steckt auch mitten in anderen Namen).
-/// Der Begriff muss am Anfang oder Ende stehen (inkl. `lib`-Präfix); Treffer
-/// mitten im Namen sind zu unscharf.
+/// Checks whether a package name really belongs to the search term. Pure
+/// substring hits are too fuzzy (`ecm` also sits inside other names).
+/// The term must be at the start or end (including a `lib` prefix); hits in
+/// the middle of a name are too fuzzy.
 fn package_name_matches(name: &str, term: &str) -> bool {
     if name == term {
         return true;
@@ -396,17 +395,17 @@ fn package_name_matches(name: &str, term: &str) -> bool {
     if name.ends_with(term) {
         return true;
     }
-    // Modulnamen wie `libiniparser` entsprechen Paketen wie `iniparser-devel`.
+    // Module names like `libiniparser` map to packages like `iniparser-devel`.
     if let Some(stripped) = term.strip_prefix("lib") {
         if stripped.len() >= 3 && (name.starts_with(stripped) || name.ends_with(stripped)) {
             return true;
         }
     }
-    // Suchbegriff enthält den Paketnamen, z. B. `libpng` -> `png`.
+    // The search term contains the package name, for example `libpng` -> `png`.
     term.ends_with(name) && name.len() >= 3
 }
 
-/// Stabile Art-Bezeichnung einer Abhängigkeit für den Lernschlüssel.
+/// Stable kind label of a dependency for the learning key.
 pub fn dependency_kind(dep: &MissingDep) -> &'static str {
     match dep {
         MissingDep::Header(_) => "header",
@@ -422,7 +421,7 @@ fn negative_key(family: &str, package: &str) -> String {
     format!("{}|{}", family, package.to_ascii_lowercase())
 }
 
-/// Stabile Kennung einer Abhängigkeit innerhalb eines Builds.
+/// Stable identifier of a dependency within a build.
 pub fn dependency_id(dep: &MissingDep) -> String {
     format!(
         "{}|{}",
@@ -444,8 +443,8 @@ fn legacy_dependency_key(family: &str, dep: &MissingDep) -> String {
     format!("{}|unknown|{}", family, dep.raw_name().to_ascii_lowercase())
 }
 
-/// Grobe Klassifikation eines fehlgeschlagenen Builds. Sie entscheidet, ob
-/// weitere Paketinstallationen überhaupt helfen können.
+/// Rough classification of a failed build. It decides whether further
+/// package installations can help at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
     Dependency,
@@ -454,17 +453,17 @@ pub enum FailureKind {
     Vendored,
     SourceCode,
     Packaging,
-    /// Das Build-Skript hat kein Paket erzeugt (`__GIT2PKG_NO_ARTIFACT__`).
+    /// The build script produced no package (`__GIT2PKG_NO_ARTIFACT__`).
     NoArtifact,
-    /// Das Paket enthaelt keine Binaries (`__GIT2PKG_EMPTY_PACKAGE__`).
+    /// The package contains no binaries (`__GIT2PKG_EMPTY_PACKAGE__`).
     EmptyPackage,
-    /// Die Toolchain der Distribution ist aelter als die MSRV des Projekts.
+    /// The distribution toolchain is older than the project's MSRV.
     Toolchain,
     Unknown,
 }
 
 impl FailureKind {
-    /// Kurzer Hinweis, ob weitere Paketinstallationen ueberhaupt helfen.
+    /// Short note on whether further package installations help at all.
     pub fn hint(self) -> &'static str {
         match self {
             FailureKind::EmptyPackage => {
@@ -499,7 +498,7 @@ impl FailureKind {
     }
 }
 
-/// Die MSRV des Projekts liegt ueber der rustc-Version der Distribution.
+/// The project's MSRV is above the distribution's rustc version.
 fn is_toolchain_too_old(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     if lower.contains("lock file version") && lower.contains("next-lockfile-bump") {
@@ -511,10 +510,10 @@ fn is_toolchain_too_old(output: &str) -> bool {
         || lower.contains("unsupported rust version")
 }
 
-/// Erste Zeile einer CMake-Fehlermeldung samt Kernaussage.
+/// First line of a CMake error message including its core statement.
 ///
-/// Wenn keine Paketinstallation mehr hilft, ist genau diese Zeile die Ursache;
-/// sie gehoert in die Zusammenfassung statt eines nichtssagenden "unknown".
+/// When no package installation helps anymore, exactly this line is the
+/// cause; it belongs in the summary instead of a meaningless "unknown".
 pub fn first_cmake_error(output: &str) -> Option<String> {
     let mut lines = output.lines().map(str::trim);
     while let Some(line) = lines.next() {
@@ -522,7 +521,7 @@ pub fn first_cmake_error(output: &str) -> Option<String> {
             continue;
         }
         let mut text = line.to_string();
-        // Die naechsten nichtleeren Zeilen nennen den eigentlichen Grund.
+        // The next non-empty lines name the actual reason.
         for _ in 0..3 {
             let Some(next) = lines.next() else { break };
             if next.is_empty() || next.starts_with("Call Stack") {
@@ -540,8 +539,8 @@ pub fn first_cmake_error(output: &str) -> Option<String> {
 }
 
 pub fn classify_failure(output: &str) -> FailureKind {
-    // Marker aus dem generierten Paketskript haben Vorrang: sie beschreiben
-    // den Zustand exakt, waehrend Textmuster nur Indizien sind.
+    // Markers from the generated package script take precedence: they describe
+    // the state exactly, while text patterns are only circumstantial evidence.
     if output.contains("__GIT2PKG_NO_ARTIFACT__") {
         return FailureKind::NoArtifact;
     }
@@ -570,8 +569,8 @@ pub fn classify_failure(output: &str) -> FailureKind {
     {
         return FailureKind::Packaging;
     }
-    // Nur echte Konflikte: "checking ... is at least version ... yes" ist
-    // eine erfolgreiche Configure-Pruefung und kein Versionskonflikt.
+    // Only real conflicts: "checking ... is at least version ... yes" is
+    // a successful configure check and not a version conflict.
     if lower.contains("but at least")
         || lower.contains("requires at least version")
         || lower.contains("version mismatch")
@@ -604,12 +603,12 @@ pub fn classify_failure(output: &str) -> FailureKind {
     FailureKind::Unknown
 }
 
-/// Erkennt fatale ABI-/Bundled-Finder-Konflikte, bei denen weitere
-/// Paketinstallationen nicht helfen können.
+/// Detects fatal ABI/bundled finder conflicts where further package
+/// installations cannot help.
 pub fn detect_abi_mismatch(output: &str) -> Option<String> {
     let lower = output.to_ascii_lowercase();
-    // Nur echte Konflikte: "nicht gefunden" oder eine leere Versionssonde ist
-    // eine fehlende Abhaengigkeit und darf die Aufloesung nicht abbrechen.
+    // Only real conflicts: "not found" or an empty version probe is a missing
+    // dependency and must not abort the resolution.
     if lower.contains("incompatible abi") || lower.contains("abi version mismatch") {
         return Some(
             "installed library has an incompatible ABI or the project's bundled find module rejects it"
@@ -619,7 +618,7 @@ pub fn detect_abi_mismatch(output: &str) -> Option<String> {
     None
 }
 
-/// Kurzschlüssel für die Wissensdatenbank, z. B. `arch` oder `debian`.
+/// Short key for the knowledge database, for example `arch` or `debian`.
 pub fn family_key(family: &DistroFamily) -> &'static str {
     match family {
         DistroFamily::Arch => "arch",
@@ -630,7 +629,7 @@ pub fn family_key(family: &DistroFamily) -> &'static str {
     }
 }
 
-/// Normalisiert eine Git-URL, damit der Profil-Hash stabil bleibt.
+/// Normalizes a Git URL so that the profile hash stays stable.
 fn normalize_repo_url(url: &str) -> String {
     let mut value = url.trim().to_ascii_lowercase();
     for prefix in ["https://", "http://", "git://", "ssh://"] {
@@ -651,7 +650,7 @@ fn normalize_repo_url(url: &str) -> String {
     value
 }
 
-/// SHA-256 des normalisierten Repository-Namens - ohne weitere Abhängigkeit.
+/// SHA-256 of the normalized repository name - without another dependency.
 fn sha256_hex(input: &str) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -737,12 +736,12 @@ fn repo_profile_key(url: &str) -> String {
     sha256_hex(url)
 }
 
-/// Anonymer, stabiler Schlüssel für ein Repository (ohne Klartextnamen).
+/// Anonymous, stable key for a repository (without a plain-text name).
 pub fn repo_hash(url: &str) -> String {
     repo_profile_key(url)
 }
 
-/// Nur kompilierte Build-Systeme werden für unvollständige Pakete profiliert.
+/// Only compiled build systems are profiled for incomplete packages.
 pub fn is_compiled_build_system(label: &str) -> bool {
     let value = label.to_ascii_lowercase();
     [
@@ -760,12 +759,12 @@ pub fn is_compiled_build_system(label: &str) -> bool {
     .any(|name| value.contains(name))
 }
 
-/// Erfolgreiche, generische Bauweise für ein Repo oder eine Strukturklasse.
+/// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct BuildRecipe {
     #[serde(default)]
     pub signature: String,
-    /// Distributionsfamilie, für die die Paketnamen gelten (arch/debian/…).
+    /// Distribution family the package names apply to (arch/debian/...).
     #[serde(default)]
     pub family: String,
     #[serde(default)]
@@ -780,12 +779,12 @@ pub struct BuildRecipe {
     pub submodule_fix: bool,
     #[serde(default)]
     pub packages: Vec<String>,
-    /// Nur vollständig verifizierte Rezepte duerfen spaeter wiederverwendet werden.
+    /// Only fully verified recipes may be reused later.
     #[serde(default)]
     pub verified: bool,
 }
 
-/// Lokale, dauerhafte Paket-Zuordnungen ("Live-Lernen" ohne KI).
+/// Local, persistent package mappings ("live learning" without AI).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct DependencyLearning {
     #[serde(default)]
@@ -800,7 +799,7 @@ pub struct DependencyLearning {
     pub last_seen: u64,
 }
 
-/// Lokale, dauerhafte Paket-Zuordnungen ("Live-Lernen" ohne KI).
+/// Local, persistent package mappings ("live learning" without AI).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct LearnedFile {
     #[serde(default)]
@@ -815,13 +814,19 @@ struct LearnedFile {
     repo_profiles: HashMap<String, Vec<String>>,
     #[serde(default)]
     build_recipes: HashMap<String, BuildRecipe>,
-    /// Unix-Zeitstempel der letzten Nutzung je Sektion (für die LRU-Eviction).
+    /// Unix timestamp of the last use per section (for LRU eviction).
     #[serde(default)]
     last_used: HashMap<String, u64>,
 }
 
-/// Veraltete "unvollständig"-Marker aus älteren Lerndateien ignorieren.
-/// Ältere Versionen haben Anzeige-Labels statt Strategie-Keys gespeichert.
+/// Ignore obsolete "incomplete" markers from older learning files.
+/// Older versions stored display labels instead of strategy keys.
+///
+/// The four literals below stay in their historical German spelling on
+/// purpose: they are data values that old versions wrote into
+/// `learned_mappings.json`, not prose. Translating them would make the filter
+/// stop matching existing files, so obsolete markers would never be dropped.
+/// `BuildStrategy::label()` returns the English canonical names for new data.
 fn is_obsolete_incomplete_strategy(strategy: &str) -> bool {
     matches!(
         strategy,
@@ -835,17 +840,17 @@ fn is_obsolete_incomplete_strategy(strategy: &str) -> bool {
 pub struct MappingStore {
     path: PathBuf,
     learned: HashMap<String, String>,
-    /// Verifizierte Zuordnungen je Abhängigkeitsart (header, tool, …).
+    /// Verified mappings per dependency kind (header, tool, ...).
     deps: HashMap<String, DependencyLearning>,
     negative_cache: Vec<String>,
     build_fixes: HashMap<String, String>,
     repo_profiles: HashMap<String, Vec<String>>,
     build_recipes: HashMap<String, BuildRecipe>,
     last_used: HashMap<String, u64>,
-    /// Profil-Keys, die dieser Prozess bewusst geleert hat. Das Merge darf sie
-    /// nicht aus dem älteren Dateistand wiederherstellen.
+    /// Profile keys this process cleared deliberately. The merge must not
+    /// restore them from the older file state.
     cleared_profiles: HashSet<String>,
-    /// Ebenso für abgewertete Abhängigkeits- und Alt-Zuordnungen.
+    /// Likewise for downgraded dependency and legacy mappings.
     cleared_deps: HashSet<String>,
     cleared_learned: HashSet<String>,
     defaults: HashMap<String, String>,
@@ -863,7 +868,7 @@ impl MappingStore {
         Self::from_path(Self::mappings_path())
     }
 
-    /// Loescht die gelernte Zuordnungsdatei. Rueckgabe: wurde eine Datei entfernt.
+    /// Deletes the learned mapping file. Returns whether a file was removed.
     pub fn reset() -> bool {
         Self::reset_at(&Self::mappings_path())
     }
@@ -878,7 +883,7 @@ impl MappingStore {
         let text = fs::read_to_string(&path).unwrap_or_default();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
 
-        // Neue datei mit Sektionen; alte flache Dateien werden übernommen.
+        // New file with sections; old flat files are taken over.
         let (learned, deps, negative_cache, build_fixes, repo_profiles, build_recipes, last_used) =
             if value.get("packages").is_some()
                 || value.get("build_fixes").is_some()
@@ -961,7 +966,7 @@ impl MappingStore {
             cleared_learned: HashSet::new(),
             defaults,
         };
-        // Alte flache Zuordnungen als unverifizierte Einträge übernehmen.
+        // Take over old flat mappings as unverified entries.
         for (key, package) in &store.learned {
             if let Some((family, name)) = key.split_once(':') {
                 let dep_key = format!("{}|unknown|{}", family, name.to_ascii_lowercase());
@@ -975,8 +980,8 @@ impl MappingStore {
             }
         }
         store.drop_redundant_legacy();
-        // Rezepte ohne Familie stammen aus dem alten Format und dürfen keine
-        // Paketnamen in fremde Distributionen tragen.
+        // Recipes without a family come from the old format and must not carry
+        // package names into foreign distributions.
         store
             .build_recipes
             .retain(|_, recipe| !recipe.family.is_empty());
@@ -984,8 +989,8 @@ impl MappingStore {
         store
     }
 
-    /// Entfernt Alt-Einträge ohne Art, wenn dieselbe Zuordnung bereits mit
-    /// konkretem Art-Schlüssel existiert (z. B. nach dem Formatwechsel).
+    /// Removes legacy entries without a kind when the same mapping already
+    /// exists with a concrete kind key (for example after the format change).
     fn drop_redundant_legacy(&mut self) {
         let specific: HashSet<(String, String, String)> = self
             .deps
@@ -1017,15 +1022,15 @@ impl MappingStore {
             })
             .collect();
         for key in stale {
-            // Auch beim Merge mit der Datei nicht wiederbeleben.
+            // Do not revive them when merging with the file either.
             self.cleared_deps.insert(key.clone());
             self.deps.remove(&key);
         }
     }
 
-    /// Persistiert den Lernstand. Die Datei wird unter einer Lock-Datei erneut
-    /// gelesen, mit dem vorhandenen Stand zusammengeführt und atomar ersetzt.
-    /// Dadurch gehen parallele Learnings (GUI + CLI) nicht verloren.
+    /// Persists the learning state. Under a lock file the file is read again,
+    /// merged with the existing state and replaced atomically. That way
+    /// parallel learnings (GUI + CLI) are not lost.
     fn save(&mut self) {
         if let Some(parent) = self.path.parent() {
             let _ = fs::create_dir_all(parent);
@@ -1050,8 +1055,8 @@ impl MappingStore {
         }
     }
 
-    /// Führt Einträge zusammen, die eine andere Instanz seit dem Laden
-    /// geschrieben hat. Lokal bekannte Werte haben Vorrang.
+    /// Merges entries another instance wrote since loading. Locally known
+    /// values take precedence.
     fn merge_from_disk(&mut self) {
         let Ok(text) = fs::read_to_string(&self.path) else {
             return;
@@ -1066,12 +1071,12 @@ impl MappingStore {
             self.learned.entry(key).or_insert(value);
         }
         for package in disk.negative_cache {
-            // Alte, nicht familienbezogene Einträge verwerfen: ein auf Fedora
-            // unbekannter Name kann auf openSUSE der richtige sein.
+            // Discard old entries not tied to a family: a name unknown on
+            // Fedora can be the right one on openSUSE.
             if !package.contains('|') {
                 continue;
             }
-            // Ein zwischenzeitlich gelerntes Mapping hebt den Negativ-Eintrag auf.
+            // A mapping learned in the meantime cancels the negative entry.
             let learned_name = package.rsplit_once('|').map(|(_, name)| name).unwrap_or("");
             let learned_now = self
                 .deps
@@ -1097,7 +1102,7 @@ impl MappingStore {
             }
         }
         for (key, recipe) in disk.build_recipes {
-            // Alte Rezepte ohne Familie nicht wiederbeleben.
+            // Do not revive old recipes without a family.
             if recipe.family.is_empty() {
                 continue;
             }
@@ -1115,7 +1120,7 @@ impl MappingStore {
         }
     }
 
-    /// Begrenzt die Lerndatei deterministisch über die Nutzungszeitpunkte.
+    /// Bounds the learning file deterministically by use timestamps.
     fn prune(&mut self) {
         prune_map(
             &mut self.learned,
@@ -1197,7 +1202,7 @@ impl MappingStore {
         self.last_used.insert(key, now_secs());
     }
 
-    /// Erst die gelernten Einträge prüfen, dann die mitgelieferte Basis.
+    /// Check the learned entries first, then the bundled base.
     #[allow(dead_code)]
     pub fn get(&mut self, family: &str, name: &str) -> Option<String> {
         let key = format!("{}:{}", family, name);
@@ -1222,7 +1227,7 @@ impl MappingStore {
         self.save();
     }
 
-    /// Sucht die beste bekannte Zuordnung für eine Abhängigkeit.
+    /// Looks up the best known mapping for a dependency.
     pub fn lookup_dependency(
         &mut self,
         family: &str,
@@ -1240,7 +1245,7 @@ impl MappingStore {
         if let Some(entry) = self.deps.get(&legacy) {
             return Some(entry.clone());
         }
-        // Mitgelieferte Wissensbasis.
+        // Bundled knowledge base.
         for name in [
             dep.raw_name().to_string(),
             dep.raw_name().to_ascii_lowercase(),
@@ -1257,7 +1262,7 @@ impl MappingStore {
                 });
             }
         }
-        // Alte flache Zuordnung.
+        // Old flat mapping.
         let old_key = format!("{}:{}", family, dep.raw_name());
         self.learned
             .get(&old_key)
@@ -1270,7 +1275,7 @@ impl MappingStore {
             })
     }
 
-    /// Lernt eine Zuordnung erst nach erfolgreicher Verifikation.
+    /// Learns a mapping only after successful verification.
     pub fn learn_dependency(
         &mut self,
         family: &str,
@@ -1283,8 +1288,8 @@ impl MappingStore {
         let now = now_secs();
         match self.deps.get_mut(&key) {
             Some(entry) if entry.package == package => {
-                // Eine erneut verifizierte Zuordnung startet wieder bei 1,
-                // auch wenn sie zuvor abgewertet wurde.
+                // A re-verified mapping starts again at 1, even if it was
+                // downgraded before.
                 entry.score = (entry.score.max(0) + 1).min(MAX_DEP_SCORE);
                 entry.verified |= verified;
                 if verified && !evidence.is_empty() {
@@ -1305,13 +1310,13 @@ impl MappingStore {
                 );
             }
         }
-        // Keine flache Alt-Zuordnung mehr schreiben: der Art-Schlüssel ist
-        // eindeutig, und die Migration alter Einträge bleibt lesbar.
+        // No longer write a flat legacy mapping: the kind key is unambiguous,
+        // and the migration of old entries stays readable.
         self.negative_cache.retain(|item| item != package);
         self.save();
     }
 
-    /// Wertet eine Zuordnung ab, die die fehlende Abhängigkeit nicht liefert.
+    /// Downgrades a mapping that does not provide the missing dependency.
     pub fn penalize_dependency(&mut self, family: &str, dep: &MissingDep, package: &str) {
         let key = dependency_key(family, dep);
         {
@@ -1337,7 +1342,7 @@ impl MappingStore {
         self.save();
     }
 
-    /// Lesbare Liste der gelernten Abhängigkeits-Zuordnungen.
+    /// Readable list of the learned dependency mappings.
     pub fn explained_dependencies(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
             .deps
@@ -1353,9 +1358,9 @@ impl MappingStore {
         lines
     }
 
-    /// Merkt sich Paketnamen, die in dieser Distributionsfamilie nicht
-    /// installierbar waren. Der Name allein ist nicht genug: `libfoo-devel`
-    /// existiert auf openSUSE, auf Fedora heißt es `foo-devel`.
+    /// Remembers package names that were not installable in this distribution
+    /// family. The name alone is not enough: `libfoo-devel` exists on openSUSE,
+    /// on Fedora it is called `foo-devel`.
     pub fn learn_negative(&mut self, family: &str, package: &str) {
         let key = negative_key(family, package);
         if package.is_empty() || self.negative_cache.iter().any(|p| p == &key) {
@@ -1371,7 +1376,7 @@ impl MappingStore {
         self.negative_cache.iter().any(|p| p == &key)
     }
 
-    /// Merkt sich einen allgemeinen Build-Fix (z. B. `cstdint`, `cmake_policy`).
+    /// Remembers a general build fix (for example `cstdint`, `cmake_policy`).
     pub fn learn_build_fix(&mut self, key: &str, value: &str) -> bool {
         if self.build_fixes.get(key).map(String::as_str) == Some(value) {
             self.touch(format!("fixes:{}", key));
@@ -1387,8 +1392,8 @@ impl MappingStore {
         self.build_fixes.get(key).cloned()
     }
 
-    /// Merkt sich, dass eine Strategie für dieses Repository nur ein unvollständiges
-    /// Paket erzeugt hat. Der Repository-Name wird nie im Klartext gespeichert.
+    /// Remembers that a strategy produced only an incomplete package for this
+    /// repository. The repository name is never stored in plain text.
     pub fn mark_incomplete_strategy(&mut self, url: &str, strategy: &str) {
         let key = repo_profile_key(url);
         let list = self.repo_profiles.entry(key.clone()).or_default();
@@ -1420,10 +1425,10 @@ impl MappingStore {
             .unwrap_or_default()
     }
 
-    /// Speichert eine erfolgreiche Bauweise exakt und strukturbasiert.
+    /// Stores a successful build method exactly and based on structure.
     pub fn record_build_recipe(&mut self, url: &str, mut recipe: BuildRecipe) {
-        // Paketnamen sind distributionsspezifisch: ein Rezept gilt nur für
-        // genau die Familie, für die es gelernt wurde.
+        // Package names are distribution-specific: a recipe applies only to
+        // exactly the family it was learned for.
         let repo_key = format!("repo:{}:{}", repo_hash(url), recipe.family);
         let signature_key = format!("sig:{}:{}", recipe.signature, recipe.family);
         recipe.verified = true;
@@ -1438,9 +1443,9 @@ impl MappingStore {
         }
     }
 
-    /// Verwirft alle Unvollständig-Marker eines Repositories. Nötig, wenn
-    /// wirklich jede Strategie markiert ist: dann ist ein neuer Versuch mit
-    /// dem aktuellen Stand besser als ein Abbruch ohne einen einzigen Build.
+    /// Discards all incomplete markers of a repository. Needed when truly every
+    /// strategy is marked: then a new attempt with the current state is better
+    /// than aborting without a single build.
     pub fn clear_incomplete_strategies(&mut self, url: &str) {
         let key = repo_profile_key(url);
         if self.repo_profiles.remove(&key).is_some() {
@@ -1449,7 +1454,7 @@ impl MappingStore {
         }
     }
 
-    /// Entfernt eine frueher als unvollstaendig markierte Strategie wieder.
+    /// Removes a strategy that was earlier marked as incomplete.
     pub fn clear_incomplete_strategy(&mut self, url: &str, strategy: &str) {
         let key = repo_profile_key(url);
         let changed = self.repo_profiles.get_mut(&key).is_some_and(|list| {
@@ -1463,8 +1468,8 @@ impl MappingStore {
         }
     }
 
-    /// Merkt sich frisch gelernte Pakete pro Repository, damit sie im naechsten
-    /// Anlauf bereits im initialen Setup installiert werden koennen.
+    /// Remembers freshly learned packages per repository so that they can be
+    /// installed in the initial setup on the next run.
     pub fn record_repo_packages(
         &mut self,
         url: &str,
@@ -1494,7 +1499,7 @@ impl MappingStore {
         self.save();
     }
 
-    /// Erst der exakte Repo-Treffer, dann die allgemeine Struktur-Signatur.
+    /// First the exact repo hit, then the generic structure signature.
     pub fn apply_learned_recipe(
         &self,
         url: &str,
@@ -1552,9 +1557,9 @@ fn temp_path_for(path: &Path) -> PathBuf {
     path.with_extension("json.tmp")
 }
 
-/// Einfache, prozessübergreifende Sperre über eine Lock-Datei. Sie ist nur
-/// best-effort: Schlägt das Sperren fehl, wird trotzdem zusammengeführt und
-/// atomar geschrieben, damit kein Learning verloren geht.
+/// Simple cross-process lock via a lock file. It is best-effort only: if
+/// locking fails, the state is still merged and written atomically so that no
+/// learning is lost.
 struct FileLock {
     path: PathBuf,
 }
@@ -1652,8 +1657,8 @@ fn prune_negative(list: &mut Vec<String>, limit: usize, last_used: &HashMap<Stri
     });
 }
 
-/// Kandidaten der Such-Kaskade Stufe 1: kleingeschriebener Name und die
-/// üblichen Dev-Paket-Suffixe der Distribution.
+/// Candidates of search cascade stage 1: the lowercase name and the usual
+/// dev package suffixes of the distribution.
 pub fn candidate_names(dep: &MissingDep, package_manager: &str) -> Vec<String> {
     if dep.is_finder_broken() {
         return Vec::new();
@@ -1681,8 +1686,8 @@ pub fn candidate_names(dep: &MissingDep, package_manager: &str) -> Vec<String> {
             names.push(format!("{}-devel", base));
             names.push(format!("lib{}-devel", base));
         }
-        // Kein doppeltes "lib" erzeugen, wenn der pkg-config-Name schon so
-        // beginnt (libavformat -> nicht liblibavformat).
+        // Do not create a double "lib" when the pkg-config name already begins
+        // that way (libavformat -> not liblibavformat).
         "pacman" if base.starts_with("lib") => {}
         "pacman" => names.push(format!("lib{}", base)),
         _ => {}
@@ -1696,8 +1701,8 @@ pub fn candidate_names(dep: &MissingDep, package_manager: &str) -> Vec<String> {
     unique
 }
 
-/// Stufe 2 und 3: gezielte Suche nach CMake-Konfigurationsdateien,
-/// `.pc`-Dateien und Headern in der Paketdatenbank des Containers.
+/// Stage 2 and 3: targeted search for CMake configuration files,
+/// `.pc` files and headers in the container's package database.
 fn safe_tool_name(tool: &str) -> Option<String> {
     let name = tool.trim();
     if name.is_empty()
@@ -1710,7 +1715,7 @@ fn safe_tool_name(tool: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// Paketmanager-Dateidatenbank nach dem Binary eines fehlenden Tools fragen.
+/// Ask the package manager file database for the binary of a missing tool.
 pub fn tool_file_database_commands(package_manager: &str, tool: &str) -> Vec<String> {
     let Some(name) = safe_tool_name(tool) else {
         return Vec::new();
@@ -1728,7 +1733,7 @@ pub fn tool_file_database_commands(package_manager: &str, tool: &str) -> Vec<Str
     }
 }
 
-/// Parst die Paketnamen aus der Ausgabe der Dateidatenbank.
+/// Parses the package names from the file database output.
 pub fn packages_from_file_database(output: &str, tool: &str) -> Vec<String> {
     if safe_tool_name(tool).is_none() {
         return Vec::new();
@@ -1745,10 +1750,10 @@ pub fn packages_from_file_database(output: &str, tool: &str) -> Vec<String> {
         } else {
             let first = line.split_whitespace().next().unwrap_or("");
             if looks_like_path(first) {
-                // Pfadzeile unter einem `pacman -F`-Treffer.
+                // Path line under a `pacman -F` hit.
                 continue;
             }
-            // `extra/ffmpeg 2:9.1-1` -> Pfad/Repository abschneiden.
+            // `extra/ffmpeg 2:9.1-1` -> cut off path/repository.
             first.to_string()
         };
         let candidate = candidate.rsplit('/').next().unwrap_or(&candidate);
@@ -1760,10 +1765,10 @@ pub fn packages_from_file_database(output: &str, tool: &str) -> Vec<String> {
     packages
 }
 
-/// Paketnamen aus einer Datei-Datenbank-Ausgabe. Ein Dateitreffer ist bereits
-/// exakt; der Paketname muss deshalb nicht noch einmal gegen den Suchbegriff
-/// geprueft werden. `apt-file` nennt z. B. `libgstreamer1.0-dev` fuer
-/// `gstreamer-1.0.pc`, obwohl die Schreibweise abweicht.
+/// Package names from a file database output. A file hit is already exact;
+/// the package name therefore does not have to be checked against the search
+/// term again. `apt-file` names, for example, `libgstreamer1.0-dev` for
+/// `gstreamer-1.0.pc`, even though the spelling differs.
 pub fn file_database_packages(output: &str, package_manager: &str, term: &str) -> Vec<String> {
     if package_manager == "pacman" {
         return packages_from_file_database(output, term);
@@ -1788,8 +1793,8 @@ pub fn file_database_packages(output: &str, package_manager: &str, term: &str) -
     packages
 }
 
-/// Dateipfade aus Paketmanager-Ausgaben erkennen (z. B. die Pfadzeile unter
-/// einem `pacman -Fx`-Treffer).
+/// Recognizes file paths in package manager output (for example the path line
+/// under a `pacman -Fx` hit).
 fn looks_like_path(token: &str) -> bool {
     let first = token.split('/').next().unwrap_or(token);
     matches!(
@@ -1814,10 +1819,10 @@ fn looks_like_path(token: &str) -> bool {
 }
 
 pub fn probe_commands(package_manager: &str, dep: &MissingDep) -> Vec<String> {
-    // Ein Werkzeug hat einen festen Pfad. Eine unverankerte Suche nach
-    // `bin/<name>` findet auch `/usr/lib/llvm20/bin/<name>` und installiert
-    // dann das falsche Paket; der exakte Pfad `/usr/bin/<name>` trifft nur das
-    // Paket, das das Werkzeug wirklich in den PATH legt.
+    // A tool has a fixed path. An unanchored search for `bin/<name>` also
+    // finds `/usr/lib/llvm20/bin/<name>` and then installs the wrong package;
+    // the exact path `/usr/bin/<name>` hits only the package that really puts
+    // the tool into PATH.
     if let MissingDep::Tool(tool) = dep {
         if safe_tool_name(tool).is_none() {
             return Vec::new();
@@ -1838,16 +1843,16 @@ pub fn probe_commands(package_manager: &str, dep: &MissingDep) -> Vec<String> {
         MissingDep::CMakeModule(module) => {
             files.push((format!("{}Config.cmake", module), false));
             files.push((format!("{}-config.cmake", module.to_lowercase()), false));
-            // Projekt-eigene Meldungen wie "Could not find libfoo!" meinen oft
-            // keine echte CMake-Datei, sondern die Bibliothek. Dann findet die
-            // Datei-Datenbank das passende Entwicklerpaket über `libfoo.so`.
+            // Project messages like "Could not find libfoo!" often mean the
+            // library, not a real CMake file. Then the file database finds the
+            // matching development package via `libfoo.so`.
             let lower = module.to_ascii_lowercase();
             if lower.starts_with("lib") && lower.len() > 3 {
                 files.push((format!("{}.so", lower), false));
             }
-            // Viele Projekte bringen ihren eigenen Find<Name>.cmake mit; die
-            // Distribution liefert dann nur die Bibliothek (z. B. libopenvdb.so
-            // ohne OpenVDBConfig.cmake).
+            // Many projects ship their own Find<Name>.cmake; the distribution
+            // then provides only the library (for example libopenvdb.so without
+            // OpenVDBConfig.cmake).
             files.push((format!("lib{}.so", lower), false));
         }
         MissingDep::Header(header) => {
@@ -1873,7 +1878,7 @@ pub fn probe_commands(package_manager: &str, dep: &MissingDep) -> Vec<String> {
     files
         .into_iter()
         .map(|(file, is_header)| match package_manager {
-            // `-Fx` = exakte Zeichenkette, kein Regex - verhindert Fehltreffer.
+            // `-Fx` = exact string, no regex - prevents false hits.
             "pacman" => {
                 if is_header {
                     format!("pacman -Fx '/{}'", file)
@@ -1908,9 +1913,9 @@ pub fn probe_commands(package_manager: &str, dep: &MissingDep) -> Vec<String> {
         .collect()
 }
 
-/// Ein Paketname darf nur Buchstaben, Ziffern, `-`, `_`, `+` und `.` enthalten
-/// und niemals mit einem Bindestrich beginnen. Alles andere wird verworfen,
-/// bevor es an pacman/apt/dnf übergeben wird.
+/// A package name may contain only letters, digits, `-`, `_`, `+` and `.`
+/// and must never start with a hyphen. Everything else is discarded before it
+/// is passed to pacman/apt/dnf.
 pub fn valid_package_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
@@ -1919,8 +1924,8 @@ pub fn valid_package_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "-_+.".contains(c))
 }
 
-/// Erkennt transiente Netzwerkfehler (z. B. HTTP 5xx beim Dependency-Download).
-/// Solche Fehler rechtfertigen einen erneuten Versuch derselben Strategie.
+/// Detects transient network errors (for example HTTP 5xx during a dependency
+/// download). Such errors justify retrying the same strategy.
 pub fn is_transient_network_error(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     let patterns = [
@@ -1944,8 +1949,8 @@ pub fn is_transient_network_error(output: &str) -> bool {
     patterns.iter().any(|pattern| lower.contains(pattern))
 }
 
-/// Erkennt, dass ein Repository-Buildskript die Linux-Distribution ablehnt.
-/// Der Runner soll dann auf das generische Build-System zurueckfallen.
+/// Detects that a repository build script rejects the Linux distribution.
+/// The runner should then fall back to the generic build system.
 pub fn detect_repo_script_distro_rejection(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     [
@@ -1958,13 +1963,13 @@ pub fn detect_repo_script_distro_rejection(output: &str) -> bool {
     .any(|pattern| lower.contains(pattern))
 }
 
-/// Erkennt Fehler, bei denen die System-`rustc` zu alt für Crate-Anforderungen ist.
+/// Detects errors where the system `rustc` is too old for crate requirements.
 ///
-/// Deckt beide gaengigen Formulierungen ab:
-/// `rustc 1.85.1 is not supported by the following packages:` und
+/// Covers both common phrasings:
+/// `rustc 1.85.1 is not supported by the following packages:` and
 /// `package ... cannot be built because it requires rustc 1.89.0`.
-/// Der C++-Compiler der Distribution kennt ein C++23-Feature nicht
-/// (z. B. `std::ranges::to` in Ubuntu 24.04 mit GCC 13).
+/// The distribution's C++ compiler does not know a C++23 feature
+/// (for example `std::ranges::to` in Ubuntu 24.04 with GCC 13).
 pub fn is_compiler_too_old(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     lower.contains("compiler doesn't support std::")
@@ -1974,8 +1979,8 @@ pub fn is_compiler_too_old(output: &str) -> bool {
 
 pub fn detect_outdated_rustc(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
-    // Ein zu altes Cargo versteht moderne Lockfiles nicht (Version 4 braucht
-    // Cargo >= 1.78). Das ist derselbe Fall wie eine zu alte rustc.
+    // A too-old Cargo does not understand modern lockfiles (version 4 needs
+    // Cargo >= 1.78). That is the same case as a too-old rustc.
     if lower.contains("lock file version") && lower.contains("next-lockfile-bump") {
         return true;
     }
@@ -1989,7 +1994,7 @@ pub fn detect_outdated_rustc(output: &str) -> bool {
     unsupported || requires
 }
 
-/// Allgemeiner, dauerhaft lernbarer Build-Fix.
+/// General build fix that can be learned permanently.
 #[derive(Debug, Clone)]
 pub struct BuildFix {
     pub key: String,
@@ -1997,17 +2002,17 @@ pub struct BuildFix {
     pub value: String,
 }
 
-/// Erkennt wiederkehrende Compiler-/CMake-Fehler und liefert den passenden Fix.
-/// Sucht in einer CMake-Fehlermeldung ein Projekt-Config-Paket, das auf eine
-/// nicht existierende Datei verweist (etwa ein Windows-`.lib` in einem
-/// Linux-Superbuild). Liefert das Verzeichnis `.../cmake/<Paket>`, das beim
-/// naechsten Versuch verworfen werden sollte.
+/// Detects recurring compiler/CMake errors and returns the matching fix.
+/// Searches a CMake error message for a project config package that points to
+/// a nonexistent file (for example a Windows `.lib` in a Linux superbuild).
+/// Returns the `.../cmake/<package>` directory that should be dropped on the
+/// next attempt.
 ///
-/// Bewusst eng: nur Pfade unter `/work/`, nur der CMake-Import-Fehler und nur
-/// Config-Verzeichnisse. So kann kein Systempaket versehentlich getroffen werden.
+/// Deliberately narrow: only paths under `/work/`, only the CMake import error
+/// and only config directories. That way no system package is hit by accident.
 pub fn staged_cmake_config_to_drop(output: &str) -> Option<String> {
-    // CMake bricht lange Meldungen um ("but this file does\nnot exist").
-    // Deshalb wird der Text normalisiert, bevor gesucht wird.
+    // CMake wraps long messages ("but this file does\nnot exist").
+    // So the text is normalized before the search.
     let normalized = output.split_whitespace().collect::<Vec<_>>().join(" ");
     if !normalized.contains("but this file does not exist") {
         return None;
@@ -2047,8 +2052,8 @@ pub fn staged_cmake_config_to_drop(output: &str) -> Option<String> {
     None
 }
 
-/// Sammelt CMake-Variablen, die eine Bibliotheksdatei erwarten, aus
-/// Meldungen der Form `Could NOT find GLEW (missing: GLEW_LIBRARIES)`.
+/// Collects CMake variables that expect a library file from messages of the
+/// form `Could NOT find GLEW (missing: GLEW_LIBRARIES)`.
 pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for line in output.lines() {
@@ -2086,7 +2091,7 @@ pub fn missing_library_vars(output: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Wie [`missing_library_vars`], aber fuer Include-Verzeichnisse.
+/// Like [`missing_library_vars`], but for include directories.
 pub fn missing_include_vars(output: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for line in output.lines() {
@@ -2139,7 +2144,7 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     {
         fixes.push(BuildFix {
             key: "cstdint".to_string(),
-            description: "Fehlender Standard-Header <cstdint>".to_string(),
+            description: "Missing standard header <cstdint>".to_string(),
             value: "-include cstdint".to_string(),
         });
     }
@@ -2147,7 +2152,7 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     if is_cmake_policy_error(output) {
         fixes.push(BuildFix {
             key: "cmake_policy".to_string(),
-            description: "CMake-Policy-/Prefix-Fehler".to_string(),
+            description: "CMake policy/prefix error".to_string(),
             value: "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON"
                 .to_string(),
         });
@@ -2156,7 +2161,7 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     if is_compiler_too_old(output) {
         fixes.push(BuildFix {
             key: "newer_gxx".to_string(),
-            description: "C++-Compiler der Distribution zu alt".to_string(),
+            description: "Distribution C++ compiler too old".to_string(),
             value: "install the newest available g++ and use it".to_string(),
         });
     }
@@ -2164,7 +2169,7 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     if detect_outdated_rustc(output) {
         fixes.push(BuildFix {
             key: "rustup_toolchain".to_string(),
-            description: "Veraltete rustc-Toolchain der Distribution".to_string(),
+            description: "Outdated rustc toolchain from the distribution".to_string(),
             value: "install stable toolchain via rustup".to_string(),
         });
     }
@@ -2176,7 +2181,7 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     {
         fixes.push(BuildFix {
             key: "submodules".to_string(),
-            description: "Fehlende Git-Submodule im Quellcode".to_string(),
+            description: "Missing Git submodules in the source tree".to_string(),
             value: "git submodule update --init --recursive".to_string(),
         });
     }
@@ -2184,19 +2189,19 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     fixes
 }
 
-/// Spezifischer CMake-4.x-Fehler: source_group ist kein Prefix des Dateipfads.
+/// Specific CMake 4.x error: source_group is not a prefix of the file path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceGroupError {
     pub file: String,
     pub line: usize,
-    /// Absoluter Dateipfad aus der Fehlermeldung, falls vorhanden.
+    /// Absolute file path from the error message, if present.
     pub hint: Option<String>,
 }
 
-/// Erkennt `CMake Error at <datei>:<zeile> (source_group): ... is not a prefix of file`.
+/// Detects `CMake Error at <file>:<line> (source_group): ... is not a prefix of file`.
 pub fn detect_source_group_error(output: &str) -> Option<SourceGroupError> {
-    // Zeilenbasiert: funktioniert mit rohem Log genauso wie mit `[err]`/`[out]`
-    // präfigierten Zeilen und mit über mehrere Zeilen verteilten Meldungen.
+    // Line-based: works with a raw log as well as with `[err]`/`[out]`
+    // prefixed lines and with messages spread over several lines.
     let lines: Vec<&str> = output.lines().collect();
     let hint_re = Regex::new(r#"is not a prefix of file[^"]*"([^"]+)""#).ok();
     for (index, line) in lines.iter().enumerate() {
@@ -2234,7 +2239,7 @@ pub fn detect_source_group_error(output: &str) -> Option<SourceGroupError> {
     None
 }
 
-/// Bekannte CMake-4.x-Policy-Fehler inkl. verschachtelter ExternalProjects.
+/// Known CMake 4.x policy errors including nested ExternalProjects.
 pub fn is_cmake_policy_error(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     (lower.contains("source_group") && lower.contains("is not a prefix of file"))
@@ -2242,8 +2247,8 @@ pub fn is_cmake_policy_error(output: &str) -> bool {
             && (lower.contains("3.5") || lower.contains("3.10")))
 }
 
-/// Liest `option(<NAME> "<doc>" <DEFAULT>)` aus CMake-Dateien und liefert
-/// die passenden `-D`-Flags fuer system-nahe bzw. geteilte Bibliotheken.
+/// Reads `option(<NAME> "<doc>" <DEFAULT>)` from CMake files and returns
+/// the matching `-D` flags for system libraries or shared libraries.
 pub fn cmake_option_flags_from_text(
     text: &str,
     prefer_system: bool,
@@ -2275,7 +2280,7 @@ pub fn cmake_option_flags_from_text(
     flags
 }
 
-/// Parst generische CMake-Hinweise wie `or pass -DFOO_BAR=ON`.
+/// Parses generic CMake hints such as `or pass -DFOO_BAR=ON`.
 pub fn cmake_alternative_flags(output: &str) -> Vec<String> {
     let Ok(regex) = Regex::new(r"(?:or\s+)?(?:pass|set)\s+(-D[A-Za-z0-9_]+=[A-Za-z0-9_./-]+)")
     else {
@@ -2283,7 +2288,7 @@ pub fn cmake_alternative_flags(output: &str) -> Vec<String> {
     };
     let mut flags: Vec<String> = Vec::new();
     for found in regex.captures_iter(output) {
-        // Satzzeichen aus Fließtext gehören nicht zum Flag-Wert.
+        // Punctuation from running text is not part of the flag value.
         let flag = found[1].trim_end_matches(['.', ',', ';', ':']).to_string();
         if !flag.ends_with('=') && !flags.contains(&flag) {
             flags.push(flag);
@@ -2292,9 +2297,9 @@ pub fn cmake_alternative_flags(output: &str) -> Vec<String> {
     flags
 }
 
-/// Der Linker nennt bei `DSO missing from command line` die Bibliothek, die in
-/// der Link-Zeile fehlt. Der Name ist eindeutig und darf als Linker-Flag
-/// nachgereicht werden.
+/// With `DSO missing from command line` the linker names the library missing
+/// from the link line. The name is unambiguous and may be passed on as a
+/// linker flag.
 pub fn dso_missing_libraries(output: &str) -> Vec<String> {
     let regex = compiled_regex(
         r"(?i)lib([A-Za-z0-9_+.-]+)\.so(?:\.[0-9]+)*:\s*error adding symbols: DSO missing from command line",
@@ -2317,8 +2322,8 @@ pub fn dso_missing_libraries(output: &str) -> Vec<String> {
     libraries
 }
 
-/// Die letzte Zeile, die einen echten Buildfehler beschreibt. Fuer die
-/// Endmeldung ist sie aussagekraeftiger als der zuletzt vermutete Paketname.
+/// The last line that describes a real build error. For the final message it
+/// is more meaningful than the last guessed package name.
 pub fn last_build_error(output: &str) -> Option<String> {
     output
         .lines()
@@ -2336,7 +2341,7 @@ pub fn last_build_error(output: &str) -> Option<String> {
         .map(|line| line.chars().take(300).collect())
 }
 
-/// Allgemeine Wörter sind keine Kommandozeilen-Werkzeuge.
+/// Generic words are not command-line tools.
 fn is_generic_tool_word(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
@@ -2389,8 +2394,8 @@ fn is_generic_tool_word(name: &str) -> bool {
             | "information"
             | "reference"
             | "manual"
-            // Häufige englische Füllwörter aus Statusmeldungen
-            // (z. B. "libraries were not found").
+            // Common English filler words from status messages
+            // (for example "libraries were not found").
             | "were"
             | "was"
             | "are"
@@ -2439,7 +2444,7 @@ fn is_generic_tool_word(name: &str) -> bool {
     )
 }
 
-/// Ein CMake-Finder hat eine kaputte oder leere Version geparst.
+/// A CMake finder parsed a broken or empty version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinderIssue {
     pub module: String,
@@ -2456,7 +2461,7 @@ fn is_broken_version_probe(version: &str) -> bool {
     {
         return true;
     }
-    // Kaputte Finder liefern Folgen wie ".", ".." oder "...".
+    // Broken finders yield sequences like ".", ".." or "...".
     if version.chars().all(|c| matches!(c, '.' | ',' | '?' | '!')) {
         return true;
     }
@@ -2467,10 +2472,10 @@ fn is_broken_version_probe(version: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Erkennt Meldungen wie
+/// Detects messages like
 /// `ExampleModule version .. found ..., but at least version 3.3 is required`.
-/// Das Paket ist dabei installiert; der Finder des Projekts parst nur die
-/// Version falsch. Solche Fälle dürfen nicht als fehlendes Paket gelten.
+/// The package is installed here; the project's finder only parses the
+/// version wrong. Such cases must not count as a missing package.
 pub fn detect_finder_issues(output: &str) -> Vec<FinderIssue> {
     let Ok(regex) = Regex::new(
         r"(?i)^\s*(?:--\s*)?([A-Za-z0-9][A-Za-z0-9_+\-]*)\s+version\s*:?\s*(.*?)\s+found\b.*?\b(?:but\s+)?at least version\s+([0-9][A-Za-z0-9_.\-]*)",
@@ -2501,8 +2506,8 @@ pub fn detect_finder_issues(output: &str) -> Vec<FinderIssue> {
     issues
 }
 
-/// Kompiliert jedes Muster nur einmal. Die Muster sind fest, der Cache waechst
-/// also nicht - ohne ihn entstanden bei jedem Analyseaufruf rund 25 neue Regexe.
+/// Compiles each pattern only once. The patterns are fixed, so the cache does
+/// not grow - without it about 25 new regexes were built per analysis call.
 fn compiled_regex(pattern: &str) -> &'static Regex {
     use std::sync::{LazyLock, Mutex};
     static CACHE: LazyLock<Mutex<std::collections::HashMap<&'static str, &'static Regex>>> =
@@ -2523,9 +2528,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let pkg_re = compiled_regex(r"No package '([^']+)' found");
     // CMake's FindPkgConfig: "None of the required 'fftw3' found".
     let pkg_required_re = compiled_regex(r"None of the required '([^']+)' found");
-    // Eigene Meldungen der Projekte: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0
-    // was found." Genannt werden dort pkg-config-Namen; ein Paket heisst auf
-    // vielen Distributionen genauso.
+    // Project messages: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0
+    // was found." They name pkg-config names; a package is called the same
+    // on many distributions.
     let pkg_name_token_re = compiled_regex(r"[A-Za-z][A-Za-z0-9+_.]*-[0-9]+(?:\.[0-9]+)*");
     let pkg2_re = compiled_regex(r"Package '([^']+)'[^\n]*not found");
     let cmake_find_re = compiled_regex(r"(?i)Could\s+NOT\s+find\s+([A-Za-z0-9_+\-]+)");
@@ -2544,19 +2549,19 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     // CMake: "Example-Tool requested but executable not found".
     let requested_tool_re =
         compiled_regex(r"(?i)\b([A-Za-z0-9_+\-]+)\s+requested\s+but\s+executable\s+not\s+found");
-    // CMake-Module melden fehlende Datenpakete z. B. als
+    // CMake modules report missing data packages for example as
     // "Missing wayland-protocols pkgdatadir".
     let pkgdata_re = compiled_regex(r"(?i)missing\s+([A-Za-z0-9_+.\-]+)\s+pkgdatadir");
-    // Linker: `/usr/bin/ld: cannot find -lssl` bzw. `-l:libssl.so`. Das Paket
-    // liefert die Bibliothek, aber (noch) nicht die `.so`-Entwicklungsdatei.
+    // Linker: `/usr/bin/ld: cannot find -lssl` or `-l:libssl.so`. The package
+    // provides the library, but not (yet) the `.so` development file.
     let library_re = compiled_regex(r"cannot find -l:?([A-Za-z0-9_+.\-]+)");
-    // Autoconf-Projekte melden fehlende Bibliotheken als
+    // Autoconf projects report missing libraries as
     // "configure: error: cannot find required curses/ncurses library".
     let required_library_re = compiled_regex(
         r"(?i)cannot find (?:the )?required\s+([A-Za-z0-9_+.\-]+(?:/[A-Za-z0-9_+.\-]+)*)\s+library",
     );
-    // CMake-Fehlerblöcke nennen das Modul oft nur im Dateinamen des Finders
-    // oder in der Meldung "Unable to find requested <Name> installation".
+    // CMake error blocks often name the module only in the finder's file name
+    // or in the message "Unable to find requested <Name> installation".
     let find_module_re = compiled_regex(r"(?i)Find([A-Za-z0-9_+\-]+)\.cmake");
     let requested_cmake_re =
         compiled_regex(r"(?i)Unable to find requested\s+([A-Za-z0-9_+\-]+)\s+installation");
@@ -2566,13 +2571,13 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let cmake_missing_header_re = compiled_regex(r#"(?i)Cannot find .*?header file\s+'([^']+)'"#);
     let cmake_missing_library_re = compiled_regex(r#"(?i)Cannot find .*?library\s+'([^']+)'"#);
     // Meson: `Dependency "libavformat" not found (tried pkg-config and cmake)`
-    // sowie `Run-time dependency libavformat found: NO`.
+    // as well as `Run-time dependency libavformat found: NO`.
     let meson_dep_re = compiled_regex(r#"(?i)dependency\s+"?([A-Za-z0-9_+.\-]+)"?\s+not found"#);
     let meson_found_no_re = compiled_regex(
         r"(?i)(?:run-time|build-time)?\s*dependency\s+([A-Za-z0-9_+.\-]+)\s+found:\s*NO",
     );
     let meson_program_re = compiled_regex(r"(?i)program\s+'([^']+)'\s+found:\s*NO");
-    // Bundled Find-Module: "Neither Imath (OpenEXR v3) nor IlmBase ... can be found!"
+    // Bundled find modules: "Neither Imath (OpenEXR v3) nor IlmBase ... can be found!"
     let neither_re = compiled_regex(r"(?i)neither\s+([A-Za-z0-9_+\-]+)\s+.*can be found");
 
     let mut deps: Vec<MissingDep> = Vec::new();
@@ -2581,8 +2586,8 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
 
     for line in output.lines() {
         let trimmed = line.trim();
-        // Erfolgsmeldungen wie `-- Found EXPAT: ... (found version "2.10.0")`
-        // sind keine Fehler und dürfen nie in den Resolver gelangen.
+        // Success messages like `-- Found EXPAT: ... (found version "2.10.0")`
+        // are not errors and must never reach the resolver.
         if trimmed.to_ascii_lowercase().starts_with("-- found ") {
             continue;
         }
@@ -2597,8 +2602,8 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
             in_cmake_error = false;
             cmake_block_has_module = false;
         }
-        // Reine Statusmeldungen wie `-- XYZ NOT found, using bundled version...`
-        // sind keine fehlenden System-Dependencies.
+        // Pure status messages like `-- XYZ NOT found, using bundled version...`
+        // are not missing system dependencies.
         if lower.starts_with("-- ")
             && (lower.contains("using bundled")
                 || lower.contains("using internal")
@@ -2616,8 +2621,8 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         for caps in pkg_required_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
         }
-        // "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found." - die
-        // Verneinung steht am Satzanfang, nicht vor "found".
+        // "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found." - the
+        // negation sits at the start of the sentence, not before "found".
         let not_found_line = {
             let lower_line = trimmed.to_ascii_lowercase();
             lower_line.contains("was not found")
@@ -2655,7 +2660,7 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         for caps in cmake_find_re.captures_iter(trimmed) {
             let name = &caps[1];
-            // `Could not find a package configuration file ...` liefert `a`.
+            // `Could not find a package configuration file ...` yields `a`.
             if name.eq_ignore_ascii_case("a") {
                 continue;
             }
@@ -2666,9 +2671,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         if in_cmake_error {
             let mut found_module = false;
-            // Ein Pfad unter /usr/share/cmake/... ist ein Modul von CMake
-            // selbst (z. B. FindPackageHandleStandardArgs.cmake in einer
-            // Fehlerzeile) - daraus folgt keine fehlende Abhaengigkeit.
+            // A path under /usr/share/cmake/... is a module of CMake itself
+            // (for example FindPackageHandleStandardArgs.cmake in an error
+            // line) - no missing dependency follows from it.
             let stock_module_line = trimmed.contains("/share/cmake");
             for caps in find_module_re.captures_iter(trimmed) {
                 if stock_module_line {
@@ -2720,14 +2725,14 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
                 }
             }
         }
-        // Auch in einem CMake-Fehlerblock ist ein fehlendes Programm ein Tool.
+        // Even inside a CMake error block a missing program is a tool.
         for caps in requested_tool_re.captures_iter(trimmed) {
             let name = &caps[1];
             if !is_generic_tool_word(name) {
                 push_unique(&mut deps, MissingDep::Tool(name.to_string()));
             }
         }
-        // Explizite Shell-Fehler bleiben auch in CMake-Blöcken Tool-Fehler.
+        // Explicit shell errors stay tool errors inside CMake blocks too.
         for caps in cmd_tool_re.captures_iter(trimmed) {
             let name = &caps[1];
             if !is_generic_tool_word(name) {
@@ -2745,7 +2750,7 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         for caps in required_library_re.captures_iter(trimmed) {
             let alternatives = &caps[1];
-            // Bei "curses/ncurses" ist der spezifischere Name gemeint.
+            // For "curses/ncurses" the more specific name is meant.
             let name = alternatives.rsplit('/').next().unwrap_or(alternatives);
             if name.is_empty() || name.len() > 64 || is_generic_tool_word(name) {
                 continue;
@@ -2758,7 +2763,7 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
                 if name.is_empty() || name.len() > 64 {
                     continue;
                 }
-                // Reine Zahlen (z. B. `-l1`) sind keine Bibliotheksnamen.
+                // Pure numbers (for example `-l1`) are not library names.
                 if name.chars().all(|c| c.is_ascii_digit()) {
                     continue;
                 }
@@ -2767,8 +2772,8 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
     }
 
-    // Finder-/Versionsfehler ersetzen das zugehörige CMake-Modul: Es fehlt
-    // kein Paket, sondern der Finder des Projekts muss den Config-Modus nutzen.
+    // Finder/version errors replace the associated CMake module: no package is
+    // missing; the project's finder must use config mode instead.
     let finder_issues = detect_finder_issues(output);
     if !finder_issues.is_empty() {
         deps.retain(|dep| match dep {
@@ -2782,8 +2787,8 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
     }
 
-    // Tool-Meldungen, die nur ein bereits erkanntes CMake-/pkg-config-Modul
-    // wiederholen (`webkit` neben `WEBKIT`), sind redundant.
+    // Tool messages that only repeat an already detected CMake/pkg-config
+    // module (`webkit` next to `WEBKIT`) are redundant.
     let modules: Vec<String> = deps
         .iter()
         .filter_map(|dep| match dep {
@@ -2832,7 +2837,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn erkennt_fehlende_bibliothek_und_findpkgconfig() {
+    fn detects_missing_library_and_findpkgconfig() {
         let out = "/usr/bin/ld: cannot find -lssl: No such file or directory\ncollect2: error: ld returned 1 exit status\n";
         assert_eq!(analyze_output(out), vec![MissingDep::Library("ssl".into())]);
         assert_eq!(
@@ -2842,7 +2847,7 @@ mod tests {
     }
 
     #[test]
-    fn abhaengigkeits_id_trennt_die_art() {
+    fn dependency_id_separates_the_kind() {
         let header = MissingDep::Header("ssl.h".into());
         let library = MissingDep::Library("ssl".into());
         assert_eq!(dependency_id(&header), "header|ssl.h");
@@ -2851,7 +2856,7 @@ mod tests {
     }
 
     #[test]
-    fn zypper_tabelle_liefert_echte_paketnamen() {
+    fn zypper_table_yields_real_package_names() {
         let row = "   | libiniparser-devel | Libraries and Header Files | package\n";
         assert_eq!(
             package_from_search(row, "libiniparser", "zypper").as_deref(),
@@ -2864,8 +2869,8 @@ mod tests {
     }
 
     #[test]
-    fn generische_suche_probiert_alle_zypper_kandidaten() {
-        // Gleiches Tabellenformat wie zypper, neutrale Paketnamen.
+    fn generic_search_tries_all_zypper_candidates() {
+        // Same table format as zypper, neutral package names.
         let table = "S | Name | Summary | Type\n--+--+--+--\n  | example-tool | First candidate | package\n  | example-tool-extra | Second candidate | package\n";
         assert_eq!(
             packages_from_search(table, "example-tool", "zypper"),
@@ -2874,7 +2879,7 @@ mod tests {
     }
 
     #[test]
-    fn generische_suche_sortiert_den_exakten_namen_zuerst() {
+    fn generic_search_sorts_exact_name_first() {
         let table =
             "libexample-dev - development files\nexample - the tool\nexample-tools - extras\n";
         assert_eq!(
@@ -2888,7 +2893,7 @@ mod tests {
     }
 
     #[test]
-    fn autoconf_meldet_fehlende_bibliothek() {
+    fn autoconf_reports_missing_library() {
         let out = "checking for keypad in -lncursesw6... no\nconfigure: error: cannot find required curses/ncurses library\n";
         assert!(
             analyze_output(out)
@@ -2898,7 +2903,7 @@ mod tests {
             analyze_output(out)
         );
         assert_ne!(classify_failure(out), FailureKind::VersionMismatch);
-        // Eine erfolgreiche Pruefung ist kein Versionskonflikt.
+        // A successful check is not a version conflict.
         assert_ne!(
             classify_failure("checking pkg-config is at least version 0.9.0... yes\n"),
             FailureKind::VersionMismatch
@@ -2906,7 +2911,7 @@ mod tests {
     }
 
     #[test]
-    fn stub_tabelle_ist_familienabhaengig() {
+    fn stub_table_is_family_dependent() {
         assert_eq!(
             stub_library_file("arch", "OSMesa").as_deref(),
             Some("libOSMesa.a")
@@ -2920,14 +2925,14 @@ mod tests {
     }
 
     #[test]
-    fn apt_suche_und_dateidatenbank_liefern_paketnamen() {
-        // apt-cache search: "name - Beschreibung".
+    fn apt_search_and_file_database_yield_package_names() {
+        // apt-cache search: "name - description".
         let cache = "example-tool - an example tool\nlibexample-dev - development files\n";
         assert_eq!(
             packages_from_search(cache, "example", "apt"),
             vec!["example-tool".to_string(), "libexample-dev".to_string()]
         );
-        // apt-file search: "name: /pfad".
+        // apt-file search: "name: /path".
         let file = "example-tool: /usr/bin/example-tool\n";
         assert_eq!(
             packages_from_search(file, "example", "apt"),
@@ -2936,7 +2941,7 @@ mod tests {
     }
 
     #[test]
-    fn angefordertes_programm_wird_als_tool_erkannt() {
+    fn requested_program_is_detected_as_tool() {
         let deps = analyze_output("Example-Tool requested but executable not found\n");
         assert!(deps.iter().any(
             |dep| matches!(dep, MissingDep::Tool(name) if name.eq_ignore_ascii_case("example-tool"))
@@ -2944,7 +2949,7 @@ mod tests {
     }
 
     #[test]
-    fn dnf_ausgaben_liefern_echte_paketnamen() {
+    fn dnf_output_yields_real_package_names() {
         let provides = "iniparser-devel-4.2.6-5.fc45.x86_64 : Development files\nRepo : fedora\n";
         assert_eq!(
             package_from_search(provides, "libiniparser", "dnf").as_deref(),
@@ -2963,7 +2968,7 @@ mod tests {
     }
 
     #[test]
-    fn lib_modul_probe_sucht_die_bibliothek() {
+    fn lib_module_probe_searches_the_library() {
         let dep = MissingDep::CMakeModule("libiniparser".to_string());
         let pacman = probe_commands("pacman", &dep);
         assert!(
@@ -2978,23 +2983,23 @@ mod tests {
                 .any(|command| command.contains("libiniparser.so")),
             "{dnf:?}"
         );
-        // Auch normale Modulnamen bekommen eine Bibliothekssonde als letzte
-        // Moeglichkeit: Projekte mit eigenem Find-Modul liefern oft nur die
-        // Bibliothek (OpenVDB hat z. B. keine Config-Datei).
+        // Normal module names also get a library probe as a last option:
+        // projects with their own find module often provide only the library
+        // (OpenVDB, for example, has no config file).
         let zlib = probe_commands("pacman", &MissingDep::CMakeModule("ZLIB".to_string()));
         assert!(
             zlib.iter().any(|command| command.contains("libzlib.so")),
             "{zlib:?}"
         );
-        // Config-Dateien bleiben die erste Wahl.
+        // Config files remain the first choice.
         assert!(zlib[0].contains("ZLIBConfig.cmake"), "{zlib:?}");
     }
 
     #[test]
-    fn nur_echte_abi_konflikte_stoppen_den_build() {
-        // Ein Projekt, das die Bibliothek nicht findet (eigene Find-Module),
-        // ist eine fehlende Abhaengigkeit - kein ABI-Konflikt. Sonst bricht der
-        // Build ab, bevor der Resolver das Paket installieren kann.
+    fn only_real_abi_conflicts_stop_the_build() {
+        // A project that does not find the library (own find modules) is a
+        // missing dependency - not an ABI conflict. Otherwise the build aborts
+        // before the resolver can install the package.
         let bundled = "CMake Error at CMakeLists.txt:694 (message):\n  ExampleModule could not be found with the bundled find module.\n";
         assert!(detect_abi_mismatch(bundled).is_none());
         assert_ne!(classify_failure(bundled), FailureKind::VersionMismatch);
@@ -3003,13 +3008,13 @@ mod tests {
             "Unable to determine ExampleModule ABI version from ExampleModule installation.";
         assert!(detect_abi_mismatch(probe).is_none());
 
-        // Explizite Konflikte bleiben Konflikte.
+        // Explicit conflicts stay conflicts.
         assert!(detect_abi_mismatch("error: incompatible ABI detected").is_some());
         assert!(detect_abi_mismatch("libfoo: ABI version mismatch").is_some());
     }
 
     #[test]
-    fn kaputte_version_wird_als_finder_broken_klassifiziert() {
+    fn broken_version_is_classified_as_finder_broken() {
         let out = "-- ExampleModule version .. found in /usr/include/example, but at least version 3.3 is required\n-- Could NOT find ExampleModule (missing: EXAMPLEMODULE_VERSION_OK) (Required is at least version \"3.3\")\n";
         assert_eq!(
             detect_finder_issues(out),
@@ -3026,7 +3031,7 @@ mod tests {
     }
 
     #[test]
-    fn gueltige_alte_version_bleibt_cmake_modul() {
+    fn valid_old_version_stays_cmake_module() {
         let out = "-- ExampleModule version 3.2.1 found in /usr/include/example, but at least version 3.3 is required\n-- Could NOT find ExampleModule (missing: EXAMPLEMODULE_VERSION_OK)\n";
         assert!(detect_finder_issues(out).is_empty());
         assert!(analyze_output(out).contains(&MissingDep::CMakeModule("ExampleModule".into())));
@@ -3034,14 +3039,14 @@ mod tests {
     }
 
     #[test]
-    fn cmake_find_program_bleibt_tool() {
+    fn cmake_find_program_stays_tool() {
         let out = "CMake Error at CMakeLists.txt:5 (find_program):\n  Could not find SAMPLE_TOOL using the following names: sample-tool\n\n-- Configuring incomplete, errors occurred!\n";
         let deps = analyze_output(out);
         assert!(deps.contains(&MissingDep::Tool("sample-tool".into())));
     }
 
     #[test]
-    fn cmake_find_package_fehler_ist_kein_tool() {
+    fn cmake_find_package_error_is_no_tool() {
         let out = "CMake Error at cmake/modules/FindExampleModule.cmake:12 (message):\n  Unable to find requested ExampleModule installation: Cannot find ExampleModule library\n  'examplemodule'.  Cannot find ExampleModule header file 'examplemodule.hpp'.  ExampleModule not found in\n  system directories.\n\n-- Configuring incomplete, errors occurred!\n";
         let deps = analyze_output(out);
         assert!(deps.contains(&MissingDep::CMakeModule("ExampleModule".into())));
@@ -3051,7 +3056,7 @@ mod tests {
     }
 
     #[test]
-    fn finder_fehler_wertet_verifiziertes_mapping_nicht_ab() {
+    fn finder_error_does_not_downgrade_verified_mapping() {
         let path = temp_mapping_path("finder-verified");
         let mut store = MappingStore::from_path(path.clone());
         let dep = MissingDep::CMakeModule("ExampleModule".into());
@@ -3077,7 +3082,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_fehlenden_header() {
+    fn detects_missing_header() {
         let out = "src/main.c:3:10: fatal error: openssl/sha.h: No such file or directory\ncompilation terminated.\n";
         assert_eq!(
             analyze_output(out),
@@ -3086,7 +3091,7 @@ mod tests {
     }
 
     #[test]
-    fn dokumentationshinweise_erzeugen_keine_tools() {
+    fn documentation_hints_create_no_tools() {
         let out = "*  Python dependencies for building docs not found. *\n";
         assert!(!analyze_output(out)
             .iter()
@@ -3094,7 +3099,7 @@ mod tests {
     }
 
     #[test]
-    fn statusmeldungen_erzeugen_keine_falschen_tools() {
+    fn status_messages_create_no_wrong_tools() {
         let out =
             "-- Some or all of the gtk libraries were not found. (missing: GTK2_GTK_LIBRARY)\n";
         assert!(!analyze_output(out)
@@ -3103,7 +3108,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_fehlendes_pkgdatadir() {
+    fn detects_missing_pkgdatadir() {
         let out = "CMake Error at CMake/modules/FindWaylandProtocols.cmake:9 (message):\n  Missing wayland-protocols pkgdatadir\n";
         assert!(analyze_output(out)
             .iter()
@@ -3111,7 +3116,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_pkgconfig_fehler() {
+    fn detects_pkgconfig_error() {
         let out = "Package 'libcurl', required by 'virtual:world', not found\n";
         assert_eq!(
             analyze_output(out),
@@ -3120,7 +3125,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_cmake_modul() {
+    fn detects_cmake_module() {
         let out = "CMake Error: Could NOT find ZLIB (missing: ZLIB_LIBRARY)\n";
         assert!(analyze_output(out)
             .iter()
@@ -3128,7 +3133,7 @@ mod tests {
     }
 
     #[test]
-    fn suchbegriffe_sind_kleingeschrieben() {
+    fn search_terms_are_lowercase() {
         assert_eq!(
             MissingDep::CMakeModule("Boost".into()).search_term(),
             "boost"
@@ -3145,9 +3150,9 @@ mod tests {
     }
 
     #[test]
-    fn konfigurationstabelle_ist_die_gemeinsame_quelle() {
-        // Die JSON-Tabelle gilt fuer alle Familien; die eingebaute Liste ist
-        // nur Rueckfall. Ein Eintrag muss also ohne Fallback gefunden werden.
+    fn configuration_table_is_the_shared_source() {
+        // The JSON table applies to all families; the built-in list is only a
+        // fallback. An entry must therefore be found without the fallback.
         for (module, manager, expected) in [
             ("TBB", "pacman", "tbb"),
             ("TBB", "apt", "libtbb-dev"),
@@ -3165,7 +3170,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_module_werden_auf_distro_pakte_abgebildet() {
+    fn cmake_modules_are_mapped_to_distro_packages() {
         assert_eq!(distro_package_name("boost", "pacman"), Some("boost"));
         assert_eq!(
             distro_package_name("boost", "apt"),
@@ -3184,7 +3189,7 @@ mod tests {
     }
 
     #[test]
-    fn suchbefehle_nutzen_kleinbuchstaben() {
+    fn search_commands_use_lowercase() {
         let dep = MissingDep::CMakeModule("Boost".into());
         let pacman = search_command("pacman", &dep);
         assert!(pacman.contains("pacman -Ssq '^boost$'"), "{}", pacman);
@@ -3194,7 +3199,7 @@ mod tests {
     }
 
     #[test]
-    fn paketname_aus_suchergebnis_wird_gezogen() {
+    fn package_name_is_pulled_from_search_result() {
         let apt = "libboost1.74-dev: /usr/include/boost/version.hpp\n";
         assert_eq!(
             package_from_search(apt, "boost", "apt"),
@@ -3213,8 +3218,8 @@ mod tests {
     }
 
     #[test]
-    fn unscharfe_teilstring_treffer_werden_abgelehnt() {
-        // "ecm" steckt zufaellig mitten in einem anderen Paketnamen.
+    fn fuzzy_substring_hits_are_rejected() {
+        // "ecm" happens to sit inside another package name.
         assert_eq!(
             package_from_search("widget-ecm-tool\n", "ecm", "pacman"),
             None
@@ -3246,7 +3251,7 @@ mod tests {
     }
 
     #[test]
-    fn transiente_netzwerkfehler_werden_erkannt() {
+    fn transient_network_errors_are_detected() {
         assert!(is_transient_network_error(
             "curl: (22) The requested URL returned error: 502\n< HTTP/2 502"
         ));
@@ -3262,7 +3267,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_wiederholen_keine_erkannten_module() {
+    fn tools_do_not_repeat_detected_modules() {
         let out = "Could NOT find WEBKIT (missing: WEBKIT_LIBRARIES)\nwebkit not found\n";
         let deps = analyze_output(out);
         assert!(deps
@@ -3274,7 +3279,7 @@ mod tests {
     }
 
     #[test]
-    fn dateidatenbank_ignoriert_pfadzeilen_und_erkennt_repo_pakete() {
+    fn file_database_ignores_path_lines_and_detects_repo_packages() {
         let output =
             "extra/extra-cmake-modules 6.32.0-1 (kf6)\n    usr/share/ECM/cmake/ECMConfig.cmake\n";
         assert_eq!(
@@ -3289,7 +3294,7 @@ mod tests {
     }
 
     #[test]
-    fn standard_wissensbasis_enthlt_klassiker() {
+    fn default_knowledge_base_contains_classics() {
         let defaults: HashMap<String, String> = serde_json::from_str(DEFAULT_MAPPINGS).unwrap();
         assert_eq!(
             defaults.get("arch:Boost").map(String::as_str),
@@ -3310,7 +3315,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_source_group_konflikt() {
+    fn detects_source_group_conflict() {
         let log = concat!(
             "[err] CMake Error at libs/locale/CMakeLists.txt:231 (source_group):\n",
             "[out]   source_group\n",
@@ -3318,7 +3323,7 @@ mod tests {
             "[out]   is not a prefix of file\n",
             "[out]   \"/work/deps-build/dep_example/libs/locale/include/example/locale.hpp\"\n"
         );
-        let error = detect_source_group_error(log).expect("source_group Fehler");
+        let error = detect_source_group_error(log).expect("source_group error");
         assert_eq!(error.file, "libs/locale/CMakeLists.txt");
         assert_eq!(error.line, 231);
         assert_eq!(
@@ -3332,15 +3337,15 @@ mod tests {
             "  is not a prefix of file\n",
             "  \"/work/deps-build/dep_example/libs/locale/include/example/locale.hpp\"\n"
         );
-        let raw_error = detect_source_group_error(raw).expect("roher Block");
+        let raw_error = detect_source_group_error(raw).expect("raw block");
         assert_eq!(raw_error.file, "libs/locale/CMakeLists.txt");
         assert_eq!(raw_error.line, 231);
         assert!(detect_source_group_error("Could NOT find PNG").is_none());
     }
 
     #[test]
-    fn erste_cmake_fehlerzeile_wird_zusammengefasst() {
-        let text = "irgendwas\nCMake Error at /work/src/CMakeLists.txt:544 (message):\n  Could NOT find OpenSSL\nCall Stack (most recent call first):\n  x";
+    fn first_cmake_error_line_is_summarized() {
+        let text = "something\nCMake Error at /work/src/CMakeLists.txt:544 (message):\n  Could NOT find OpenSSL\nCall Stack (most recent call first):\n  x";
         let line = first_cmake_error(text).unwrap();
         assert!(line.contains("CMake Error at"));
         assert!(line.contains("Could NOT find OpenSSL"));
@@ -3349,7 +3354,7 @@ mod tests {
     }
 
     #[test]
-    fn fehlende_bibliotheksvariablen_werden_erkannt() {
+    fn missing_library_vars_are_detected() {
         let text = "-- Could NOT find GLEW (missing: GLEW_LIBRARIES) (found version \"2.2.0\")\n\
 -- Could NOT find WebKit (missing: WEBKIT_LIBRARY WEBKIT_INCLUDE_DIR)\n\
 -- Could NOT find Eigen3 (missing: EIGEN3_VERSION_OK)";
@@ -3364,7 +3369,7 @@ mod tests {
     }
 
     #[test]
-    fn fehlende_include_variablen_werden_erkannt() {
+    fn missing_include_vars_are_detected() {
         let text = "-- Could NOT find WEBKIT (missing: WEBKIT_LIBRARY WEBKIT_INCLUDE_DIR)\n\
 -- Could NOT find LIBNOTIFY (missing: LIBNOTIFY_INCLUDE_DIRS)";
         assert_eq!(
@@ -3380,7 +3385,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_config_aus_echter_zeile() {
+    fn detects_config_from_real_line() {
         let line = "[failure] CMake configure error: CMake Error at /work/deps-build/destdir/usr/local/lib/cmake/openssl/openssl-targets.cmake:84 (message): The imported target \"OpenSSL::SSL\" references the file \"/work/deps-build/destdir/usr/local/lib/libssl.lib\" but this file does not exist.  Possible reasons include:";
         assert_eq!(
             staged_cmake_config_to_drop(line).as_deref(),
@@ -3389,7 +3394,7 @@ mod tests {
     }
 
     #[test]
-    fn unbrauchbares_projekt_config_wird_erkannt() {
+    fn unusable_project_config_is_detected() {
         let text = r#"CMake Error at /work/deps-build/destdir/usr/local/lib/cmake/openssl/openssl-targets.cmake:84 (message):
   The imported target "OpenSSL::SSL" references the file
      "/work/deps-build/destdir/usr/local/lib/libssl.lib"
@@ -3398,7 +3403,7 @@ mod tests {
             staged_cmake_config_to_drop(text).as_deref(),
             Some("/work/deps-build/destdir/usr/local/lib/cmake/openssl")
         );
-        // Systempfade und andere Fehler bleiben unangetastet.
+        // System paths and other errors stay untouched.
         assert_eq!(
             staged_cmake_config_to_drop(
                 "/usr/lib/cmake/Foo/Foo.cmake:1
@@ -3407,14 +3412,14 @@ but this file does not exist"
             None
         );
         assert_eq!(staged_cmake_config_to_drop("all good"), None);
-        // Der Projektquelltext ist kein Staging und wird nie entfernt.
+        // The project source is not staging and is never removed.
         assert_eq!(
             staged_cmake_config_to_drop(
                 "CMake Error at /work/src/cmake/modules/FindFoo.cmake:12 (message):\n  but this file does not exist"
             ),
             None
         );
-        // Umgebrochene Meldung (CMake bricht bei 80 Spalten um).
+        // Wrapped message (CMake wraps at 80 columns).
         let wrapped = "CMake Error at /work/build/lib/cmake/Thing/ThingConfig.cmake:4\n  The imported target references the file but this file does\n  not exist.";
         assert_eq!(
             staged_cmake_config_to_drop(wrapped).as_deref(),
@@ -3423,7 +3428,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn pkg_config_namen_aus_projektmeldungen() {
+    fn pkg_config_names_from_project_messages() {
         let deps = analyze_output(
             "CMake Error at src/slic3r/CMakeLists.txt:992 (message):\n  Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found.\n",
         );
@@ -3438,7 +3443,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn erkennt_allgemeine_build_fixes() {
+    fn detects_general_build_fixes() {
         let cstdint = "error: 'uint8_t' does not name a type";
         let fixes = detect_build_fixes(cstdint);
         assert!(fixes.iter().any(|fix| fix.key == "cstdint"));
@@ -3456,7 +3461,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn erkennt_veraltete_rustc_toolchain() {
+    fn detects_outdated_rustc_toolchain() {
         let unsupported = concat!(
             "error: rustc 1.85.1 is not supported by the following packages:\n",
             "  some_crate@1.2.3 requires rustc 1.89.0\n"
@@ -3476,7 +3481,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn mapping_store_lernt_und_speichert() {
+    fn mapping_store_learns_and_saves() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -3484,7 +3489,7 @@ but this file does not exist"
         let path =
             std::env::temp_dir().join(format!("git2pkg-map-{}-{}.json", std::process::id(), nanos));
         let mut store = MappingStore::from_path(path.clone());
-        assert!(path.exists(), "Datei muss automatisch angelegt werden");
+        assert!(path.exists(), "the file must be created automatically");
         assert_eq!(store.get("arch", "Boost").as_deref(), Some("boost"));
         store.learn("arch", "MyLib", "mylib-dev");
         assert_eq!(store.get("arch", "MyLib").as_deref(), Some("mylib-dev"));
@@ -3512,7 +3517,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn kaskade_baut_kandidaten_und_suchbefehle() {
+    fn cascade_builds_candidates_and_search_commands() {
         let dep = MissingDep::CMakeModule("PNG".into());
         assert_eq!(family_key(&DistroFamily::Arch), "arch");
         assert_eq!(family_key(&DistroFamily::Debian), "debian");
@@ -3557,7 +3562,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn cmake_policy_fehler_werden_erkannt() {
+    fn cmake_policy_errors_are_detected() {
         assert!(is_cmake_policy_error(
             "CMake Error at libs/locale/CMakeLists.txt:231 (source_group): source_group \"x\" is not a prefix of file \"y\""
         ));
@@ -3568,7 +3573,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn configure_tool_fehler_werden_erkannt() {
+    fn configure_tool_errors_are_detected() {
         let out = "nasm/yasm not found or too old\nconfigure: error: yasm not found\nbash: nasm: command not found: nasm\n";
         let deps = analyze_output(out);
         assert!(deps.contains(&MissingDep::Tool("nasm".to_string())));
@@ -3591,7 +3596,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn dso_fehler_nennt_die_fehlende_bibliothek() {
+    fn dso_error_names_the_missing_library() {
         let output = "libwx_gtk3u_core-3.1.a(utilsx11.cpp.o): undefined reference to symbol 'XGetWindowAttributes'\n/lib/x86_64-linux-gnu/libX11.so.6: error adding symbols: DSO missing from command line\n";
         assert_eq!(dso_missing_libraries(output), vec!["X11".to_string()]);
         assert!(last_build_error(output)
@@ -3600,13 +3605,13 @@ but this file does not exist"
     }
 
     #[test]
-    fn positive_found_zeilen_werden_nicht_als_fehler_geparst() {
+    fn positive_found_lines_are_not_parsed_as_errors() {
         let out = "-- Found EXPAT: /usr/lib/libexpat.so (found version \"2.10.0\")\n-- Found ZLIB: /usr/lib/libz.so (found version \"1.3.1\")\n";
         assert!(analyze_output(out).is_empty());
     }
 
     #[test]
-    fn alle_cmake_fehler_eines_laufs_werden_erfasst() {
+    fn all_cmake_errors_of_a_run_are_captured() {
         let out = "CMake Error at cmake/deps.cmake:10 (find_package):\n  Could NOT find PNG (missing: PNG_LIBRARY)\n-- Could NOT find Eigen3 (missing: EIGEN3_INCLUDE_DIR)\nCould not find a package configuration file provided by \"Foo\" with any of\n";
         let deps = analyze_output(out);
         let modules: Vec<&str> = deps
@@ -3620,7 +3625,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn ungueltige_paketnamen_werden_abgelehnt() {
+    fn invalid_package_names_are_rejected() {
         assert!(valid_package_name("libpng-dev"));
         assert!(valid_package_name("libjpeg-turbo"));
         assert!(!valid_package_name(""));
@@ -3633,12 +3638,12 @@ but this file does not exist"
     }
 
     #[test]
-    fn duplicate_werden_entfernt() {
+    fn duplicates_are_removed() {
         let out = "No package 'ssl' found\nNo package 'ssl' found\n";
         assert_eq!(analyze_output(out).len(), 1);
     }
     #[test]
-    fn sha256_ist_korrekt() {
+    fn sha256_is_correct() {
         assert_eq!(
             sha256_hex("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -3646,7 +3651,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn rezepte_gelten_nur_fuer_ihre_distributionsfamilie() {
+    fn recipes_apply_only_to_their_distribution_family() {
         let path = temp_mapping_path("recipe-family");
         let mut store = MappingStore::from_path(path.clone());
         store.record_build_recipe(
@@ -3663,7 +3668,7 @@ but this file does not exist"
         assert!(store
             .apply_learned_recipe("example-app", "cmake", "arch")
             .is_some());
-        // Debian darf keine Arch-Paketnamen wiederverwenden.
+        // Debian must not reuse Arch package names.
         assert!(store
             .apply_learned_recipe("example-app", "cmake", "debian")
             .is_none());
@@ -3674,7 +3679,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn build_recipes_werden_gelernt_und_wiedergefunden() {
+    fn build_recipes_are_learned_and_found_again() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-recipes-{}-{}",
             std::process::id(),
@@ -3712,7 +3717,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn repo_profiles_werden_gelernt_und_uebersprungen() {
+    fn repo_profiles_are_learned_and_skipped() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-profiles-{}-{}",
             std::process::id(),
@@ -3746,7 +3751,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn distro_ablehnung_von_repo_skripten_wird_erkannt() {
+    fn distro_rejection_by_repo_scripts_is_detected() {
         assert!(detect_repo_script_distro_rejection(
             "Your distribution does not appear to be currently supported by these build scripts"
         ));
@@ -3765,7 +3770,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn gelernte_repo_pakete_werden_sofort_wiedergefunden() {
+    fn learned_repo_packages_are_found_again_immediately() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-repo-packages-{}-{}",
             std::process::id(),
@@ -3799,7 +3804,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn cmake_findmodule_mappings_sind_vollstaendig() {
+    fn cmake_findmodule_mappings_are_complete() {
         for module in [
             "Boost",
             "GLEW",
@@ -3828,7 +3833,7 @@ but this file does not exist"
             for manager in ["pacman", "apt", "dnf", "zypper"] {
                 assert!(
                     distro_package_name(module, manager).is_some(),
-                    "{module} fehlt für {manager}"
+                    "{module} missing for {manager}"
                 );
             }
         }
@@ -3839,7 +3844,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn veraltete_unvollstaendige_profile_werden_verworfen() {
+    fn obsolete_incomplete_profiles_are_discarded() {
         let dir = std::env::temp_dir().join(format!(
             "g2p-obsolete-{}-{}",
             std::process::id(),
@@ -3854,12 +3859,12 @@ but this file does not exist"
         fs::write(&path, json).unwrap();
         let store = MappingStore::from_path(path.clone());
         let list = store.repo_profiles.get("repo:abc").unwrap();
-        assert!(list.is_empty(), "veraltete Labels muessen verworfen werden");
+        assert!(list.is_empty(), "obsolete labels must be discarded");
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn cmake_alternativ_flags_werden_aus_fehlermeldung_extrahiert() {
+    fn cmake_alternative_flags_are_extracted_from_error_message() {
         let output = "CMake Error at src/CMakeLists.txt:10 (find_package):\n  Some backend missing. Alternatively pass -DFOO_BAR=ON or pass -DENABLE_XYZ=OFF\nmirrors: set -DUSE_SYSTEM_FOO=ON\n";
         let flags = cmake_alternative_flags(output);
         assert_eq!(
@@ -3870,7 +3875,7 @@ but this file does not exist"
                 "-DUSE_SYSTEM_FOO=ON".to_string(),
             ]
         );
-        // Satzpunkt am Satzende gehört nicht zum Flag.
+        // The period at the end of a sentence is not part of the flag.
         assert_eq!(
             cmake_alternative_flags("Alternatively pass -DFOO=ON."),
             vec!["-DFOO=ON".to_string()]
@@ -3879,7 +3884,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn cmake_status_mit_using_bundled_ist_keine_fehlende_dependency() {
+    fn cmake_status_with_using_bundled_is_no_missing_dependency() {
         let output = "-- IGL NOT found, using bundled version from third_party\n-- Optional plugin NOT found, using internal copy\n";
         assert!(analyze_output(output).is_empty());
         assert!(is_cmake_policy_error(
@@ -3889,7 +3894,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn bauweise_nur_nach_verifiziertem_erfolg_gespeichert() {
+    fn build_method_saved_only_after_verified_success() {
         let dir = std::env::temp_dir().join(format!(
             "g2p-verified-recipe-{}-{}",
             std::process::id(),
@@ -3903,7 +3908,7 @@ but this file does not exist"
         let packages = vec!["boost".to_string()];
         store.record_repo_packages("example-app", "cmake-signature", "arch", &packages);
 
-        // Ein Programmeintrag allein ist kein verifiziertes Rezept.
+        // A program entry alone is not a verified recipe.
         let unverified = MappingStore::from_path(path.clone());
         assert!(unverified
             .apply_learned_recipe("example-app", "cmake-signature", "arch")
@@ -3919,7 +3924,7 @@ but this file does not exist"
                 ..BuildRecipe::default()
             },
         );
-        // Ein spaeterer Paket-Eintrag darf die Verifizierung nicht zuruecknehmen.
+        // A later package entry must not revoke the verification.
         store.record_repo_packages("example-app", "cmake-signature", "arch", &packages);
         let reloaded = MappingStore::from_path(path);
         let (recipe, exact) = reloaded
@@ -3932,7 +3937,7 @@ but this file does not exist"
     }
 
     #[test]
-    fn cmake_option_flags_werden_generisch_erkannt() {
+    fn cmake_option_flags_are_detected_generically() {
         let text = r#"
 option(EXAMPLE_USE_SYSTEM_FOO "Use the system foo" OFF)
 option(EXAMPLE_STATIC "Link foo statically" ON)
@@ -3950,7 +3955,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn pacman_dateidatenbank_paketname_wird_geparst() {
+    fn pacman_file_database_package_name_is_parsed() {
         let commands = tool_file_database_commands("pacman", "example-tool");
         assert_eq!(commands[0], "pacman -Fy --noconfirm");
         assert_eq!(commands[1], "pacman -Fq '/usr/bin/example-tool'");
@@ -3963,7 +3968,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn reset_entfernt_lerndatei() {
+    fn reset_removes_learning_file() {
         let dir = std::env::temp_dir().join(format!(
             "g2p-reset-learning-{}-{}",
             std::process::id(),
@@ -3996,7 +4001,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn pacman_dateidatenbank_parst_versionen_mit_doppelpunkt() {
+    fn pacman_file_database_parses_versions_with_colon() {
         let output = "extra/ffmpeg 2:9.1-1\n    usr/lib/pkgconfig/libavformat.pc\nextra/ffmpeg4.4 4.4.8-5\n    usr/lib/ffmpeg4.4/pkgconfig/libavformat.pc\n";
         let packages = packages_from_file_database(output, "libavformat");
         assert_eq!(
@@ -4012,9 +4017,9 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn dateidatenbank_treffer_werden_nicht_am_namen_gefiltert() {
-        // apt-file nennt `libgstreamer1.0-dev`, obwohl der Suchbegriff
-        // `gstreamer-1.0` anders geschrieben ist. Der Dateitreffer ist exakt.
+    fn file_database_hits_are_not_filtered_by_name() {
+        // apt-file names `libgstreamer1.0-dev`, although the search term
+        // `gstreamer-1.0` is spelled differently. The file hit is exact.
         let apt = "libgstreamer1.0-dev: /usr/lib/x86_64-linux-gnu/pkgconfig/gstreamer-1.0.pc\n";
         assert_eq!(
             file_database_packages(apt, "apt", "gstreamer-1.0"),
@@ -4029,7 +4034,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn keine_doppelten_lib_paketnamen() {
+    fn no_duplicate_lib_package_names() {
         let names = candidate_names(&MissingDep::PkgConfig("libavformat".to_string()), "pacman");
         assert!(
             !names.iter().any(|name| name == "liblibavformat"),
@@ -4042,7 +4047,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn zu_alter_cpp_compiler_wird_erkannt() {
+    fn too_old_cpp_compiler_is_detected() {
         let output = "CMake Error at CMakeLists.txt:127 (message):\n  The compiler doesn't support std::ranges::to\n";
         assert!(is_compiler_too_old(output));
         assert_eq!(classify_failure(output), FailureKind::SourceCode);
@@ -4057,7 +4062,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn weder_noch_meldung_wird_zur_abhaengigkeit() {
+    fn neither_nor_message_becomes_a_dependency() {
         let deps = analyze_output(
             "CMake Warning at cmake/modules/FindOpenVDB.cmake:349 (message):\n\
              \tNeither Imath (OpenEXR v3) nor IlmBase (OpenEXR v2) can be found!",
@@ -4070,7 +4075,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn cmake_eigene_module_werden_ignoriert() {
+    fn cmake_own_modules_are_ignored() {
         let output = "CMake Error at /usr/share/cmake/Modules/FindPackageHandleStandardArgs.cmake:290 (message):\n  Could NOT find Boost (missing: Boost_INCLUDE_DIR) (Required is at least version \"1.83.0\")\n";
         let deps = analyze_output(output);
         assert!(
@@ -4087,7 +4092,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn bundled_find_modul_ist_kein_abi_konflikt() {
+    fn bundled_find_module_is_no_abi_conflict() {
         let output = "-- Could NOT find OpenVDB (missing: OpenVDB_INCLUDE_DIR OpenVDB_LIB_COMPONENTS openvdb) (Required is at least version \"5.0\")\n\
                       CMake Warning at cmake/modules/FindOpenVDB.cmake:328 (message):\n\
                         Unable to determine OpenVDB ABI version from OpenVDB installation.\n\
@@ -4101,12 +4106,12 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
                 .any(|dep| matches!(dep, MissingDep::CMakeModule(name) if name == "OpenVDB")),
             "{deps:?}"
         );
-        // Echte Konflikte bleiben Konflikte.
+        // Real conflicts stay conflicts.
         assert!(detect_abi_mismatch("error: incompatible ABI detected").is_some());
     }
 
     #[test]
-    fn cmake_modul_sucht_auch_die_bibliotheksdatei() {
+    fn cmake_module_also_searches_the_library_file() {
         let probes = probe_commands("pacman", &MissingDep::CMakeModule("OpenVDB".to_string()));
         assert!(
             probes.iter().any(|cmd| cmd.contains("libopenvdb.so")),
@@ -4115,7 +4120,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn altes_cargo_wegen_lockfile_wird_erkannt() {
+    fn old_cargo_is_detected_from_lockfile() {
         let output = "error: failed to parse lock file at: /work/src/Cargo.lock\n\
                       Caused by:\n  lock file version 4 requires `-Znext-lockfile-bump`";
         assert!(detect_outdated_rustc(output));
@@ -4127,7 +4132,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn erkennt_meson_abhaengigkeiten() {
+    fn detects_meson_dependencies() {
         let deps = analyze_output(
             "Run-time dependency libavformat found: NO  (tried pkg-config and cmake)\n\
              app/meson.build:146:4: ERROR: Dependency \"libavformat\" not found (tried pkg-config and cmake)",
@@ -4148,7 +4153,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn klassifiziert_paketmarker_und_msrv() {
+    fn classifies_package_markers_and_msrv() {
         assert_eq!(
             classify_failure("__GIT2PKG_EMPTY_PACKAGE__"),
             FailureKind::EmptyPackage
@@ -4165,7 +4170,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             classify_failure("package `foo` requires rustc 1.97.0"),
             FailureKind::Toolchain
         );
-        // Textmuster duerfen die Marker nicht ueberstimmen.
+        // Text patterns must not override the markers.
         assert_eq!(
             classify_failure("__GIT2PKG_EMPTY_PACKAGE__\nCMake Error: Could NOT find ZLIB"),
             FailureKind::EmptyPackage
@@ -4179,7 +4184,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn klassifiziert_fehler_richtig() {
+    fn classifies_errors_correctly() {
         assert_eq!(
             classify_failure("CMake Error: Could NOT find ZLIB"),
             FailureKind::Dependency
@@ -4208,7 +4213,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn abhaengigkeiten_lernen_mit_evidenz_und_score() {
+    fn dependencies_learn_with_evidence_and_score() {
         let path = temp_mapping_path("deps");
         let mut store = MappingStore::from_path(path.clone());
         let dep = MissingDep::CMakeModule("ExampleModule".into());
@@ -4229,7 +4234,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert_eq!(found.evidence, "ExampleModuleConfig.cmake");
         assert_eq!(store.explained_dependencies().len(), 1);
 
-        // Derselbe Paketname stärkt die Zuordnung.
+        // The same package name strengthens the mapping.
         store.learn_dependency(
             "arch",
             &dep,
@@ -4239,20 +4244,20 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         );
         assert_eq!(store.lookup_dependency("arch", &dep).unwrap().score, 2);
 
-        // Drei Fehlschläge entfernen die Zuordnung wieder.
+        // Three failures remove the mapping again.
         for _ in 0..3 {
             store.penalize_dependency("arch", &dep, "example-package");
         }
         assert!(store.lookup_dependency("arch", &dep).is_none());
 
-        // Andere Art = eigener Schlüssel.
+        // Another kind = its own key.
         let tool = MissingDep::Tool("example-tool".into());
         assert!(store.lookup_dependency("arch", &tool).is_none());
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn gelernte_abhaengigkeiten_ueberleben_neustart() {
+    fn learned_dependencies_survive_restart() {
         let path = temp_mapping_path("persist");
         let dep = MissingDep::Header("example.h".into());
         {
@@ -4272,13 +4277,13 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert!(entry.verified);
         assert_eq!(entry.evidence, "/usr/include/example.h");
         assert_eq!(entry.score, 1);
-        // Andere Distributionsfamilie = eigener Schlüssel.
+        // Another distribution family = its own key.
         assert!(store.lookup_dependency("arch", &dep).is_none());
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn parallele_stores_verlieren_keine_learnings() {
+    fn parallel_stores_lose_no_learnings() {
         let path = temp_mapping_path("merge");
         let mut first = MappingStore::from_path(path.clone());
         let mut second = MappingStore::from_path(path.clone());
@@ -4290,7 +4295,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert_eq!(merged.get("arch", "Alpha").as_deref(), Some("alpha-pkg"));
         assert_eq!(merged.get("arch", "Beta").as_deref(), Some("beta-pkg"));
 
-        // Ein gelerntes Mapping hebt einen zwischenzeitlichen Negativ-Eintrag auf.
+        // A learned mapping cancels an intermittent negative entry.
         first.learn_negative("arch", "gamma-pkg");
         second.learn("arch", "Gamma", "gamma-pkg");
         let mut merged = MappingStore::from_path(path.clone());
@@ -4301,7 +4306,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn geleertes_profil_wird_nicht_wiederhergestellt() {
+    fn cleared_profile_is_not_restored() {
         let path = temp_mapping_path("clear");
         let url = "https://example.invalid/example-app";
         let mut store = MappingStore::from_path(path.clone());
@@ -4317,7 +4322,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn lernspeicher_wird_deterministisch_begrenzt() {
+    fn learning_store_is_bounded_deterministically() {
         let path = temp_mapping_path("prune");
         let mut store = MappingStore::from_path(path.clone());
         let total = MAX_NEGATIVE_ENTRIES + 10;
@@ -4333,20 +4338,14 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert_eq!(store.negative_cache.len(), MAX_NEGATIVE_ENTRIES);
         assert!(!store.is_negative("arch", "pkg-0000"));
         assert!(store.is_negative("arch", &format!("pkg-{:04}", total - 1)));
-        assert!(
-            !lock_path_for(&path).exists(),
-            "Lock-Datei muss entfernt sein"
-        );
-        assert!(
-            !temp_path_for(&path).exists(),
-            "Temp-Datei muss entfernt sein"
-        );
+        assert!(!lock_path_for(&path).exists(), "lock file must be removed");
+        assert!(!temp_path_for(&path).exists(), "temp file must be removed");
 
         let _ = fs::remove_file(path);
     }
 
     #[test]
-    fn doppelte_alt_eintraege_werden_bereinigt() {
+    fn duplicate_legacy_entries_are_cleaned_up() {
         let path = temp_mapping_path("dedupe");
         fs::write(
             &path,
@@ -4359,7 +4358,7 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
     }
 
     #[test]
-    fn lernspeicher_bleibt_abwaertskompatibel() {
+    fn learning_store_stays_backward_compatible() {
         let path = temp_mapping_path("legacy");
         fs::write(&path, "{\"arch:Legacy\":\"legacy-pkg\"}").unwrap();
         let mut store = MappingStore::from_path(path.clone());

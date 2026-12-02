@@ -1,4 +1,5 @@
-//! Headless-Modus: `git2pkg --cli <url> [--format=package|binary] [--target=auto|arch|debian|fedora|opensuse]`.
+//! Headless mode:
+//! `git2pkg --cli <url> [--format=package|binary] [--target=auto|arch|debian|fedora|opensuse]`.
 
 use crate::core::container::{
     default_output_dir, detect_engine, is_supported_url, run_build, BuildConfig, BuildEvent,
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
-/// Loescht die gelernte Zuordnungsdatei und bestaetigt das auf der Kommandozeile.
+/// Deletes the learned mapping file and confirms it on the command line.
 pub fn reset_learning() {
     let path = MappingStore::mappings_path();
     if MappingStore::reset() {
@@ -28,7 +29,7 @@ pub fn reset_learning() {
     }
 }
 
-/// Zeigt die gelernten, verifizierten Abhängigkeits-Zuordnungen.
+/// Shows the learned, verified dependency mappings.
 pub fn explain_learning() {
     let store = MappingStore::load();
     let entries = store.explained_dependencies();
@@ -42,8 +43,8 @@ pub fn explain_learning() {
     }
 }
 
-/// Schreibt jede Zeile in das Lauf-Log, solange der Workspace bekannt ist.
-/// Vorher wird gepuffert, damit auch die ersten Meldungen nicht verloren gehen.
+/// Writes each line to the run log as long as the workspace is known.
+/// Before that it is buffered so the first messages are not lost.
 fn record_line(log: &mut Option<std::fs::File>, pending: &mut Vec<String>, line: &str) {
     match log {
         Some(file) => {
@@ -57,7 +58,7 @@ fn record_line(log: &mut Option<std::fs::File>, pending: &mut Vec<String>, line:
     }
 }
 
-/// Oeffnet `builds/<id>/build.log` und schreibt die gepufferten Zeilen hinein.
+/// Opens `builds/<id>/build.log` and writes the buffered lines into it.
 fn open_build_log(path: &Path, pending: &mut Vec<String>) -> Option<std::fs::File> {
     let mut file = std::fs::File::create(path.join("build.log")).ok()?;
     for line in pending.drain(..) {
@@ -67,8 +68,8 @@ fn open_build_log(path: &Path, pending: &mut Vec<String>) -> Option<std::fs::Fil
 }
 
 pub fn run_cli(url: &str) {
-    // `is_supported_url` prueft die getrimmte Form; ohne Trimmen landete der
-    // Leerraum im Clone-Kommando.
+    // `is_supported_url` checks the trimmed form; without trimming the
+    // whitespace would end up in the clone command.
     let url = url.trim();
     if !is_supported_url(url) {
         say_err(&format!(
@@ -80,7 +81,7 @@ pub fn run_cli(url: &str) {
     let language = Language::detect();
     let texts = Texts::new(language);
 
-    // `--target=familie` oder `--target=familie:tag` (z. B. `ubuntu:24.04`).
+    // `--target=family` or `--target=family:tag` (e.g. `ubuntu:24.04`).
     let (target_distro, target_image) = match std::env::args()
         .find_map(|arg| arg.strip_prefix("--target=").map(str::to_string))
     {
@@ -126,8 +127,8 @@ pub fn run_cli(url: &str) {
             }
         };
 
-    // Ctrl-C setzt dasselbe Flag wie der Abbruch in der GUI. Der Watcher im
-    // Build stoppt den Container, damit nach dem Signal nichts zurueckbleibt.
+    // Ctrl-C sets the same flag as cancel in the GUI. The watcher in the
+    // build stops the container so nothing is left behind after the signal.
     let cancel_flag = Arc::new(AtomicBool::new(false));
     if let Err(error) = ctrlc::set_handler({
         let cancel_flag = cancel_flag.clone();
@@ -218,8 +219,8 @@ pub fn run_cli(url: &str) {
             }
         }
     }
-    // Endet der Kanal ohne Abschlussmeldung, ist der Build-Thread gestorben.
-    // Ohne diesen Zweig waere das ein stiller Erfolg mit Status 0.
+    // If the channel ends without a completion message, the build thread died.
+    // Without this branch that would be a silent success with status 0.
     let line = "[err] build thread ended unexpectedly without a result";
     say_err(line);
     record_line(&mut build_log, &mut pending, line);
@@ -232,7 +233,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn lauf_log_schreibt_gepufferte_zeilen() {
+    fn run_log_writes_buffered_lines() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-buildlog-{}-{}",
             std::process::id(),
@@ -242,14 +243,14 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
-        let mut pending = vec!["erste Zeile".to_string(), "zweite Zeile".to_string()];
+        let mut pending = vec!["first line".to_string(), "second line".to_string()];
         let file = open_build_log(&dir, &mut pending);
         assert!(file.is_some());
         drop(file);
         assert!(pending.is_empty());
         assert_eq!(
             std::fs::read_to_string(dir.join("build.log")).unwrap(),
-            "erste Zeile\nzweite Zeile\n"
+            "first line\nsecond line\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

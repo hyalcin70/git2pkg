@@ -1,7 +1,7 @@
-//! Paket-Erzeugung pro Distribution, getrennt von der Container-Orchestrierung.
+//! Package creation per distribution, separate from the container orchestration.
 //!
-//! `container.rs` baut und staged nach `$pkgdir`; dieses Modul schnürt daraus
-//! `.pkg.tar.zst`, `.deb` bzw. `.rpm` und prüft anschließend den Inhalt.
+//! `container.rs` builds and stages into `$pkgdir`; this module packs that into
+//! `.pkg.tar.zst`, `.deb` or `.rpm` and then verifies the content.
 
 pub mod arch;
 pub mod debian;
@@ -11,7 +11,7 @@ pub mod verify;
 use crate::core::container::BuildStrategy;
 use crate::core::distro::DistroFamily;
 
-/// Host-/Container-Architektur, dynamisch statt hartcodiert.
+/// Host/container architecture, detected dynamically instead of hardcoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageArch {
     Amd64,
@@ -28,12 +28,12 @@ impl PackageArch {
         }
     }
 
-    /// Nur 64-Bit-Ziele werden unterstuetzt.
+    /// Only 64-bit targets are supported.
     pub fn is_supported(&self) -> bool {
         matches!(self, Self::Amd64 | Self::Arm64)
     }
 
-    /// Beschreibung der nicht unterstuetzten Architektur (fuer die Meldung).
+    /// Label of the unsupported architecture (used in the message).
     pub fn unsupported_label(&self) -> String {
         match self {
             Self::Amd64 => "x86_64".to_string(),
@@ -63,7 +63,7 @@ impl PackageArch {
     }
 }
 
-/// Alles, was die Paket-Skripte brauchen - ohne Projekt-Sonderfälle.
+/// Everything the package scripts need - without project-specific cases.
 pub struct PackageContext<'a> {
     pub name: &'a str,
     pub version: &'a str,
@@ -77,29 +77,29 @@ pub struct PackageContext<'a> {
     pub build_step: &'a str,
     pub install_step: &'a str,
     pub asset_step: &'a str,
-    /// Harte Laufzeitabhaengigkeiten aus dem Python-Projekt.
+    /// Hard runtime dependencies from the Python project.
     pub runtime_deps: &'a [String],
-    /// Optionale/schwere Laufzeitabhaengigkeiten (weak dependencies).
+    /// Optional/heavy runtime dependencies (weak dependencies).
     pub optional_deps: &'a [String],
 }
 
-/// Debug-Symbole aus installierten Binaries entfernen, wenn `strip` vorhanden ist.
+/// Remove debug symbols from installed binaries when `strip` is available.
 pub fn strip_binaries_step() -> &'static str {
     "strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
 }
 
-/// Sucht nach Bibliotheken, die nur per `dlopen` geladen werden. Das ist eine
-/// Heuristik: `readelf` sieht sie nicht. Deshalb werden Treffer ausschliesslich
-/// als **optionale** Abhaengigkeit vorgeschlagen, nie als `Depends`.
+/// Looks for libraries that are only loaded via `dlopen`. This is a
+/// heuristic: `readelf` does not see them. Therefore matches are only ever
+/// suggested as an **optional** dependency, never as `Depends`.
 ///
-/// Die Liste landet in `/work/g2p_optional_deps` (ausserhalb des Staging-Baums)
-/// und wird von den Backends gelesen.
+/// The list ends up in `/work/g2p_optional_deps` (outside the staging tree)
+/// and is read by the backends.
 pub fn dlopen_optional_step() -> &'static str {
-    r#"# Nur vollstaendige Sonames aus ELF-Dateien. Ein Treffer in einer
-# Dokumentation oder einem Skript darf keine Abhaengigkeit erzeugen.
+    r#"# Only complete sonames from ELF files. A match in
+# documentation or a script must not produce a dependency.
 : > /work/g2p_optional_deps
-# Eigene Bibliotheken sind keine externen Abhaengigkeiten. Ohne diesen Filter
-# empfiehlt z. B. ein Paket mit libzstd.so.1 zusaetzlich das Systempaket.
+# Own libraries are not external dependencies. Without this filter
+# a package with libzstd.so.1 would also recommend the system package.
 provided_libs=$(find /work/out/usr/lib /work/out/usr/lib64 -maxdepth 2 \( -type f -o -type l \) -printf '%f\n' 2>/dev/null || true)
 if command -v strings >/dev/null 2>&1; then
   raw=/work/g2p_strings
@@ -112,18 +112,18 @@ if command -v strings >/dev/null 2>&1; then
       magic=$(head -c 4 "$file" 2>/dev/null | od -An -tx1 | tr -d ' \n')
       [ "$magic" = "7f454c46" ] || continue
       strings -a -n 6 "$file" 2>/dev/null || true
-      # Sonames, die das Binary selbst linkt, erscheinen auch in `strings`.
-      # Ohne diese Liste wird aus `libc.so.6` eine Empfehlung fuer glibc.
+      # Sonames that the binary links itself also appear in `strings`.
+      # Without this list, `libc.so.6` becomes a recommendation for glibc.
       if command -v readelf >/dev/null 2>&1; then
         readelf -d "$file" 2>/dev/null | awk '/\(NEEDED\)/ { gsub(/[\[\]]/, "", $NF); print $NF }' >> "$needed" || true
       fi
     done
   done > "$raw"
-  # Nur echte Laufzeit-Sonames: eine Soname traegt ihre Version (`libfoo.so.1`).
-  # Der unversionierte Name (`libfoo.so`) gehoert zum Entwicklerpaket oder wird
-  # von fremden Paketen mitgeliefert - so wurde aus einem einzelnen String
-  # `Recommends: julia` fuer ein CAD-Programm. Zusaetzlich entfaellt alles, was
-  # das Paket ohnehin schon hart linkt.
+  # Only real runtime sonames: a soname carries its version (`libfoo.so.1`).
+  # The unversioned name (`libfoo.so`) belongs to the development package or is
+  # shipped by foreign packages - so a single string became
+  # `Recommends: julia` for a CAD program. Additionally everything that the
+  # package already links hard is dropped.
   candidates=$(grep -E '^lib[A-Za-z0-9._+-]+\.so\.[0-9]+(\.[0-9]+)*$' "$raw" 2>/dev/null | sort -u | grep -vxF -f "$needed" | awk 'NR <= 40' || true)
   manager=""
   if command -v pacman >/dev/null 2>&1; then manager=pacman
@@ -131,9 +131,9 @@ if command -v strings >/dev/null 2>&1; then
   elif command -v dnf >/dev/null 2>&1; then manager=dnf
   elif command -v zypper >/dev/null 2>&1; then manager=zypper
   fi
-  # 32-Bit-Kompatibilitaetspakete (libc6-i386) liefern dieselben Sonames unter
-  # /lib32 und stehen in `dpkg -S` wie in `apt-file` vor der 64-Bit-Variante.
-  # Fuer die unterstuetzten 64-Bit-Ziele sind sie falsch.
+  # 32-bit compatibility packages (libc6-i386) provide the same sonames under
+  # /lib32 and appear in `dpkg -S` as in `apt-file` before the 64-bit variant.
+  # For the supported 64-bit targets they are wrong.
   g2p_is_32bit() {
     case "$1" in
       */lib32/*|*/i386-linux-gnu/*|*/i686-linux-gnu/*) return 0 ;;
@@ -143,18 +143,18 @@ if command -v strings >/dev/null 2>&1; then
     esac
     return 1
   }
-  # zypper bietet keine verlaessliche Datei-zu-Paket-Abfrage; dort bleibt es
-  # bei den harten Abhaengigkeiten.
+  # zypper offers no reliable file-to-package lookup; there it stays
+  # with the hard dependencies.
   if [ -n "$manager" ] && [ "$manager" != zypper ]; then
     if [ "$manager" = pacman ]; then
       pacman -Fq libc.so.6 >/dev/null 2>&1 || pacman -Fy --noconfirm >/dev/null 2>&1 || true
     fi
-    # `apt-file` wird erst beschafft, wenn `dpkg -S` eine Soname nicht kennt:
-    # das betrifft genau die Bibliotheken, die nur zur Laufzeit geladen werden
-    # und deshalb im Container gar nicht installiert sind.
+    # `apt-file` is only fetched when `dpkg -S` does not know a soname:
+    # that affects exactly the libraries loaded only at runtime
+    # and therefore not installed in the container at all.
     aptfile_tried=""
     for soname in $candidates; do
-      # Datei oder Symlink mit dieser Soname liegt bereits im Paket.
+      # A file or symlink with this soname is already in the package.
       if [ -n "$provided_libs" ] && printf '%s\n' "$provided_libs" | awk -v s="$soname" '$0 == s || index($0, s ".") == 1 { found = 1 } END { exit(found ? 0 : 1) }'; then
         continue
       fi
@@ -162,16 +162,16 @@ if command -v strings >/dev/null 2>&1; then
       case "$manager" in
         pacman)
           owners=$(pacman -Fq "$soname" 2>/dev/null || true)
-          # `multilib` liefert dieselbe Soname als 32-Bit-Paket und steht in
-          # der Ausgabe oft zuerst. Fuer die unterstuetzten 64-Bit-Ziele ist
-          # das falsch.
+          # `multilib` provides the same soname as a 32-bit package and often
+          # comes first in the output. For the supported 64-bit targets
+          # that is wrong.
           pkg=$(printf '%s\n' "$owners" | awk '!/^multilib\// && !/\/lib32-/ && NF && !found { print; found = 1 }')
           pkg=${pkg##*/}
           case "$pkg" in lib32-*) pkg="" ;; esac
           ;;
         apt)
-          # `dpkg -S` kennt nur installierte Dateien und nennt das
-          # 32-Bit-Paket vor der 64-Bit-Variante.
+          # `dpkg -S` only knows installed files and names the
+          # 32-bit package before the 64-bit variant.
           pkg=""
           while IFS= read -r line; do
             [ -n "$line" ] || continue
@@ -188,9 +188,9 @@ if command -v strings >/dev/null 2>&1; then
           fi
           if [ -z "$pkg" ] && command -v apt-file >/dev/null 2>&1; then
             owners=$(apt-file search "$soname" 2>/dev/null || true)
-            # Mehrere Pakete koennen denselben Dateinamen enthalten (z. B. eine
-            # Kompatibilitaetsschicht unter einem Unterordner). Der kuerzeste
-            # Pfad ist die kanonische Bibliothek der Distribution.
+            # Several packages can contain the same file name (e.g. a
+            # compatibility layer under a subdirectory). The shortest
+            # path is the distribution's canonical library.
             best=""
             best_depth=99
             while IFS= read -r line; do
@@ -216,8 +216,8 @@ if command -v strings >/dev/null 2>&1; then
       esac
       case "$pkg" in
         ""|*[!A-Za-z0-9._+-]*) continue ;;
-        # Ein dlopen-Kandidat ist eine Laufzeitbibliothek; Entwicklerpakete
-        # gehoeren nicht in eine optionale Laufzeitabhaengigkeit.
+        # A dlopen candidate is a runtime library; development packages
+        # do not belong in an optional runtime dependency.
         *-dev|*-devel) continue ;;
       esac
       printf '%s\n' "$pkg" >> /work/g2p_optional_deps
@@ -231,15 +231,15 @@ if [ -s /work/g2p_optional_deps ]; then
 fi"#
 }
 
-/// Weist auf Bibliothekspfade aus dem Build-Verzeichnis hin.
+/// Points out library paths from the build directory.
 ///
-/// Superbuilds haengen ihren Binaries oft einen RUNPATH in den Build-Baum an
-/// (`/work/deps-install/lib`). Das Paket entsteht dann fehlerfrei, startet auf
-/// einem fremden Rechner aber nicht, weil der Pfad dort nicht existiert. Der
-/// Hinweis hilft, die Ursache zu erkennen, ohne den Build abzubrechen.
+/// Superbuilds often give their binaries a RUNPATH into the build tree
+/// (`/work/deps-install/lib`). The package is then built without errors but
+/// does not start on another machine because that path does not exist there.
+/// The warning helps to spot the cause without aborting the build.
 pub fn build_path_warning_step() -> &'static str {
     r#"if command -v readelf >/dev/null 2>&1; then
-  # Zeilenweise lesen: `for f in $(find ...)` zerlegt Pfade mit Leerzeichen.
+  # Read line by line: `for f in $(find ...)` splits paths with spaces.
   while IFS= read -r f; do
     rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\].*/\2/p' | awk 'NR == 1' || true)
     [ -n "$rp" ] || continue
@@ -271,17 +271,17 @@ pub fn line_echo(text: &str) -> String {
     format!("echo '{}'", text.replace('\'', "'\\''"))
 }
 
-/// Kennzeichen, die eine Version unter die Endversion stellen muessen.
-/// Kennzeichen einer Vorabversion. Diese Liste gilt fuer alle Paketformate und
-/// fuer die Versionsauswahl beim Klonen - zwei getrennte Listen waren die
-/// Ursache dafuer, dass `dev` und `nightly` nur an einer Stelle bekannt waren.
+/// Markers that must sort a version below the final release.
+/// Prerelease markers. This list applies to all package formats and
+/// to version selection during cloning - two separate lists were the
+/// cause of `dev` and `nightly` being known in only one place.
 pub const PRERELEASE_MARKERS: [&str; 6] = ["alpha", "beta", "rc", "pre", "dev", "nightly"];
 
-/// Zerlegt eine Version an ihrem ersten Vorab-Kennzeichen:
-/// `0.2.0.alpha.39` wird zu `("0.2.0", "alpha.39")`.
+/// Splits a version at its first prerelease marker:
+/// `0.2.0.alpha.39` becomes `("0.2.0", "alpha.39")`.
 ///
-/// Ohne diese Trennung gilt `0.2.0.alpha.39` bei `dpkg`, `rpm` und `pacman`
-/// als **neuer** als `0.2.0`, und ein spaeteres Release waere ein Downgrade.
+/// Without this split, `0.2.0.alpha.39` counts as **newer** than `0.2.0`
+/// for `dpkg`, `rpm` and `pacman`, and a later release would be a downgrade.
 pub fn split_prerelease(version: &str) -> Option<(&str, &str)> {
     let lower = version.to_ascii_lowercase();
     let bytes = lower.as_bytes();
@@ -292,7 +292,7 @@ pub fn split_prerelease(version: &str) -> Option<(&str, &str)> {
             let start = from + index;
             let end = start + marker.len();
             let ends_ok = end == bytes.len() || bytes[end] == b'.' || bytes[end].is_ascii_digit();
-            // `1.2.0.beta1` und `1.2.0beta1` sind beide Vorabversionen.
+            // `1.2.0.beta1` and `1.2.0beta1` are both prereleases.
             let boundary =
                 start > 0 && (bytes[start - 1] == b'.' || bytes[start - 1].is_ascii_digit());
             if boundary && ends_ok {
@@ -311,8 +311,8 @@ pub fn split_prerelease(version: &str) -> Option<(&str, &str)> {
     Some((&version[..core_end], &version[start..]))
 }
 
-/// Paketversion fuer Debian und RPM: die Tilde sortiert Vorabversionen
-/// unterhalb der Endversion (`0.2.0~alpha.39 < 0.2.0`).
+/// Package version for Debian and RPM: the tilde sorts prereleases
+/// below the final release (`0.2.0~alpha.39 < 0.2.0`).
 pub fn tilde_version(version: &str) -> String {
     match split_prerelease(version) {
         Some((core, rest)) => format!("{core}~{rest}"),
@@ -320,9 +320,9 @@ pub fn tilde_version(version: &str) -> String {
     }
 }
 
-/// Paketversion fuer Arch: das Kennzeichen haengt direkt an der Endversion
-/// (`0.2.0alpha.39`), weil `pacman` dort `alpha`/`beta`/`rc`/`pre` als
-/// vorab einordnet. Mit Punkt dazwischen gilt das Paket als neuer.
+/// Package version for Arch: the marker is appended directly to the final
+/// version (`0.2.0alpha.39`), because `pacman` rates `alpha`/`beta`/`rc`/`pre`
+/// as earlier there. With a dot in between the package counts as newer.
 pub fn arch_version(version: &str) -> String {
     let text = match split_prerelease(version) {
         Some((core, rest)) => format!("{core}{rest}"),
@@ -331,21 +331,21 @@ pub fn arch_version(version: &str) -> String {
     text.replace('-', "_")
 }
 
-/// Führt einen zusammengesetzten Shell-Schritt fail-fast aus. `set -e` allein
-/// beendet ein Skript bei einem Fehler innerhalb einer `&&`-Kette nicht;
-/// deshalb wird der Status der gesamten Kette explizit geprüft.
+/// Runs a composite shell step fail-fast. `set -e` alone does not abort a
+/// script on an error inside an `&&` chain; therefore the status of the whole
+/// chain is checked explicitly.
 pub fn run_step(command: &str) -> String {
     format!("if ! ( {command} ); then echo '[build] step failed - aborting' >&2; exit 1; fi")
 }
 
-/// Cargo-Build: baut bevorzugt nur die Binaries aus dem Projekt-Packaging-
-/// Manifest (`nfpm`). Ohne Manifest bleibt der bisherige Workspace-Build.
+/// Cargo build: preferably builds only the binaries from the project packaging
+/// manifest (`nfpm`). Without a manifest the previous workspace build stays.
 pub fn cargo_build_step() -> String {
     r#"mkdir -p /work/dist "${CARGO_TARGET_DIR:-target}/release"
-# Upstream-Bootstrap-Projekte (Rust-Compiler & Verwandte) bringen ein eigenes
-# Build-System im Wurzelverzeichnis mit (`x.py` + `src/bootstrap`). Sie sind
-# kein normales Cargo-Projekt: ein `cargo build` scheitert dort an Nightly-
-# Features und fehlender Bootstrap-Konfiguration.
+# Upstream bootstrap projects (Rust compiler & relatives) ship their own
+# build system in the repository root (`x.py` + `src/bootstrap`). They are
+# not a normal Cargo project: a `cargo build` fails there on nightly
+# features and a missing bootstrap configuration.
 if [ -f x.py ] && [ -d src/bootstrap ]; then
   echo '[build] upstream bootstrap detected (x.py) - using the project build system' >&2
   if [ ! -f bootstrap.toml ] && [ ! -f config.toml ]; then
@@ -381,9 +381,9 @@ if [ -n "$bins" ]; then
 else
   cargo build --release || build_failed=1
 fi
-# `set -e` ist innerhalb der Fehlerpruefung des Aufrufers abgeschaltet; ein
-# fehlgeschlagenes `cargo build` muss deshalb explizit zum Abbruch fuehren,
-# sonst laeuft der Installationsschritt ohne Binaries weiter.
+# `set -e` is disabled inside the caller's error check; a failed
+# `cargo build` must therefore abort explicitly, otherwise the
+# install step continues without binaries.
 if [ "$build_failed" -ne 0 ]; then
   echo '[build] cargo build failed - see the compiler errors above' >&2
   exit 1
@@ -395,9 +395,9 @@ done"#
         .to_string()
 }
 
-/// Cargo-Staging: wählt zuerst die Binaries des Pakets, dessen Name zum
-/// Projekt passt (über `cargo metadata`). Danach greift der Projekt-Präfix,
-/// zuletzt der bisherige Fallback auf alle gebauten Binaries.
+/// Cargo staging: first selects the binaries of the package whose name matches
+/// the project (via `cargo metadata`). Then the project prefix applies, and
+/// finally the previous fallback to all built binaries.
 pub fn cargo_install_step(project_name: &str) -> String {
     let project = project_name.replace('\'', "'\\''");
     format!(
@@ -486,9 +486,9 @@ fi"#
     )
 }
 
-/// Upstream-Bootstrap-Installation (`x.py install`): nur fuer Projekte mit
-/// eigenem Build-System im Wurzelverzeichnis (`x.py` + `src/bootstrap`).
-/// Wird dem Cargo-Installationsschritt vorangestellt.
+/// Upstream bootstrap install (`x.py install`): only for projects with their
+/// own build system in the repository root (`x.py` + `src/bootstrap`).
+/// Prepended to the Cargo install step.
 pub fn bootstrap_install_guard() -> &'static str {
     r#"if [ -f x.py ] && [ -d src/bootstrap ]; then
   echo '[pkg] upstream bootstrap detected - installing via x.py' >&2
@@ -498,7 +498,7 @@ fi
 "#
 }
 
-/// Erzeugt die Shell-Zeilen zum Schnüren des passenden Systempakets.
+/// Generates the shell lines that pack the matching system package.
 pub fn generate(ctx: &PackageContext<'_>) -> Vec<String> {
     match ctx.family {
         DistroFamily::Arch => arch::script(ctx),
@@ -513,22 +513,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vorabversionen_sortieren_in_allen_formaten_unter_der_endversion() {
-        // Debian und RPM: `~` vor dem Kennzeichen.
+    fn prereleases_sort_below_the_final_release_in_all_formats() {
+        // Debian and RPM: `~` before the marker.
         assert_eq!(tilde_version("0.2.0.alpha.39"), "0.2.0~alpha.39");
         assert_eq!(tilde_version("1.2.3.beta.4"), "1.2.3~beta.4");
         assert_eq!(tilde_version("2.1.0.rc1"), "2.1.0~rc1");
         assert_eq!(tilde_version("1.0.0"), "1.0.0");
-        // Arch: Kennzeichen direkt anhaengen, sonst gilt es als neuer.
+        // Arch: append the marker directly, otherwise it counts as newer.
         assert_eq!(arch_version("0.2.0.alpha.39"), "0.2.0alpha.39");
         assert_eq!(arch_version("2.1.0.rc1"), "2.1.0rc1");
         assert_eq!(arch_version("1.0.0"), "1.0.0");
-        // dev und nightly sind ebenfalls Vorabversionen.
+        // dev and nightly are prereleases as well.
         assert_eq!(tilde_version("1.2.0.dev"), "1.2.0~dev");
         assert_eq!(tilde_version("1.2.0.nightly"), "1.2.0~nightly");
         assert_eq!(arch_version("1.2.0.dev"), "1.2.0dev");
         assert_eq!(arch_version("1.2.0.nightly"), "1.2.0nightly");
-        // Ein Name, der nur zufaellig mit einem Kennzeichen beginnt, bleibt.
+        // A name that only happens to start with a marker stays.
         assert_eq!(split_prerelease("1.2.0beta1"), Some(("1.2.0", "beta1")));
         assert_eq!(split_prerelease("2.0.0rc2"), Some(("2.0.0", "rc2")));
         assert_eq!(tilde_version("1.2.0beta1"), "1.2.0~beta1");
@@ -542,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_versionen_sortieren_in_allen_formaten() {
+    fn snapshot_versions_sort_in_all_formats() {
         use std::cmp::Ordering;
 
         fn vercmp(first: &str, second: &str) -> Option<Ordering> {
@@ -595,7 +595,7 @@ mod tests {
                 );
             }
         }
-        // Auch ohne die externen Werkzeuge muss die Umformung stimmen.
+        // The transformation must be correct even without the external tools.
         assert_eq!(arch_version("1.0.0.r5.gabc1234"), "1.0.0.r5.gabc1234");
         assert_eq!(
             tilde_version("1.0.0.alpha.2.r5.gabc1234"),
@@ -604,26 +604,26 @@ mod tests {
     }
 
     #[test]
-    fn build_pfade_in_binaries_werden_gemeldet() {
+    fn build_paths_in_binaries_are_reported() {
         let step = build_path_warning_step();
         assert!(step.contains("readelf -d"), "{step}");
         assert!(step.contains("/work/"), "{step}");
         assert!(step.contains("[warn]"), "{step}");
         // `ldd` exits 1 when a library is missing; that is a warning, not a stop.
         assert!(step.contains("ldd") && step.contains("|| true"), "{step}");
-        // Nur melden, nie abbrechen.
+        // Only report, never abort.
         assert!(!step.contains("exit 1"), "{step}");
     }
 
     #[test]
-    fn run_step_bricht_bei_fehler_in_und_kette_ab() {
+    fn run_step_aborts_on_error_in_and_chain() {
         let step = run_step("cd /work/src && cmake . && cmake --build .");
         assert!(step.starts_with("if ! ( cd /work/src && cmake . && cmake --build . ); then"));
         assert!(step.contains("echo '[build] step failed - aborting' >&2; exit 1; fi"));
     }
 
     #[test]
-    fn cargo_staging_sucht_beide_verzeichnisse() {
+    fn cargo_staging_searches_both_directories() {
         let build = cargo_build_step();
         let install = cargo_install_step("repo");
         assert!(build.contains("packaging/linux/nfpm.yaml"));
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_build_fehler_bricht_ab() {
+    fn cargo_build_error_aborts() {
         let build = cargo_build_step();
         assert!(build.contains("build_failed=0"));
         assert!(build.contains("cargo build --release || build_failed=1"));
@@ -664,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_projekte_bauen_ueber_x_py() {
+    fn bootstrap_projects_build_via_x_py() {
         let build = cargo_build_step();
         assert!(build.contains("[ -f x.py ] && [ -d src/bootstrap ]"));
         assert!(build.contains("./x.py build --stage"));
@@ -677,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn python_abhaengigkeiten_landen_im_paketskript() {
+    fn python_dependencies_land_in_the_package_script() {
         let runtime = vec!["python-example".to_string()];
         let optional = vec!["python-example-extra".to_string()];
         for family in [
@@ -732,12 +732,12 @@ mod tests {
                 .map(|status| status.success())
                 .unwrap_or(false);
             let _ = std::fs::remove_file(&path);
-            assert!(ok, "ungueltiges Paketskript fuer {:?}", family);
+            assert!(ok, "invalid package script for {:?}", family);
         }
     }
 
     #[test]
-    fn alle_zielformate_erzeugen_syntaktisch_gueltige_paketskripte() {
+    fn all_target_formats_produce_syntactically_valid_package_scripts() {
         let install = "mkdir -p \"$pkgdir/usr/bin\"";
         let asset = "true";
         for family in [
@@ -779,7 +779,7 @@ mod tests {
             ));
             assert!(
                 script.contains("step failed - aborting"),
-                "Build-Schritt ist nicht fail-fast fuer {:?}",
+                "build step is not fail-fast for {:?}",
                 family
             );
             std::fs::write(&path, format!("{}\n", script)).unwrap();
@@ -790,12 +790,12 @@ mod tests {
                 .map(|status| status.success())
                 .unwrap_or(false);
             let _ = std::fs::remove_file(&path);
-            assert!(ok, "ungueltiges Paketskript fuer {:?}", family);
+            assert!(ok, "invalid package script for {:?}", family);
         }
     }
 
     #[test]
-    fn nur_64_bit_architekturen_sind_erlaubt() {
+    fn only_64_bit_architectures_are_allowed() {
         assert!(PackageArch::Amd64.is_supported());
         assert!(PackageArch::Arm64.is_supported());
         for unsupported in ["i386", "i686", "x86", "armv7l"] {
@@ -806,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn architektur_wird_gemapped() {
+    fn architecture_is_mapped() {
         assert_eq!(PackageArch::Amd64.deb(), "amd64");
         assert_eq!(PackageArch::Amd64.rpm(), "x86_64");
         assert_eq!(PackageArch::Arm64.deb(), "arm64");
@@ -814,49 +814,49 @@ mod tests {
         assert!(!PackageArch::detect().deb().is_empty());
     }
 
-    /// `dpkg -S` kennt nur installierte Dateien. Eine nur per `dlopen` geladene
-    /// Bibliothek ist im Container oft gar nicht installiert - ohne `apt-file`
-    /// blieb die Empfehlung auf Debian deshalb aus (gemessen: `dbus` fehlte,
-    /// waehrend dasselbe Projekt auf Arch `dbus` vorschlug).
+    /// `dpkg -S` only knows installed files. A library loaded only via `dlopen`
+    /// is often not installed in the container at all - without `apt-file`
+    /// the recommendation therefore stayed missing on Debian (measured: `dbus`
+    /// was missing while the same project suggested `dbus` on Arch).
     #[test]
-    fn dlopen_stufe_beschafft_apt_file_erst_bei_bedarf() {
+    fn dlopen_stage_fetches_apt_file_only_on_demand() {
         let step = dlopen_optional_step();
         assert!(step.contains("apt-get install -y -qq apt-file"), "{step}");
         assert!(step.contains("apt-file update"), "{step}");
-        // Einmal je Lauf, nicht je Soname.
+        // Once per run, not per soname.
         assert!(step.contains("[ -z \"$aptfile_tried\" ]"), "{step}");
-        // Ohne Netz darf die Beschaffung den Build nicht abbrechen.
+        // Without network the fetch must not abort the build.
         assert!(step.contains("|| true"), "{step}");
-        // Die Abfrage bleibt beim vorhandenen Muster: mehrere Treffer werden
-        // ueber den kuerzesten Pfad aufgeloest.
+        // The query keeps the existing pattern: multiple matches are
+        // resolved via the shortest path.
         assert!(step.contains("apt-file search"), "{step}");
     }
 
-    /// Ein unversionierter Name (`libfoo.so`) gehoert zum Entwicklerpaket oder
-    /// wird von fremden Paketen mitgeliefert: im Fedora-Repo ergab ein String
-    /// `libjulia.so` die Empfehlung `julia` fuer ein CAD-Programm. Nur
-    /// versionierte Sonames zaehlen, und was das Binary selbst linkt, ist nie
-    /// optional - sonst entsteht `Recommends: glibc`.
+    /// An unversioned name (`libfoo.so`) belongs to the development package or
+    /// is shipped by foreign packages: in the Fedora repo a string
+    /// `libjulia.so` produced the recommendation `julia` for a CAD program.
+    /// Only versioned sonames count, and what the binary links itself is never
+    /// optional - otherwise `Recommends: glibc` appears.
     #[test]
-    fn dlopen_stufe_verlangt_versionierte_sonames_und_ignoriert_needed() {
+    fn dlopen_stage_requires_versioned_sonames_and_ignores_needed() {
         let step = dlopen_optional_step();
         assert!(step.contains(r"\.so\.[0-9]+"), "{step}");
         assert!(step.contains("grep -vxF -f \"$needed\""), "{step}");
         assert!(step.contains("readelf -d \"$file\""), "{step}");
     }
 
-    /// `dpkg -S` und `apt-file` nennen fuer `libc.so.6` auch `libc6-i386` -
-    /// das 32-Bit-Kompatibilitaetspaket, in `dpkg -S` sogar zuerst. Beide
-    /// Zweige muessen solche Treffer verwerfen, sonst traegt ein 64-Bit-Paket
+    /// `dpkg -S` and `apt-file` also name `libc6-i386` for `libc.so.6` -
+    /// the 32-bit compatibility package, in `dpkg -S` even first. Both
+    /// branches must discard such matches, otherwise a 64-bit package carries
     /// `Recommends: libc6-i386`.
     #[test]
-    fn dlopen_stufe_ignoriert_32_bit_treffer() {
+    fn dlopen_stage_ignores_32_bit_matches() {
         let step = dlopen_optional_step();
         assert!(step.contains("g2p_is_32bit()"), "{step}");
         assert!(step.contains("*/lib32/*"), "{step}");
         assert!(step.contains("i386-linux-gnu"), "{step}");
         assert!(step.contains("*-i386"), "{step}");
-        // Ein Treffer im dpkg-Zweig und einer im apt-file-Zweig.
+        // One match in the dpkg branch and one in the apt-file branch.
         assert_eq!(
             step.matches("if g2p_is_32bit \"$line\"; then continue; fi")
                 .count(),

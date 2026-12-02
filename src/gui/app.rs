@@ -1,5 +1,5 @@
-//! eframe/egui-Oberfläche mit System-Theme, Sprachwahl, Engine-Wahl
-//! und deutsch/englisch/türkisch/spanisch/französischer Internationalisierung.
+//! eframe/egui interface with system theme, language selection, engine selection
+//! and German/English/Turkish/Spanish/French internationalization.
 
 use crate::core::container::{
     cached_repo_has_local_dependencies, cleanup_all_builds_with, cleanup_all_cache_with,
@@ -22,12 +22,12 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Eingebettetes Creator-Logo (PNG 600x160). Die Binary bleibt dadurch
-/// vollständig selbstständig und benötigt keine externe Bilddatei.
+/// Embedded creator logo (PNG 600x160). This keeps the binary
+/// fully self-contained and requires no external image file.
 const CREATOR_LOGO: &[u8] = include_bytes!("../../assets/ui/creator_logo.png");
-/// Eingebettetes Programm-Icon (256x256, transparenter Rand).
+/// Embedded program icon (256x256, transparent border).
 const APP_ICON: &[u8] = include_bytes!("../../assets/app_icon.png");
-/// Eingebettetes "Made for Linux"-Badge für die Statusleiste.
+/// Embedded "Made for Linux" badge for the status bar.
 const LINUX_BADGE: &[u8] = include_bytes!("../../assets/ui/made_for_linux.png");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ impl EngineMode {
         }
     }
 
-    /// `Auto` bevorzugt Podman, falls beide Engines installiert sind.
+    /// `Auto` prefers Podman if both engines are installed.
     fn resolve(self) -> ContainerEngine {
         match self {
             EngineMode::Auto => detect_engine(),
@@ -62,7 +62,7 @@ pub struct Git2PkgApp {
     url: String,
     target: TargetFormat,
     target_distro: TargetDistro,
-    /// Optionales Ziel-Release, z. B. `ubuntu:24.04` (leer = Host-Version).
+    /// Optional target release, e.g. `ubuntu:24.04` (empty = host version).
     target_image: String,
     output_dir: PathBuf,
     output_dir_text: String,
@@ -85,7 +85,7 @@ pub struct Git2PkgApp {
     step: String,
     building: bool,
     build_attempt: u32,
-    /// Versuch, dessen Log der Nutzer bereits manuell gespeichert hat.
+    /// Attempt whose log the user has already saved manually.
     manual_log_saved_attempt: Option<u32>,
     cancel_flag: Arc<AtomicBool>,
     container_id: Arc<Mutex<Option<String>>>,
@@ -105,7 +105,7 @@ pub struct Git2PkgApp {
     cross_build_dialog: bool,
     last_build_failed: bool,
     had_build_in_session: bool,
-    /// Der Nutzer hat den laufenden Build abgebrochen.
+    /// The user cancelled the running build.
     build_cancelled: bool,
     show_cleanup_dialog: bool,
     force_close: bool,
@@ -115,18 +115,18 @@ pub struct Git2PkgApp {
     clipboard: Option<arboard::Clipboard>,
 }
 
-/// Maximale Inhaltshoehe eines Dialogs: der untere Buttons-Bereich bleibt frei.
+/// Maximum content height of a dialog: the lower button area stays free.
 fn dialog_scroll_height(ctx: &egui::Context) -> f32 {
     (ctx.screen_rect().height() * 0.65).max(160.0)
 }
 
-/// Einheitlicher, deckender Dialog-Rahmen mit ruhigem Innenabstand.
-/// Vorgeschlagener Dateiname fuer das aktuelle Build-Log.
+/// Uniform, opaque dialog frame with calm inner padding.
+/// Suggested file name for the current build log.
 fn suggested_log_filename(attempt: u32) -> String {
     format!("{}-build-{}.log", env!("CARGO_PKG_NAME"), attempt.max(1))
 }
 
-/// Kollisionsfreier Logpfad: vorhandene Logs werden nie überschrieben.
+/// Collision-free log path: existing logs are never overwritten.
 fn unique_log_path(dir: &Path, attempt: u32) -> PathBuf {
     let base = suggested_log_filename(attempt);
     let stem = base.strip_suffix(".log").unwrap_or(&base);
@@ -155,13 +155,13 @@ fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(16, 14))
 }
 
-/// Effektive Zielfamilie: ein gewaehltes Release (`ubuntu:24.04`) bestimmt sie,
-/// auch wenn das Format-Dropdown noch auf "Automatisch" steht.
-/// Macht aus einem `sudo`-Befehl einen, der aus der GUI funktioniert.
+/// Effective target family: a selected release (`ubuntu:24.04`) determines it,
+/// even if the format dropdown still shows "Automatic".
+/// Turns a `sudo` command into one that works from the GUI.
 ///
-/// Ein GUI-Prozess hat kein Terminal, deshalb kann `sudo` dort kein Passwort
-/// lesen. `pkexec` oeffnet den grafischen Polkit-Dialog; ohne Polkit bleibt nur
-/// der Hinweis, den Befehl selbst in einem Terminal auszufuehren.
+/// A GUI process has no terminal, so `sudo` cannot read a password
+/// there. `pkexec` opens the graphical polkit dialog; without polkit only
+/// the hint remains to run the command in a terminal yourself.
 fn install_launcher_with(command: &str, pkexec: bool, terminal: Option<&str>) -> String {
     let trimmed = command.trim_start();
     let Some(rest) = trimmed.strip_prefix("sudo ") else {
@@ -171,7 +171,7 @@ fn install_launcher_with(command: &str, pkexec: bool, terminal: Option<&str>) ->
         return format!("pkexec {rest}");
     }
     if let Some(terminal) = terminal {
-        // Im Terminal bleibt `sudo` erhalten - dort kann es nach dem Passwort fragen.
+        // In the terminal `sudo` is kept - it can ask for the password there.
         let quoted = trimmed.replace('\'', "'\\''");
         return match terminal {
             "gnome-terminal" => format!("gnome-terminal -- sh -c '{quoted}'"),
@@ -191,7 +191,7 @@ fn command_available(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Ermittelt den tatsaechlich auszufuehrenden Installationsbefehl.
+/// Determines the install command actually to be executed.
 fn install_launcher(command: &str) -> String {
     let terminal = [
         "x-terminal-emulator",
@@ -222,7 +222,7 @@ fn is_foreign_target(target: TargetDistro, host: &DistroFamily) -> bool {
     target != TargetDistro::Auto && target.family(host) != *host
 }
 
-/// Gibt den markierten Teil eines Logs anhand char-basierter Cursor zurueck.
+/// Returns the selected part of a log based on char-based cursors.
 fn selected_text_from_range(range: Option<egui::text::CCursorRange>, text: &str) -> Option<String> {
     let range = range?;
     if range.primary == range.secondary {
@@ -249,8 +249,8 @@ fn publish_primary_selection(text: &str) {
 #[cfg(not(target_os = "linux"))]
 fn publish_primary_selection(_text: &str) {}
 
-/// Ersetzt den markierten Zeichenbereich ( oder fuegt am Cursor ein) und liefert
-/// den neuen String sowie die neue Cursorposition in Zeichenindizes zurueck.
+/// Replaces the selected character range (or inserts at the cursor) and returns
+/// the new string plus the new cursor position in character indices.
 fn replace_text_in_range(
     text: &str,
     range: Option<egui::text::CCursorRange>,
@@ -277,8 +277,8 @@ fn store_text_cursor(ctx: &egui::Context, id: egui::Id, range: egui::text::CCurs
     state.store(ctx, id);
 }
 
-/// Liest den Clipboard-Text. Auf Wayland kann die zwischengespeicherte Instanz
-/// veraltet sein, daher immer auch eine frische Instanz als Fallback versuchen.
+/// Reads the clipboard text. On Wayland the cached instance can
+/// be stale, so always try a fresh instance as a fallback as well.
 fn read_clipboard_text(clipboard: &mut Option<arboard::Clipboard>) -> Option<String> {
     if let Some(clipboard) = clipboard.as_mut() {
         if let Ok(text) = clipboard.get_text() {
@@ -314,7 +314,7 @@ impl egui::TextBuffer for ReadOnlyText<'_> {
 
 impl Git2PkgApp {
     pub fn new() -> Self {
-        // Wissensdatei beim Programmstart anlegen/befüllen.
+        // Create/populate the knowledge file at program start.
         let _ = MappingStore::load();
         let language = Language::detect();
         let settings = GuiSettings::load();
@@ -324,9 +324,9 @@ impl Git2PkgApp {
             .unwrap_or_else(default_output_dir);
         let theme_mode = settings.theme.unwrap_or(ThemeMode::Auto);
         let target_image = settings.target_image.clone().unwrap_or_default();
-        // Ein gespeichertes Release bestimmt auch die Familie; sonst zeigt die
-        // GUI nach einem Neustart wieder den Host und der Install-Dialog
-        // bietet den falschen Paketmanager an.
+        // A saved release also determines the family; otherwise the
+        // GUI shows the host again after a restart and the install dialog
+        // offers the wrong package manager.
         let target_distro = crate::core::distro::parse_target(target_image.trim())
             .map(|(distro, _)| distro)
             .unwrap_or(TargetDistro::Auto);
@@ -389,8 +389,8 @@ impl Git2PkgApp {
         Texts::new(self.language)
     }
 
-    /// Dekodiert das eingebettete PNG einmalig über die `image`-Crate in eine
-    /// egui-Textur. So funktioniert das Logo auch ohne externe Bilddatei.
+    /// Decodes the embedded PNG once via the `image` crate into an
+    /// egui texture. This way the logo works without an external image file.
     fn ensure_logo(&mut self, ctx: &egui::Context) {
         if self.logo.is_some() {
             return;
@@ -407,7 +407,7 @@ impl Git2PkgApp {
         self.logo = Some(ctx.load_texture("creator_logo", pixels, egui::TextureOptions::LINEAR));
     }
 
-    /// Lädt das eingebettete Programm-Icon für den Info-Dialog.
+    /// Loads the embedded program icon for the info dialog.
     fn ensure_app_icon(&mut self, ctx: &egui::Context) {
         if self.app_icon.is_some() {
             return;
@@ -425,7 +425,7 @@ impl Git2PkgApp {
             Some(ctx.load_texture("git2pkg_app_icon", pixels, egui::TextureOptions::LINEAR));
     }
 
-    /// Lädt das eingebettete "Made for Linux"-Badge für die Statusleiste.
+    /// Loads the embedded "Made for Linux" badge for the status bar.
     fn ensure_linux_badge(&mut self, ctx: &egui::Context) {
         if self.linux_badge.is_some() {
             return;
@@ -451,7 +451,7 @@ impl Git2PkgApp {
         }
     }
 
-    /// Dunkelgrün im Light-Mode, helles Grün im Dark-Mode.
+    /// Dark green in light mode, bright green in dark mode.
     fn value_color(&self) -> egui::Color32 {
         if self.theme_mode.is_dark() {
             egui::Color32::from_rgb(80, 210, 100)
@@ -478,7 +478,7 @@ impl Git2PkgApp {
         .save();
     }
 
-    /// Übernimmt einen manuell eingegebenen Pfad als tatsächliches Ziel.
+    /// Adopts a manually entered path as the actual target.
     fn sync_output_dir(&mut self) {
         let text = self.output_dir_text.trim();
         if !text.is_empty() {
@@ -498,19 +498,19 @@ impl Git2PkgApp {
         self.start_build_with(url, BuildStrategy::Default);
     }
 
-    /// Menschlich lesbarer Name der nächsten Strategie in der aktiven Sprache.
+    /// Human-readable name of the next strategy in the active language.
     fn next_strategy_label(&self) -> &'static str {
         self.texts().strategy_label(self.next_strategy)
     }
 
-    /// Neuer Anlauf mit dem vorhandenen Quellcode und der nächsten Strategie.
+    /// New attempt with the existing source code and the next strategy.
     fn start_retry(&mut self) {
         let Some(url) = self.last_failed_url.clone() else {
             return;
         };
         let strategy = self.next_strategy;
-        // Wurde das Log fuer diesen Versuch schon manuell gesichert, entsteht
-        // keine zweite, inhaltsgleiche Datei.
+        // If the log was already saved manually for this attempt, no
+        // second, identical file is created.
         let saved = if self.manual_log_saved_attempt == Some(self.build_attempt) {
             None
         } else {
@@ -533,8 +533,8 @@ impl Git2PkgApp {
         }
     }
 
-    /// Speichert das aktuelle Log vor einem Retry. Der zuletzt genutzte
-    /// Log-Ordner wird beibehalten; ohne Vorgabe dient der Ausgabeordner.
+    /// Saves the current log before a retry. The last used
+    /// log folder is kept; without a default the output folder is used.
     fn save_current_log(&mut self) -> Option<Result<PathBuf, String>> {
         if self.log.trim().is_empty() {
             return None;
@@ -578,8 +578,8 @@ impl Git2PkgApp {
         self.building = true;
         self.had_build_in_session = true;
         self.build_cancelled = false;
-        // Jeder Versuch bekommt eigene Signale: ein abgebrochener Build darf
-        // den naechsten nicht mehr stoppen oder dessen Container entfernen.
+        // Each attempt gets its own signals: a cancelled build must not
+        // stop the next one any more or remove its container.
         self.cancel_flag = Arc::new(AtomicBool::new(false));
         self.container_id = Arc::new(Mutex::new(None));
         self.outcome = None;
@@ -625,22 +625,22 @@ impl Git2PkgApp {
         self.receiver = Some(rx);
     }
 
-    /// Benutzerabbruch: Flag setzen und die Oberfläche sofort freigeben.
+    /// User cancellation: set the flag and release the interface immediately.
     fn cancel_build(&mut self) {
         if !self.building {
             return;
         }
         self.cancel_flag.store(true, Ordering::Relaxed);
         self.building = false;
-        // Sofort setzen: der Beenden-Klick kommt oft vor dem Cancelled-Event.
+        // Set immediately: the quit click often comes before the Cancelled event.
         self.build_cancelled = true;
         self.retry_dialog = false;
         self.install_dialog = None;
         self.log.push_str("[warn] build cancelled by the user.\n");
     }
 
-    /// Beenden mit Cache-Loeschung: Build-Thread und Container zuerst stoppen,
-    /// damit der Hintergrund danach keine Cache-Dateien neu anlegt.
+    /// Quit with cache deletion: stop the build thread and container first,
+    /// so the background does not recreate cache files afterwards.
     fn stop_active_build_for_exit(&mut self) {
         if self.building {
             self.cancel_flag.store(true, Ordering::Relaxed);
@@ -716,7 +716,7 @@ impl Git2PkgApp {
                         changed = true;
                     }
                     Ok(BuildEvent::Failed(error)) => {
-                        // Auch nach gescheitertem Direct-Fallback immer das Retry-Popup anzeigen.
+                        // Always show the retry popup, even after a failed direct fallback.
                         self.retry_dialog = true;
                         self.step = self.texts().failed_step().to_string();
                         self.error = Some(error);
@@ -800,7 +800,7 @@ impl Default for Git2PkgApp {
 }
 
 impl Git2PkgApp {
-    /// Distributionsspezifischer Installationsbefehl hinter `pkexec`.
+    /// Distribution-specific install command behind `pkexec`.
     fn install_args(&self, path: &Path) -> Vec<String> {
         let package = path.to_string_lossy().into_owned();
         let name = path
@@ -841,7 +841,7 @@ impl Git2PkgApp {
         args
     }
 
-    /// Fuehrt die Installation aus und schreibt das Ergebnis ins Live-Log.
+    /// Runs the installation and writes the result to the live log.
     fn run_install(&mut self, path: &Path) {
         let texts = self.texts();
         let running = texts.install_running().to_string();
@@ -881,7 +881,7 @@ impl Git2PkgApp {
     }
 }
 
-/// Nur echte Systempakete loesen den Installationsdialog aus.
+/// Only real system packages trigger the install dialog.
 fn is_system_package(path: &Path) -> bool {
     let name = path
         .file_name()
@@ -918,7 +918,7 @@ impl eframe::App for Git2PkgApp {
         self.poll(ctx);
         let texts = self.texts();
 
-        // Werkzeugleiste: oben rechts Design, Sprache und Container-Engine.
+        // Toolbar: top right theme, language and container engine.
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -983,7 +983,7 @@ impl eframe::App for Git2PkgApp {
             });
         });
 
-        // Statusleiste: eine Zeile mit allen Systeminfos, darunter exakt zentrierter Balken.
+        // Status bar: one line with all system info, exactly centered bar below it.
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             let green = self.value_color();
             ui.horizontal(|ui| {
@@ -1007,8 +1007,8 @@ impl eframe::App for Git2PkgApp {
             });
         });
 
-        // Log-Aktionen und Status sind unten angedockt und bleiben auch nach
-        // einem fehlgeschlagenen Build immer sichtbar und bedienbar.
+        // Log actions and status are docked at the bottom and remain
+        // always visible and operable even after a failed build.
         egui::TopBottomPanel::bottom("log_actions").show(ctx, |ui| {
             ui.separator();
             if let Some(error) = &self.error {
@@ -1025,7 +1025,7 @@ impl eframe::App for Git2PkgApp {
             }
         });
 
-        // Über / Info-Dialog, zentriert und in allen fünf Sprachen.
+        // About / info dialog, centered and in all five languages.
         let mut about_open = self.show_info;
         let mut close_clicked = false;
         egui::Window::new(texts.info_title())
@@ -1088,7 +1088,7 @@ impl eframe::App for Git2PkgApp {
         }
         self.show_info = about_open;
 
-        // Automatischer Installationsdialog nach einem erfolgreichen Paketbau.
+        // Automatic install dialog after a successful package build.
         if let Some(package) = self.install_dialog.clone() {
             let title = self.texts().install_success_title().to_string();
             let body = self.texts().install_success_body().to_string();
@@ -1168,7 +1168,7 @@ impl eframe::App for Git2PkgApp {
             }
         }
 
-        // Hinweis bei aktiv ausgewähltem Cross-Build-Ziel, zentriert und gut lesbar.
+        // Hint when a cross-build target is actively selected, centered and legible.
         if self.cross_build_dialog {
             let title = self.texts().target_format().to_string();
             let body = self.texts().cross_build_warning().to_string();
@@ -1200,7 +1200,7 @@ impl eframe::App for Git2PkgApp {
             }
         }
 
-        // Automatisches Retry-Popup, wenn der Auto-Resolver nichts mehr fand.
+        // Automatic retry popup when the auto-resolver found nothing more.
         if self.retry_dialog {
             let title = self.texts().retry_failed_title().to_string();
             let question = self.texts().retry_failed_question().to_string();
@@ -1243,14 +1243,14 @@ impl eframe::App for Git2PkgApp {
             }
         }
 
-        // Aufraeum-Abfrage beim Beenden nach fehlgeschlagenem Build.
+        // Cleanup prompt on exit after a failed build.
         if self.show_cleanup_dialog {
             let title = self.texts().cleanup_title().to_string();
             let body = self.texts().cleanup_body().to_string();
             let all = self.texts().cleanup_delete_all().to_string();
             let artifacts = self.texts().cleanup_delete_artifacts().to_string();
             let nothing = self.texts().cleanup_delete_nothing().to_string();
-            // 1 = alles, 2 = nur Build-Reste, 3 = nichts.
+            // 1 = everything, 2 = only build leftovers, 3 = nothing.
             let mut choice: u8 = 0;
             egui::Window::new(&title)
                 .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 140.0))
@@ -1296,8 +1296,8 @@ impl eframe::App for Git2PkgApp {
             }
         }
 
-        // Ergebnis-Aktionen in einem eigenen unteren Panel: wird nie vom
-        // Log-Fenster verdeckt oder am Fensterrand abgeschnitten.
+        // Result actions in their own lower panel: never hidden by the
+        // log window or cut off at the window edge.
         if self.outcome.is_some() {
             let artifacts: Vec<String> = self
                 .outcome
@@ -1377,7 +1377,7 @@ impl eframe::App for Git2PkgApp {
             });
             ui.separator();
 
-            // Eingabeblock zentriert, Badge in der verbleibenden Breite dynamisch zentriert.
+            // Input block centered, badge dynamically centered in the remaining width.
             ui.horizontal(|ui| {
                 let total_width = ui.available_width();
                 let badge_size = egui::vec2(166.0, 68.0);
@@ -1394,7 +1394,7 @@ impl eframe::App for Git2PkgApp {
                             let field_width =
                                 (input_width - label_area - button_area - 16.0).max(120.0);
 
-                            // Zeile 1: Repository-URL + Build-Button rechts bündig.
+                            // Row 1: repository URL + build button flush right.
                             let url_id = egui::Id::new("repo-url");
                             let url_menu_id = egui::Id::new("repo-url-context-menu");
                             let secondary_pressed =
@@ -1444,7 +1444,7 @@ impl eframe::App for Git2PkgApp {
                                     },
                                 );
                                 let url_response =
-                                    response_slot.expect("URL-Textfeld wurde nicht erzeugt");
+                                    response_slot.expect("URL text field was not created");
                                 let mut state = egui::TextEdit::load_state(ui.ctx(), url_id)
                                     .unwrap_or_default();
                                 let state_range = state.cursor.char_range();
@@ -1464,7 +1464,7 @@ impl eframe::App for Git2PkgApp {
                                     state.cursor.set_char_range(Some(saved));
                                     state.store(ui.ctx(), url_id);
                                 }
-                                // TextEdit kann secondary_clicked verbrauchen; global oeffnen.
+                                // TextEdit can consume secondary_clicked; open globally.
                                 if secondary_clicked {
                                     let over_url = pointer_pos
                                         .map(|pos| url_response.rect.contains(pos))
@@ -1477,7 +1477,7 @@ impl eframe::App for Git2PkgApp {
                                     self.url.clear();
                                     url_response.request_focus();
                                 }
-                                // Linux: Mittelklick fügt die Primary-Selection ein.
+                                // Linux: middle click pastes the primary selection.
                                 if !self.building
                                     && self.engine_available
                                     && url_response.lost_focus()
@@ -1497,7 +1497,7 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     }
                                 }
-                                // Nach Paste den Cursor sauber ans Ende der URL setzen.
+                                // After paste, put the cursor cleanly at the end of the URL.
                                 if pasted_now || middle_pasted {
                                     let end = egui::text::CCursor::new(self.url.chars().count());
                                     store_text_cursor(
@@ -1639,7 +1639,7 @@ impl eframe::App for Git2PkgApp {
                                 );
                             });
 
-                            // Zeile 2: schlaues Zielformat-Dropdown (ohne Standalone-Binary).
+                            // Row 2: smart target format dropdown (without standalone binary).
                             ui.horizontal_wrapped(|ui| {
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(label_area, ui.available_height()),
@@ -1699,8 +1699,8 @@ impl eframe::App for Git2PkgApp {
                                         );
                                     });
                                 if self.target_distro != previous_target {
-                                    // Format und Release duerfen sich nicht widersprechen: ein Release
-                                    // aus einer anderen Familie wird verworfen.
+                                    // Format and release must not contradict each other: a release
+                                    // from another family is discarded.
                                     if let Some((image_distro, _)) =
                                         crate::core::distro::parse_target(self.target_image.trim())
                                     {
@@ -1718,7 +1718,7 @@ impl eframe::App for Git2PkgApp {
                                 }
                             });
 
-                            // Zeile 2b: bestimmtes Ziel-Release (nur .deb/.rpm sinnvoll).
+                            // Row 2b: specific target release (only .deb/.rpm makes sense).
                             ui.horizontal_wrapped(|ui| {
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(label_area, ui.available_height()),
@@ -1767,9 +1767,9 @@ impl eframe::App for Git2PkgApp {
                                     if family != self.distro.family {
                                         self.cross_build_dialog = true;
                                     }
-                                    // Das Release bestimmt auch die Familie: sonst
-                                    // zeigt das Zielfeld weiter "Host", waehrend
-                                    // intern bereits fuer Ubuntu gebaut wird.
+                                    // The release also determines the family: otherwise
+                                    // the target field keeps showing "Host" while
+                                    // internally it already builds for Ubuntu.
                                     if let Some((distro, _)) =
                                         crate::core::distro::parse_target(self.target_image.trim())
                                     {
@@ -1779,7 +1779,7 @@ impl eframe::App for Git2PkgApp {
                                 }
                             });
 
-                            // Dauerhafter Hinweis: Ziel ist eine fremde Distribution.
+                            // Permanent hint: the target is a foreign distribution.
                             let target_family = effective_target_family(
                                 self.target_distro,
                                 &self.target_image,
@@ -1808,7 +1808,7 @@ impl eframe::App for Git2PkgApp {
                                 });
                             }
 
-                            // Zeile 3: Ausgabeordner + Ändern-Button rechts bündig.
+                            // Row 3: output folder + change button flush right.
                             ui.horizontal_wrapped(|ui| {
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(label_area, ui.available_height()),
@@ -1938,8 +1938,8 @@ impl eframe::App for Git2PkgApp {
                     });
             }
 
-            // Toolbar direkt ueber dem Log, aber ausserhalb der ScrollArea:
-            // damit bleibt sie auch bei langen Logs und im Fehlerfall sichtbar.
+            // Toolbar directly above the log, but outside the ScrollArea:
+            // so it stays visible even with long logs and in case of an error.
             ui.horizontal(|ui| {
                 ui.strong(texts.live_log());
                 if ui.button(texts.copy_log()).clicked() {
@@ -1984,8 +1984,8 @@ impl eframe::App for Git2PkgApp {
             });
             ui.separator();
 
-            // Das Log nutzt den verbleibenden Platz dynamisch; die unteren
-            // Panels werden dadurch nie überdeckt oder abgeschnitten.
+            // The log uses the remaining space dynamically; the lower
+            // panels are therefore never covered or cut off.
             if self.log_snapshot != self.log {
                 self.log_snapshot = self.log.clone();
             }
@@ -2008,8 +2008,8 @@ impl eframe::App for Git2PkgApp {
                 .stick_to_bottom(self.building && !selection_dragging)
                 .max_height(log_height)
                 .show(ui, |ui| {
-                    // Read-only TextEdit: volle Textauswahl mit Maus, Doppelklick
-                    // und Strg+C/Kontextmenü, ohne dass der Inhalt änderbar ist.
+                    // Read-only TextEdit: full text selection with mouse, double-click
+                    // and Ctrl+C/context menu, without the content being editable.
                     let mut log_buffer = ReadOnlyText(&self.log_snapshot);
                     let response = ui.add(
                         egui::TextEdit::multiline(&mut log_buffer)
@@ -2021,10 +2021,10 @@ impl eframe::App for Git2PkgApp {
                     );
                     log_hovered = response.hovered();
 
-                    // Beim Drag-Markieren an den sichtbaren Rändern weiterrollen.
-                    // Bezug ist der Viewport, nicht die (potenziell sehr hohe)
-                    // Textfläche. Positive Y-Werte bewegen den Inhalt nach unten
-                    // (weiter nach oben im Log), negative nach oben.
+                    // Keep scrolling at the visible edges while dragging a selection.
+                    // The reference is the viewport, not the (potentially very tall)
+                    // text area. Positive Y values move the content down
+                    // (further up in the log), negative values up.
                     if selection_dragging {
                         let view = ui.clip_rect();
                         let pointer = ui
@@ -2066,8 +2066,8 @@ impl eframe::App for Git2PkgApp {
                         state.store(ui.ctx(), response.id);
                     }
 
-                    // `TextEdit` kann secondary_clicked verbrauchen; daher das
-                    // Popup explizit anhand des globalen Pointer-Events oeffnen.
+                    // `TextEdit` can consume secondary_clicked; so open the
+                    // popup explicitly based on the global pointer event.
                     if secondary_clicked {
                         let over_log = pointer_pos
                             .map(|pos| response.rect.contains(pos))
@@ -2128,8 +2128,8 @@ impl eframe::App for Git2PkgApp {
                             ui.colored_label(dim, self.texts().build_running());
                         });
                     }
-                    // „Zum Ende“ springt an das aktuelle Log-Ende und aktiviert
-                    // damit wieder das automatische Mitlaufen.
+                    // "To end" jumps to the current end of the log and thereby
+                    // re-enables automatic following.
                     if self.log_jump_to_end {
                         self.log_jump_to_end = false;
                         ui.scroll_to_rect_animation(
@@ -2158,9 +2158,9 @@ impl eframe::App for Git2PkgApp {
     }
 }
 
-/// Fortschritt aus echten Log-Signalen ableiten, monoton und nie rückwärts.
-/// Fortschritt nach Phasen des aktuellen Versuchs, nicht nach globalen
-/// Zahlen aus Strategie- oder Rundenangaben (`1/5` darf nie 95 % bedeuten).
+/// Derive progress from real log signals, monotonic and never backwards.
+/// Progress by phases of the current attempt, not by global
+/// numbers from strategy or round information (`1/5` must never mean 95 %).
 fn log_line_color(line: &str, dark: bool) -> egui::Color32 {
     let lower = line.to_ascii_lowercase();
     if line.starts_with("[err]")
@@ -2199,7 +2199,7 @@ mod install_launcher_tests {
     use super::install_launcher_with;
 
     #[test]
-    fn sudo_wird_zu_pkexec() {
+    fn sudo_becomes_pkexec() {
         assert_eq!(
             install_launcher_with("sudo pacman -U /tmp/app.pkg.tar.zst", true, None),
             "pkexec pacman -U /tmp/app.pkg.tar.zst"
@@ -2207,7 +2207,7 @@ mod install_launcher_tests {
     }
 
     #[test]
-    fn ohne_pkexec_im_terminal() {
+    fn without_pkexec_in_terminal() {
         let command =
             install_launcher_with("sudo apt install /tmp/app.deb", false, Some("konsole"));
         assert!(command.starts_with("konsole -e sh -c '"), "{command}");
@@ -2218,15 +2218,15 @@ mod install_launcher_tests {
     }
 
     #[test]
-    fn befehle_ohne_sudo_bleiben_unveraendert() {
+    fn commands_without_sudo_stay_unchanged() {
         assert_eq!(
-            install_launcher_with("echo hallo", true, Some("konsole")),
-            "echo hallo"
+            install_launcher_with("echo hello", true, Some("konsole")),
+            "echo hello"
         );
     }
 
     #[test]
-    fn ohne_hilfsmittel_bleibt_der_befehl() {
+    fn without_helper_the_command_remains() {
         assert_eq!(
             install_launcher_with("sudo pacman -U /tmp/x", false, None),
             "sudo pacman -U /tmp/x"
@@ -2239,14 +2239,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn log_dateiname_enthält_den_versuch() {
+    fn log_filename_contains_the_attempt() {
         assert_eq!(suggested_log_filename(1), "git2pkg-build-1.log");
         assert_eq!(suggested_log_filename(3), "git2pkg-build-3.log");
         assert_eq!(suggested_log_filename(0), "git2pkg-build-1.log");
     }
 
     #[test]
-    fn log_nummerierung_bleibt_einstellig() {
+    fn log_numbering_stays_single_digit() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-log-number-{}-{}",
             std::process::id(),
@@ -2266,7 +2266,7 @@ mod tests {
     }
 
     #[test]
-    fn fehlgeschlagenes_log_wird_kollisionsfrei_gespeichert() {
+    fn failed_log_is_saved_without_collision() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-log-save-{}-{}",
             std::process::id(),
@@ -2275,25 +2275,25 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        let first = save_log_to(&dir, 1, "erster Versuch").unwrap();
-        let second = save_log_to(&dir, 1, "zweiter Versuch").unwrap();
+        let first = save_log_to(&dir, 1, "first attempt").unwrap();
+        let second = save_log_to(&dir, 1, "second attempt").unwrap();
         assert!(first.ends_with("git2pkg-build-1.log"));
         assert!(second.ends_with("git2pkg-build-1-2.log"));
-        assert_eq!(fs::read_to_string(&first).unwrap(), "erster Versuch");
-        assert_eq!(fs::read_to_string(&second).unwrap(), "zweiter Versuch");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "first attempt");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "second attempt");
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn log_readonly_buffer_ist_nicht_editierbar() {
+    fn log_readonly_buffer_is_not_editable() {
         use egui::TextBuffer as _;
-        let buffer = ReadOnlyText("zeile eins\nzeile zwei\n");
+        let buffer = ReadOnlyText("first line\nsecond line\n");
         assert!(!buffer.is_mutable());
-        assert_eq!(buffer.as_str(), "zeile eins\nzeile zwei\n");
+        assert_eq!(buffer.as_str(), "first line\nsecond line\n");
     }
 
     #[test]
-    fn markierter_log_text_wird_anhand_cursor_range_kopiert() {
+    fn selected_log_text_is_copied_by_cursor_range() {
         let text = "alpha\nbeta\ngamma\n";
         let range = egui::text::CCursorRange::two(
             egui::text::CCursor::new(6),
@@ -2309,7 +2309,7 @@ mod tests {
     }
 
     #[test]
-    fn url_einfuegen_ersetzt_auswahl_oder_fuegt_am_cursor_ein() {
+    fn url_paste_replaces_selection_or_inserts_at_cursor() {
         let range =
             egui::text::CCursorRange::two(egui::text::CCursor::new(3), egui::text::CCursor::new(6));
         let (text, cursor) = replace_text_in_range("abcDEFghi", Some(range), "XY");
@@ -2317,8 +2317,8 @@ mod tests {
         assert_eq!(cursor, 5);
 
         let cursor_range = egui::text::CCursorRange::one(egui::text::CCursor::new(1));
-        let (text, cursor) = replace_text_in_range("äBC", Some(cursor_range), "X");
-        assert_eq!(text, "äXBC");
+        let (text, cursor) = replace_text_in_range("éBC", Some(cursor_range), "X");
+        assert_eq!(text, "éXBC");
         assert_eq!(cursor, 2);
 
         let (text, cursor) = replace_text_in_range("abc", None, "XY");
@@ -2327,19 +2327,19 @@ mod tests {
     }
 
     #[test]
-    fn log_fehlerzeilen_werden_rot_gefaerbt() {
+    fn log_error_lines_are_colored_red() {
         let red = log_line_color("[err] cargo: command not found", false);
         assert!(red.r() > 150 && red.g() < 80);
         let red2 = log_line_color("CMake Error at CMakeLists.txt:1", true);
         assert!(red2.r() > red2.g());
-        let warn = log_line_color("[warn] Paket leer", false);
+        let warn = log_line_color("[warn] package empty", false);
         assert!(warn.r() > warn.b());
-        let learn = log_line_color("[learn] Zuordnung gespeichert", false);
+        let learn = log_line_color("[learn] mapping stored", false);
         assert!(learn.g() > learn.r());
     }
 
     #[test]
-    fn erkennt_nur_systempakete_fuer_install_dialog() {
+    fn detects_only_system_packages_for_install_dialog() {
         assert!(is_system_package(Path::new(
             "/tmp/repo-1.0-1-x86_64.pkg.tar.zst"
         )));
@@ -2350,7 +2350,7 @@ mod tests {
     }
 
     #[test]
-    fn neue_dialogtexte_sind_in_fuenf_sprachen_vorhanden() {
+    fn new_dialog_texts_exist_in_five_languages() {
         let mut seen = std::collections::HashSet::new();
         for lang in Language::ALL {
             let t = Texts::new(lang);

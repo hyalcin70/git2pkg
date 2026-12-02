@@ -1,7 +1,7 @@
-//! Container-Steuerung und Build-Orchestrierung.
-//! Alle Builds laufen in einem Wegwerf-Container (`podman run --rm`,
-//! Fallback `docker run --rm`). Ausgaben werden über einen `mpsc::Sender`
-//! live an die GUI weitergeleitet.
+//! Container control and build orchestration.
+//! All builds run in a throwaway container (`podman run --rm`, fallback
+//! `docker run --rm`). Output is forwarded live to the GUI through an
+//! `mpsc::Sender`.
 
 use crate::core::detector::{detect_build_system, has_local_deps, BuildSystem, ProjectFingerprint};
 use crate::core::distro::{DistroFamily, DistroInfo, TargetDistro};
@@ -36,7 +36,7 @@ fn deps_fallback_needed(output: &str, skip_deps: bool) -> bool {
     !skip_deps && output.contains(DEPS_FAILURE_MARKER)
 }
 
-/// Letzte `max` Zeichen, ohne einen UTF-8-Zeichenanfang zu zerschneiden.
+/// Last `max` characters, without cutting into a UTF-8 character start.
 fn tail_chars(text: &str, max: usize) -> &str {
     if text.len() <= max {
         return text;
@@ -48,7 +48,7 @@ fn tail_chars(text: &str, max: usize) -> &str {
     &text[start..]
 }
 
-/// Sammelt `*-err.log` und `CMakeFiles/CMakeError.log` aus Unterprojekten.
+/// Collects `*-err.log` and `CMakeFiles/CMakeError.log` from subprojects.
 fn collect_error_logs(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
     if depth > 8 || files.len() >= 64 {
         return;
@@ -76,9 +76,9 @@ fn collect_error_logs(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Haengt die Fehlerprotokolle der Unterprojekte an die Ausgabe. Ein Fehler
-/// entsteht oft tief in einem ExternalProject; der Hauptlauf endet dann nur
-/// mit "Error 1", und dem Resolver fehlt die eigentliche Ursache.
+/// Appends the subproject error logs to the output. A failure often starts
+/// deep inside an ExternalProject; the main run then only ends with
+/// "Error 1", and the resolver lacks the actual cause.
 fn append_subproject_errors(work: &Path, output: &mut String) {
     let mut files = Vec::new();
     for root in [
@@ -136,10 +136,10 @@ fn collect_cache_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Liest `*_DIR-NOTFOUND` aus den CMake-Caches der Unterprojekte. Das ist eine
-/// verlaessliche Quelle fuer fehlende Pakete, auch wenn deren Fehlertext nur in
-/// einem Unterprojekt-Log steht. Include-/Library-Variablen des Projekts sind
-/// keine Paketnamen und bleiben aussen vor.
+/// Reads `*_DIR-NOTFOUND` from the CMake caches of subprojects. That is a
+/// reliable source for missing packages, even when their error text only
+/// appears in a subproject log. Include/library variables of the project
+/// are not package names and stay excluded.
 fn subproject_missing_modules(work: &Path) -> Vec<String> {
     let mut caches = Vec::new();
     for root in [
@@ -187,12 +187,12 @@ fn subproject_missing_modules(work: &Path) -> Vec<String> {
 }
 const MAX_ATTEMPTS: u8 = 4;
 const INITIAL_HEAL_ROUNDS: u8 = 5;
-/// Ein Projekt mit eigenem `deps/`-Superbuild wird von diesem getragen. Ein
-/// Wechsel auf reine Systembibliotheken ist dort meist der falsche Weg, also
-/// bekommt diese Strategie mehr Runden, bevor gewechselt wird.
+/// A project with its own `deps/` superbuild is carried by it. Switching
+/// to pure system libraries is usually the wrong way there, so this
+/// strategy gets more rounds before switching.
 const SUPERBUILD_HEAL_ROUNDS: u8 = 10;
-/// Obergrenze der Heil-Runden je Strategie, sobald Abhaengigkeiten geloest
-/// werden. Ueber `GIT2PKG_MAX_HEAL_ROUNDS` anpassbar (1-200).
+/// Upper bound of healing rounds per strategy once dependencies are
+/// resolved. Adjustable via `GIT2PKG_MAX_HEAL_ROUNDS` (1-200).
 fn max_heal_rounds() -> u8 {
     std::env::var("GIT2PKG_MAX_HEAL_ROUNDS")
         .ok()
@@ -201,20 +201,20 @@ fn max_heal_rounds() -> u8 {
         .unwrap_or(20)
 }
 
-/// Wurde der Schritt durch ein Signal beendet (141 = SIGPIPE, 143 = SIGTERM)?
-/// Das ist ein Umgebungsereignis und kein Fehler des Projekts - ein zweiter
-/// Versuch ist sinnvoll.
+/// Was the step ended by a signal (141 = SIGPIPE, 143 = SIGTERM)?
+/// That is an environmental event and not a project failure - a second
+/// attempt is sensible.
 fn is_transient_signal_exit(output: &str) -> bool {
     output.contains("exit code 141") || output.contains("exit code 143")
 }
 
-/// Wurde der Bau vom Kernel beendet (Exit-Code 137 = SIGKILL, typisch OOM)?
+/// Was the build killed by the kernel (exit code 137 = SIGKILL, typically OOM)?
 fn is_out_of_memory_kill(output: &str) -> bool {
     output.contains("exit code 137")
 }
 
-/// Ein Linkerfehler ist keine fehlende CMake-Abhaengigkeit. Der Cache der
-/// Unterprojekte darf ihn nicht als Paketfehler umdeuten.
+/// A linker error is not a missing CMake dependency. The cache of the
+/// subprojects must not reinterpret it as a package failure.
 fn is_linker_error(output: &str) -> bool {
     output.contains("undefined reference")
         || output.contains("DSO missing from command line")
@@ -222,9 +222,9 @@ fn is_linker_error(output: &str) -> bool {
         || output.contains("error adding symbols")
 }
 
-/// Ein `*_DIR-NOTFOUND` aus einem Unterprojekt-Cache ist nur dann relevant,
-/// wenn der Name in einer Fehlerzeile des aktuellen Laufs vorkommt. Ein
-/// `Found Git: ...` ist kein Fehler und darf kein Paket ausloesen.
+/// A `*_DIR-NOTFOUND` from a subproject cache is only relevant when the
+/// name appears in an error line of the current run. A `Found Git: ...`
+/// is not an error and must not trigger a package.
 fn cached_module_is_relevant(output: &str, name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     output.lines().any(|line| {
@@ -237,8 +237,8 @@ fn cached_module_is_relevant(output: &str, name: &str) -> bool {
     })
 }
 
-/// Sprachspezifische Pakete sind fuer ein C-/C++-Modul fast immer ein
-/// Fehltreffer der generischen Namenssuche (`zlib` -> `libghc-bzlib-dev`).
+/// Language-specific packages are almost always a false hit of the
+/// generic name search for a C/C++ module (`zlib` -> `libghc-bzlib-dev`).
 fn language_specific_package(name: &str) -> bool {
     [
         "golang-", "librust-", "libghc-", "elpa-", "r-bioc-", "node-",
@@ -247,15 +247,15 @@ fn language_specific_package(name: &str) -> bool {
     .any(|prefix| name.starts_with(prefix))
 }
 
-/// Zustand eines Selbstheilungs-Durchlaufs. Nur wenn er sich aendert, ist ein
-/// weiterer Retry derselben Strategie sinnvoll.
+/// State of one self-healing round. Only when it changes is another retry
+/// of the same strategy sensible.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RetryState {
     packages: Vec<String>,
     cmake_flags: Vec<String>,
     include_dirs: Vec<String>,
-    /// Build-only Stubs: ohne sie wuerde der Retry in die naechste Strategie
-    /// springen, obwohl erst der Stub den Linker befriedigt.
+    /// Build-only stubs: without them the retry would jump to the next
+    /// strategy, although only the stub satisfies the linker.
     stubs: Vec<String>,
 }
 
@@ -265,7 +265,7 @@ fn push_unique_string(list: &mut Vec<String>, value: String) {
     }
 }
 
-/// Alle CMake-Flags, die ein Configure-Fehler fuer den naechsten Versuch nahelegt.
+/// All CMake flags that a configure error suggests for the next attempt.
 fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
     let mut flags: Vec<String> = Vec::new();
     for flag in cmake_alternative_flags(output) {
@@ -279,9 +279,9 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
     {
         push_unique_string(&mut flags, "-DCMAKE_POLICY_VERSION_MINIMUM=3.5".to_string());
     }
-    // `DSO missing from command line` nennt die Bibliothek, die die Link-Zeile
-    // nicht enthaelt. Sie wird fuer den naechsten Versuch nachgereicht; das
-    // betrifft statische Bibliotheken mit transitiven Systemabhaengigkeiten.
+    // `DSO missing from command line` names the library that the link line
+    // does not contain. It is supplied for the next attempt; this concerns
+    // static libraries with transitive system dependencies.
     let missing_dso = dso_missing_libraries(output);
     if !missing_dso.is_empty() {
         let libraries = missing_dso
@@ -298,10 +298,10 @@ fn cmake_retry_flags(output: &str, current: &[String]) -> Vec<String> {
     flags
 }
 
-/// Ein gelerntes Rezept darf den direkten Fallback nur fuer ein Projekt mit
-/// `deps/` erzwingen, wenn dessen Abhaengigkeiten bereits gebaut vorliegen
-/// (Cache oder wiederverwendeter Arbeitsbereich). Sonst fehlen beim
-/// Konfigurieren Bibliotheken wie NLopt.
+/// A learned recipe may force the direct fallback only for a project with
+/// `deps/` when its dependencies are already built (cache or reused
+/// workspace). Otherwise libraries such as NLopt are missing during
+/// configuration.
 fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool, deps_available: bool) -> bool {
     // DirectStagingFallback is a last-resort runtime strategy, not a recipe.
     // It skips the deps/ prebuild; with only a partial cache it fails on
@@ -314,7 +314,7 @@ fn retry_state_changed(before: &RetryState, after: &RetryState) -> bool {
     before != after
 }
 
-/// Strategie-abhaengige `option(...)`-Flags aus dem Projekt und lokalen deps/.
+/// Strategy-dependent `option(...)` flags from the project and local deps/.
 fn cmake_option_flags(src: &Path, strategy: BuildStrategy) -> Vec<String> {
     let system_libs = matches!(
         strategy,
@@ -376,9 +376,9 @@ impl ContainerEngine {
     }
 }
 
-/// Ein einziger laufender Wegwerf-Container für den gesamten Build.
-/// Suche, Nachinstallation und alle Build-Versuche laufen per `exec` darin,
-/// damit Paketdatenbank und installierte Abhängigkeiten erhalten bleiben.
+/// A single running throwaway container for the entire build.
+/// Search, post-install and all build attempts run inside it via `exec`,
+/// so the package database and installed dependencies are preserved.
 pub(crate) struct BuildContainer {
     engine: ContainerEngine,
     name: String,
@@ -486,8 +486,8 @@ fn ensure_package_database(
     if let Some(command) = package_database_sync(&target.family) {
         let output = container.exec(command, tx)?;
         if !output.success {
-            // Ein fehlgeschlagener Sync darf nicht als erledigt gelten: sonst
-            // bleibt die Dateidatenbank fuer den Rest des Laufs leer.
+            // A failed sync must not count as done: otherwise the file
+            // database stays empty for the rest of the run.
             let _ = tx.send(BuildEvent::Log(
                 "[pkg] package database sync failed - file lookups may be incomplete".to_string(),
             ));
@@ -498,21 +498,21 @@ fn ensure_package_database(
     Ok(())
 }
 
-/// Build-Strategie, die bei "Erneut versuchen" durchgereicht wird.
+/// Build strategy that is passed through on "Retry".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildStrategy {
-    /// Stufe 1: Standard-Build inklusive deps/-Vorbau.
+    /// Stage 1: standard build including the deps/ prebuild.
     Default,
-    /// Stufe 2: Hauptprojekt direkt gegen Systembibliotheken, ohne deps/-Vorbau.
+    /// Stage 2: main project directly against system libraries, without deps/ prebuild.
     SystemLibsOnly,
-    /// Stufe 3: Repository-Buildskript mit erkannten Help-Flags.
+    /// Stage 3: repository build script with detected help flags.
     RepoScript,
-    /// Stufe 4: Ignoriert PKGBUILD/Skripte, direktes DESTDIR-Staging.
+    /// Stage 4: ignores PKGBUILD/scripts, direct DESTDIR staging.
     DirectStagingFallback,
 }
 
 impl BuildStrategy {
-    /// Nächste sinnvolle Stufe. Ohne lokale deps/ wird Stufe 2 übersprungen.
+    /// Next sensible stage. Without local deps/ stage 2 is skipped.
     pub fn next(self, has_deps: bool) -> Self {
         match self {
             BuildStrategy::Default if has_deps => BuildStrategy::SystemLibsOnly,
@@ -551,16 +551,16 @@ impl BuildStrategy {
     }
 }
 
-/// Nächste noch nicht versuchte Strategie. Es gibt keinen Rücksprung zum
-/// Anfang: Sind alle sinnvollen Stufen versucht, endet der Build.
+/// Next strategy not yet tried. There is no jump back to the start:
+/// when all sensible stages have been tried, the build ends.
 fn next_unvisited_strategy(
     current: BuildStrategy,
     has_deps: bool,
     visited: &HashSet<&'static str>,
 ) -> Option<BuildStrategy> {
-    // Ein Projekt mit eigenem deps/-Superbuild ist auf diesen Bau ausgelegt;
-    // "nur Systembibliotheken" widerspricht seiner Bauweise und scheitert dort
-    // fast immer. Es bleibt deshalb die letzte Ausweichstufe.
+    // A project with its own deps/ superbuild is designed for that build;
+    // "system libraries only" contradicts its design and almost always
+    // fails there. It therefore remains the last fallback stage.
     let order: &[BuildStrategy] = if has_deps {
         &[
             BuildStrategy::Default,
@@ -583,15 +583,15 @@ fn next_unvisited_strategy(
         .find(|strategy| !visited.contains(strategy.key()))
 }
 
-/// Standard-Ausgabeordner: `~/Downloads/git2pkg`, relativ zum Home-Verzeichnis
-/// des aktuellen Nutzers und nicht zum Arbeitsverzeichnis.
+/// Default output folder: `~/Downloads/git2pkg`, relative to the home
+/// directory of the current user and not to the working directory.
 pub fn default_output_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
     Path::new(&home).join("Downloads/git2pkg")
 }
 
-/// Markiert einen fehlgeschlagenen Build im Cache, damit die GUI beim Beenden
-/// gezielt aufräumen kann. Erfolgreiche Builds behalten ihren Quellcode.
+/// Marks a failed build in the cache so the GUI can clean up specifically
+/// on exit. Successful builds keep their source code.
 pub fn mark_failed_build(work: &Path) {
     let _ = fs::write(work.join("FAILED"), "failed\n");
 }
@@ -601,9 +601,9 @@ fn git2pkg_cache_root() -> PathBuf {
     Path::new(&home).join(".cache/git2pkg")
 }
 
-/// Sperrt einen Mutex auch dann, wenn ein anderer Thread panisch beendet wurde.
-/// Ein vergifteter Mutex enthaelt weiterhin gueltige Daten; ein `unwrap()` wuerde
-/// den Build grundlos abbrechen.
+/// Locks a mutex even when another thread panicked. A poisoned mutex still
+/// contains valid data; calling `unwrap()` on it would abort the build
+/// without any reason.
 pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -614,8 +614,8 @@ fn build_cache_root() -> PathBuf {
     git2pkg_cache_root().join("builds")
 }
 
-/// Dauerhafter, sauber gehaltener Klon-Cache. Er wird niemals vom Build-Cache-
-/// Cleanup geloescht und bei jedem Lauf nur aktualisiert.
+/// Durable, kept-clean clone cache. It is never deleted by the build cache
+/// cleanup and only updated on every run.
 fn repo_cache_root() -> PathBuf {
     git2pkg_cache_root().join("repos")
 }
@@ -653,10 +653,10 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Submodule werden flach und parallel geholt: grosse Projekte (z. B. der
-/// Rust-Compiler mit LLVM und GCC als Submodule) brauchen sonst ein
-/// Vielfaches an Zeit und Plattenplatz, obwohl nur der Arbeitsbaum gebraucht
-/// wird.
+/// Submodules are fetched shallow and in parallel: large projects (e.g. the
+/// Rust compiler with LLVM and GCC as submodules) otherwise need a multiple
+/// of the time and disk space, although only the working tree is
+/// needed.
 fn submodule_update_args() -> Vec<String> {
     vec![
         "submodule".to_string(),
@@ -691,7 +691,7 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
         if !cloned.success {
             return Err("clone failed".to_string());
         }
-        // `--depth 1 --tags` liefert bei GitHub keine Tags; separat nachladen.
+        // `--depth 1 --tags` returns no tags on GitHub; fetch them separately.
         let _ = run_streamed(
             "git",
             &[
@@ -712,7 +712,7 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
             run_streamed("git", &command, tx)
         };
         let _ = run(&["fetch", "--all", "--tags", "--prune"]);
-        // Tags auch bei Shallow-Repositories zuverlaessig nachziehen.
+        // Reliably fetch tags for shallow repositories too.
         let _ = run(&["fetch", "--tags", "--depth=1", "origin"]);
         let _ = run(&["remote", "set-head", "origin", "--auto"]);
         let reset = run(&["reset", "--hard", "origin/HEAD"]);
@@ -742,8 +742,8 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
     Ok(())
 }
 
-/// Aktualisiert den dauerhaften Repo-Cache und stellt einen frischen
-/// Arbeitsbereich unter `builds/<id>/src` bereit. Der Cache selbst bleibt sauber.
+/// Updates the durable repo cache and provides a fresh
+/// workspace under `builds/<id>/src`. The cache itself stays clean.
 fn prepare_source_workspace(
     url: &str,
     src: &Path,
@@ -838,7 +838,7 @@ fn prepare_source_workspace(
     Ok(())
 }
 
-/// True, wenn mindestens ein fehlgeschlagener Build-Cache existiert.
+/// True if at least one failed build cache exists.
 #[allow(dead_code)]
 pub fn has_failed_build_cache() -> bool {
     let Ok(entries) = fs::read_dir(build_cache_root()) else {
@@ -849,13 +849,13 @@ pub fn has_failed_build_cache() -> bool {
         .any(|entry| entry.path().join("FAILED").is_file())
 }
 
-/// "Alles löschen" beim Beenden: kompletter Build-Cache, unabhängig davon,
-/// ob ein Ordner als fehlgeschlagen markiert wurde.
+/// "Delete everything" on exit: complete build cache, regardless of whether
+/// a folder is marked as failed.
 pub fn cleanup_all_builds() -> usize {
     cleanup_all_builds_in(&build_cache_root())
 }
 
-/// Shell-Kommando für den Fall, dass root-eigene Dateien im Build-Cache liegen.
+/// Shell command for the case that root-owned files remain in the build cache.
 fn container_cleanup_args(builds: &Path, image: &str) -> (String, Vec<String>) {
     let script = "rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?*";
     let mount = format!("{}:/cleanup:z", builds.display());
@@ -874,12 +874,12 @@ fn container_cleanup_args(builds: &Path, image: &str) -> (String, Vec<String>) {
     )
 }
 
-/// Name des optionalen, vorgebauten Builder-Images einer Distribution.
+/// Name of the optional prebuilt builder image of a distribution.
 ///
-/// Solche Images bringen die komplette Toolchain bereits mit (siehe
-/// `packaging/builders/`). Ist eines vorhanden, wird es statt des nackten
-/// Basis-Images verwendet und die Paketinstallation im Build entfaellt -
-/// das macht Laeufe reproduzierbar und deutlich schneller.
+/// Such images already ship the complete toolchain (see `packaging/builders/`).
+/// When one exists it is used instead of the bare base image and the package
+/// installation during the build is omitted - this makes runs reproducible
+/// and clearly faster.
 fn builder_image_name(family: &DistroFamily) -> String {
     let suffix = match family {
         DistroFamily::Arch => "arch",
@@ -891,11 +891,11 @@ fn builder_image_name(family: &DistroFamily) -> String {
     format!("git2pkg-builder:{suffix}")
 }
 
-/// Waehlt das Builder-Image, wenn es lokal vorhanden ist, sonst das Basis-Image.
+/// Selects the builder image when one exists locally, otherwise the base image.
 ///
-/// Ein versionsgebundenes Basis-Image (z. B. `ubuntu:24.04` fuer Mint) darf
-/// nicht durch ein familienweites Builder-Image ersetzt werden - dessen glibc
-/// waere die des `latest`-Images und damit zu neu fuer den Host.
+/// A version-pinned base image (e.g. `ubuntu:24.04` for Mint) must not be
+/// replaced by a family-wide builder image - its glibc would be that of the
+/// `latest` image and therefore too new for the host.
 fn choose_build_image(config: &BuildConfig, base_image: &str) -> String {
     let info = resolved_target_info(config);
     let family_default =
@@ -910,20 +910,20 @@ fn choose_build_image(config: &BuildConfig, base_image: &str) -> String {
     base_image.to_string()
 }
 
-/// Bind-Mount des Arbeitsverzeichnisses. Das `:z` relabelt die Dateien fuer
-/// SELinux (Standard auf openSUSE Tumbleweed und Fedora); ohne das Flag
-/// scheitert `/work/build.sh` mit "Permission denied" und Exit-Code 126.
-/// Auf Hosts ohne SELinux ignoriert Docker das Suffix.
+/// Bind mount of the working directory. The `:z` relabels the files for
+/// SELinux (default on openSUSE Tumbleweed and Fedora); without the flag
+/// `/work/build.sh` fails with "Permission denied" and exit code 126.
+/// On hosts without SELinux, Docker ignores the suffix.
 fn workspace_mount(work: &Path) -> String {
     format!("{}:/work:z", work.display())
 }
 
-/// Ziel-Distribution inklusive eines explizit gewaehlten Release-Images.
+/// Target distribution including an explicitly chosen release image.
 ///
-/// Das Image bestimmt auch die Familie: wer `ubuntu:24.04` waehlt, will
-/// `.deb` und `apt`, auch wenn der Host Arch ist. Ohne diese Ableitung
-/// entstuende aus Gastfamilie und Image eine unmoegliche Kombination
-/// (etwa `pacman` in einem Ubuntu-Container).
+/// The image also determines the family: whoever chooses `ubuntu:24.04` wants
+/// `.deb` and `apt`, even when the host is Arch. Without this derivation an
+/// impossible combination of guest family and image would arise
+/// (for example `pacman` in an Ubuntu container).
 fn resolved_target_info(config: &BuildConfig) -> DistroInfo {
     let mut info = config.target_distro.info(&config.distro);
     if let Some(image) = config
@@ -958,8 +958,8 @@ fn build_cache_has_entries() -> bool {
         .unwrap_or(false)
 }
 
-/// Erst normal löschen; wenn root-eigene Reste bleiben, einmalig in einem
-/// Wegwerf-Container aufräumen. Repo-Cache und Lerndaten bleiben unberührt.
+/// First delete normally; if root-owned leftovers remain, clean up once in a
+/// throwaway container. Repo cache and learning data stay untouched.
 #[allow(dead_code)]
 pub fn cleanup_all_builds_with(engine: ContainerEngine, image: &str) -> usize {
     let mut removed = cleanup_all_builds();
@@ -1042,8 +1042,8 @@ fn cleanup_all_cache_in(cache: &Path) -> bool {
     remove_tree_in_place(cache)
 }
 
-/// Beenden-Auswahl „Löschen“: kompletter Cache, inkl. Repos und Builds.
-/// Lern-Daten unter `~/.config/git2pkg/` bleiben bewusst unberührt.
+/// Exit choice "Delete": complete cache, incl. repos and builds.
+/// Learning data under `~/.config/git2pkg/` deliberately stays untouched.
 pub fn cleanup_all_cache_with(engine: ContainerEngine, image: &str) -> bool {
     stop_build_containers(&engine);
     let cache = git2pkg_cache_root();
@@ -1084,8 +1084,8 @@ fn cleanup_all_builds_in(builds: &Path) -> usize {
     removed
 }
 
-/// Löscht nur temporäre Build-/Paket-Verzeichnisse fehlgeschlagener Builds;
-/// der geklonte Quellcode bleibt für einen erneuten Versuch erhalten.
+/// Deletes only temporary build/package directories of failed builds;
+/// the cloned source code stays for another attempt.
 #[allow(dead_code)]
 pub fn cleanup_failed_build_artifacts() -> usize {
     cleanup_failed_build_artifacts_in(&build_cache_root())
@@ -1117,8 +1117,8 @@ fn remove_heavy_build_dirs(work: &Path) -> usize {
     cleaned
 }
 
-/// Setzt recursive `u+rwX`, damit auch schreibgeschuetzte Dateien aus
-/// `.git/objects/...` das Entfernen des Build-Ordners nicht blockieren.
+/// Sets recursive `u+rwX` so that read-only files from
+/// `.git/objects/...` do not block removal of the build folder.
 fn make_tree_writable(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return;
@@ -1153,26 +1153,26 @@ fn remove_build_dir_recursively(work: &Path) -> Result<(), String> {
         Err(error) => {
             make_tree_writable(work);
             fs::remove_dir_all(work)
-                .map_err(|retry| format!("{error}; nach Permissions-Reset: {retry}"))
+                .map_err(|retry| format!("{error}; after permission reset: {retry}"))
         }
     };
-    // Falls dies der letzte Build-Ordner war, auch das leere builds/ entfernen.
+    // If this was the last build folder, also remove the empty builds/.
     if let Some(parent) = work.parent() {
         let _ = fs::remove_dir(parent);
     }
     result
 }
 
-/// Nach einer Paket Nachinstallation muessen alle `find_package()`-Ergebnisse
-/// verworfen werden, sonst haelt CMake den alten Misserfolg im Cache fest.
-/// Invalidiert die CMake-Konfiguration, damit frisch installierte Pakete beim
-/// naechsten Versuch erkannt werden.
+/// After a package post-install all `find_package()` results must be
+/// discarded, otherwise CMake keeps the old failure in the cache.
+/// Invalidates the CMake configuration so freshly installed packages are
+/// recognized on the next attempt.
 ///
-/// Nur der Cache wird geloescht: er haelt die "nicht gefunden"-Ergebnisse.
-/// `CMakeFiles/` enthaelt dagegen die kompilierten Objekte - ein Loeschen
-/// wuerde bei jedem weiteren Versuch das gesamte Projekt neu bauen. Die
-/// Konfiguration der ExternalProjects wird separat ueber die Stempel
-/// zurueckgesetzt (`reset_dependency_configure_stamps`).
+/// Only the cache is deleted: it holds the "not found" results.
+/// `CMakeFiles/` on the other hand contains the compiled objects - deleting
+/// it would rebuild the entire project on every further attempt. The
+/// configuration of the ExternalProjects is reset separately via the stamps
+/// (`reset_dependency_configure_stamps`).
 fn reset_cmake_caches(work: &Path) -> usize {
     let mut removed = 0usize;
     for dir in ["build", "deps-build", "deps/build"] {
@@ -1184,9 +1184,9 @@ fn reset_cmake_caches(work: &Path) -> usize {
     removed
 }
 
-/// Entfernt nur die Configure-Stempel der ExternalProjects. Downloads und
-/// entpackte Quellen bleiben erhalten; der nächste Versuch konfiguriert die
-/// Abhängigkeiten aber neu und erkennt frisch installierte Systempakete.
+/// Removes only the configure stamps of the ExternalProjects. Downloads and
+/// unpacked sources stay; the next attempt configures the dependencies again
+/// and recognizes freshly installed system packages.
 fn reset_dependency_configure_stamps(work: &Path) -> usize {
     fn walk(dir: &Path, removed: &mut usize) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -1237,7 +1237,7 @@ fn cleanup_failed_build_artifacts_in(root: &Path) -> usize {
             continue;
         }
         cleaned += remove_heavy_build_dirs(&work);
-        // Der Cache gilt jetzt als bereinigt, der Quellcode bleibt aber nutzbar.
+        // The cache now counts as cleaned, but the source code stays usable.
         let _ = fs::remove_file(work.join("FAILED"));
     }
     cleaned
@@ -1253,12 +1253,12 @@ fn engine_is_available(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// True, wenn Podman oder Docker installiert und aufrufbar ist.
+/// True if Podman or Docker is installed and callable.
 pub fn container_engine_available() -> bool {
     engine_is_available("podman") || engine_is_available("docker")
 }
 
-/// True, wenn genau die ausgewählte Container-Engine installiert und aufrufbar ist.
+/// True if exactly the selected container engine is installed and callable.
 pub fn container_engine_installed(engine: &ContainerEngine) -> bool {
     engine_is_available(engine.binary())
 }
@@ -1278,18 +1278,18 @@ pub fn detect_engine() -> ContainerEngine {
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
     pub url: String,
-    /// Optionaler Git-Ref (Tag, Branch oder Commit). Leer = Standardbranch.
+    /// Optional Git ref (tag, branch or commit). Empty = default branch.
     pub git_ref: Option<String>,
     pub target: TargetFormat,
-    /// Gewähltes Paketziel; `Auto` nutzt die erkannte Host-Distribution.
+    /// Selected package target; `Auto` uses the detected host distribution.
     pub target_distro: TargetDistro,
-    /// Optionales Container-Image eines bestimmten Ziel-Releases
-    /// (z. B. `ubuntu:24.04` aus `--target=ubuntu:24.04`).
+    /// Optional container image of a specific target release
+    /// (e.g. `ubuntu:24.04` from `--target=ubuntu:24.04`).
     pub target_image: Option<String>,
-    /// Projekt-eigenes CMake-Config-Paket, das auf fehlende Dateien verweist
-    /// und deshalb vor dem naechsten Versuch entfernt wird.
+    /// Project-owned CMake config package that points to missing files
+    /// and is therefore removed before the next attempt.
     pub drop_cmake_config: Option<String>,
-    /// Reduzierte Parallelitaet nach einem Speicher-Abbruch (OOM).
+    /// Reduced parallelism after a memory abort (OOM).
     pub jobs: Option<u8>,
     pub distro: DistroInfo,
     pub engine: ContainerEngine,
@@ -1297,26 +1297,26 @@ pub struct BuildConfig {
     pub language: Language,
     pub strategy: BuildStrategy,
     pub repo_script: Option<String>,
-    /// Gesetzt, wenn ein CMake-Policy-Fehler den Retry mit Compat-Flags erzwingt.
+    /// Set when a CMake policy error forces the retry with compat flags.
     pub cmake_compat: bool,
-    /// Gelernter Fix für fehlende Standard-Integer-Header.
+    /// Learned fix for missing standard integer headers.
     pub cstdint_fix: bool,
-    /// Gelernter Fix für fehlende Git-Submodule.
+    /// Learned fix for missing Git submodules.
     pub submodule_fix: bool,
-    /// Gelernter Self-Healing-Fix: stabile rustc-Toolchain via rustup.
+    /// Learned self-healing fix: stable rustc toolchain via rustup.
     pub rustup_fix: bool,
-    /// Gelernter Self-Healing-Fix: neuester verfuegbarer C++-Compiler.
+    /// Learned self-healing fix: newest available C++ compiler.
     pub newer_gxx: bool,
-    /// Nach gescheitertem deps/-Vorbau: Hauptprojekt gegen Systembibliotheken bauen.
+    /// After a failed deps/ prebuild: build the main project against system libraries.
     pub skip_deps: bool,
-    /// Zusätzliche Include-Pfade, die aus fehlenden Headern/pkg-config ermittelt wurden.
+    /// Additional include paths derived from missing headers/pkg-config.
     pub include_dirs: Vec<String>,
-    /// Vorhandener Arbeitsbereich eines fehlgeschlagenen GUI-Versuchs.
-    /// Wird für einen Strategie-Retry wiederverwendet, statt erneut zu klonen.
+    /// Existing workspace of a failed GUI attempt.
+    /// Reused for a strategy retry instead of cloning again.
     pub workspace: Option<PathBuf>,
-    /// Vom GUI-Thread gesetzt, um einen laufenden Build sofort zu stoppen.
+    /// Set by the GUI thread to stop a running build immediately.
     pub cancel_flag: Arc<AtomicBool>,
-    /// ID des aktuellen Wegwerf-Containers für den sofortigen Stopp.
+    /// ID of the current throwaway container for the immediate stop.
     pub container_id: Arc<Mutex<Option<String>>>,
 }
 
@@ -1347,8 +1347,8 @@ fn abort_running_build(
 ) -> String {
     container.stop();
     *lock_or_recover(&config.container_id) = None;
-    // Die Meldung schreibt der Aufrufer (GUI/CLI), damit sie nicht doppelt
-    // im Log steht.
+    // The caller (GUI/CLI) writes the message so it does not appear twice
+    // in the log.
     let _ = tx;
     CANCEL_TOKEN.to_string()
 }
@@ -1369,7 +1369,7 @@ fn step(tx: &Sender<BuildEvent>, message: impl Into<String>) {
     let _ = tx.send(BuildEvent::Step(message.into()));
 }
 
-/// Kürzt lange Build-Ausgaben für Fehlermeldungen auf die letzten Zeilen.
+/// Shortens long build output for error messages to the last lines.
 fn tail_lines(text: &str, count: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= count {
@@ -1397,9 +1397,9 @@ pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
     }
 }
 
-/// Varianten eines Paketnamens fuer eine Distribution. `webkit2gtk-4.1` heisst
-/// auf Debian `libwebkit2gtk-4.1-dev`, auf Fedora `webkit2gtk-4.1-devel`.
-/// Die Reihenfolge ist die wahrscheinlichste zuerst.
+/// Variants of a package name for a distribution. `webkit2gtk-4.1` is
+/// `libwebkit2gtk-4.1-dev` on Debian, `webkit2gtk-4.1-devel` on Fedora.
+/// The order starts with the most likely.
 fn package_variants(package: &str, package_manager: &str) -> Vec<String> {
     let base = package.trim();
     if base.is_empty() {
@@ -1423,14 +1423,14 @@ fn package_variants(package: &str, package_manager: &str) -> Vec<String> {
             push(format!("lib{base}"));
             push(format!("{base}-dev"));
         }
-        // Arch benennt Pakete wie die Bibliothek; nichts zu ergaenzen.
+        // Arch names packages like the library; nothing to add.
         _ => {}
     }
     push(base.to_string());
     names
 }
 
-/// Ist das Paket in den Repositories der Ziel-Distribution vorhanden?
+/// Is the package present in the repositories of the target distribution?
 fn package_available(
     container: &BuildContainer,
     package_manager: &str,
@@ -1454,9 +1454,9 @@ fn package_available(
         .unwrap_or(false)
 }
 
-/// Sucht in der Paketdatenbank nach einem Namen und waehlt den passendsten
-/// Treffer. Letzte Instanz, wenn kein Namensschema passt - etwa `OSMesa`, das
-/// auf Debian `libosmesa6-dev` heisst.
+/// Searches the package database for a name and picks the most suitable
+/// match. Last resort when no name scheme fits - for example `OSMesa`, which
+/// is called `libosmesa6-dev` on Debian.
 fn parse_search_output(package_manager: &str, text: &str, query: &str) -> Option<String> {
     let query = query.to_ascii_lowercase();
     let mut best: Option<(u8, String)> = None;
@@ -1475,8 +1475,8 @@ fn parse_search_output(package_manager: &str, text: &str, query: &str) -> Option
                 .next()
                 .map(str::trim)
                 .filter(|value| !value.is_empty() && !value.contains(' ')),
-            // dnf haengt die Architektur an (`pkg.x86_64`); Punkte im Namen
-            // selbst (webkit2gtk4.1) bleiben erhalten.
+            // dnf appends the architecture (`pkg.x86_64`); dots in the name
+            // itself (webkit2gtk4.1) stay.
             _ => line.split_whitespace().next().map(|token| {
                 [
                     ".x86_64", ".noarch", ".aarch64", ".i686", ".i586", ".armv7hl",
@@ -1491,7 +1491,7 @@ fn parse_search_output(package_manager: &str, text: &str, query: &str) -> Option
         if !lower.contains(&query) || !valid_package_name(name) {
             continue;
         }
-        // Entwicklungs-/Bibliothekspakete zuerst, sonst der erste Treffer.
+        // Development/library packages first, otherwise the first hit.
         let score = if lower.ends_with("-dev") || lower.ends_with("-devel") {
             0
         } else if lower.starts_with("lib") {
@@ -1537,10 +1537,10 @@ fn search_package(
     parse_search_output(package_manager, &output.text, &base)
 }
 
-/// Erzeugt fuer eine von der Distribution entfernte Bibliothek ein leeres
-/// statisches Archiv. Ein `.a` erzeugt kein `DT_NEEDED`; ein leerer `.so`
-/// wuerde das Paket auf dem Zielsystem unstartbar machen. Projekt-Symbole
-/// fehlen weiterhin und brechen den Link mit einem echten Fehler ab.
+/// Creates an empty static archive for a library removed by the
+/// distribution. A `.a` produces no `DT_NEEDED`; an empty `.so` would make
+/// the package unstartable on the target system. Project symbols are still
+/// missing and abort the link with a real error.
 fn try_stub_library(
     container: &BuildContainer,
     dep: &MissingDep,
@@ -1569,8 +1569,8 @@ fn try_stub_library(
     Some(format!("/usr/local/lib/{file}"))
 }
 
-/// Shell-Befehl fuer das leere Archiv. Getrennt, damit die Erzeugung ohne
-/// Projekt und ohne Container testbar bleibt.
+/// Shell command for the empty archive. Kept separate so creation stays
+/// testable without a project and without a container.
 fn stub_archive_command(dir: &str, file: &str) -> String {
     format!(
         "mkdir -p {dir} && rm -f {dir}/{file} && ar rcs {dir}/{file}",
@@ -1579,8 +1579,8 @@ fn stub_archive_command(dir: &str, file: &str) -> String {
     )
 }
 
-/// Installiert einen Kandidaten und prüft anschließend, ob er die fehlende
-/// Abhängigkeit wirklich bereitstellt. Nur dann gilt er als Lösung.
+/// Installs a candidate and then checks whether it really provides the
+/// missing dependency. Only then does it count as a solution.
 #[allow(clippy::too_many_arguments)]
 fn try_candidate(
     config: &BuildConfig,
@@ -1602,8 +1602,8 @@ fn try_candidate(
     {
         return None;
     }
-    // Der Name muss nicht der Paketname der Distribution sein: pkg-config
-    // spricht von `webkit2gtk-4.1`, Debian nennt es `libwebkit2gtk-4.1-dev`.
+    // The name need not be the distribution's package name: pkg-config
+    // speaks of `webkit2gtk-4.1`, Debian calls it `libwebkit2gtk-4.1-dev`.
     let manager = resolved_target_info(config).package_manager;
     if !package_available(container, &manager, &package, tx) {
         for variant in package_variants(&package, &manager) {
@@ -1628,10 +1628,10 @@ fn try_candidate(
             }
         }
     }
-    // Vor der Installation prüfen: Ist das Artefakt bereits vorhanden, kann
-    // kein Paket etwas reparieren. Das verhindert falsche Learnings, wenn eine
-    // Datei bereits aus einem anderen Paket stammt (z. B. aus einem
-    // Dokumentationspaket statt aus dem eigentlichen Entwicklerpaket).
+    // Check before installing: if the artifact already exists, no package can
+    // repair it. This prevents false learnings when a file already comes from
+    // another package (e.g. from a documentation package instead of the actual
+    // development package).
     if let Some(evidence) = verify_dependency(container, dep, tx) {
         let _ = tx.send(BuildEvent::Log(format!(
             "[learn] {} is already present ({}) - not installing '{}'",
@@ -1654,7 +1654,7 @@ fn try_candidate(
     if let Some(evidence) = verify_dependency(container, dep, tx) {
         return Some((package, evidence));
     }
-    // Ein gestoppter Container ist kein Beweis gegen das Paket.
+    // A stopped container is no evidence against the package.
     let alive = container
         .exec("true", tx)
         .map(|output| output.success)
@@ -1676,8 +1676,8 @@ fn try_candidate(
     None
 }
 
-/// Prüft im Container, ob eine Abhängigkeit nach der Installation vorhanden ist.
-/// Nur dann darf ein Paket als Lösung gelernt werden.
+/// Checks inside the container whether a dependency is present after the
+/// installation. Only then may a package be learned as a solution.
 fn verify_dependency(
     container: &BuildContainer,
     dep: &MissingDep,
@@ -1693,8 +1693,8 @@ fn verify_dependency(
             {
                 return None;
             }
-            // Nicht nur /usr/include: manche Pakete installieren Header tiefer
-            // (z. B. /usr/include/<arch>/... oder /usr/lib/.../include).
+            // Not only /usr/include: some packages install headers deeper
+            // (e.g. /usr/include/<arch>/... or /usr/lib/.../include).
             let command = format!(
                 "find /usr /usr/local -maxdepth 8 -path '*/include/*' -name {} -print -quit 2>/dev/null",
                 shell_quote(base)
@@ -1720,8 +1720,8 @@ fn verify_dependency(
             if !valid_package_name(tool) {
                 return None;
             }
-            // Fehlermeldungen nennen Programme oft in Anzeigeschreibweise
-            // (`Example-Tool`); der Befehl selbst ist kleingeschrieben.
+            // Error messages often name programs in display spelling
+            // (`Example-Tool`); the command itself is lowercase.
             for name in [tool.clone(), tool.to_ascii_lowercase()] {
                 let command = format!("command -v {} 2>/dev/null", shell_quote(&name));
                 if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
@@ -1732,10 +1732,10 @@ fn verify_dependency(
         }
         MissingDep::FinderBroken(_) => None,
         MissingDep::Library(lib) => {
-            // Der Linker braucht die unversionierte Entwicklungsdatei; eine
-            // bereits installierte Laufzeitbibliothek (`libfoo.so.1`) genügt
-            // nicht. Die Schreibweise bleibt erhalten: `libOSMesa.so` und
-            // `libosmesa.so` sind auf Linux verschiedene Dateien.
+            // The linker needs the unversioned development file; an already installed
+            // runtime library (`libfoo.so.1`) is not enough. The spelling stays:
+            // `libOSMesa.so` and `libosmesa.so` are different files on Linux, so it
+            // must not be normalized.
             let file = linker_library_file(lib)?;
             let command = format!(
                 "find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 4 -name {} -print -quit 2>/dev/null",
@@ -1748,9 +1748,9 @@ fn verify_dependency(
             {
                 return Some(found);
             }
-            // Manche Projekte melden den Namen in anderer Schreibweise als die
-            // Distribution ihn ablegt; dann genügt ein Treffer ohne Beachtung
-            // der Gross-/Kleinschreibung.
+            // Some projects report the name in a different spelling than the
+            // distribution stores it; then a hit that ignores upper/lower case
+            // is enough.
             let command = format!(
                 "find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 4 -iname {} -print -quit 2>/dev/null",
                 shell_quote(&file)
@@ -1763,9 +1763,9 @@ fn verify_dependency(
     }
 }
 
-/// Dateiname, den der Linker für `-l<name>` erwartet. `OSMesa`,
-/// `libOSMesa.so` und `libOSMesa.so.8` meinen dieselbe Entwicklungsdatei
-/// `libOSMesa.so`; die Schreibweise darf dabei nicht verloren gehen.
+/// File name that the linker expects for `-l<name>`. `OSMesa`,
+/// `libOSMesa.so` and `libOSMesa.so.8` mean the same development file
+/// `libOSMesa.so`; the spelling must not be lost.
 fn linker_library_file(lib: &str) -> Option<String> {
     let base = lib.rsplit('/').next().unwrap_or(lib).trim();
     if base.is_empty() {
@@ -1782,8 +1782,8 @@ fn linker_library_file(lib: &str) -> Option<String> {
     Some(format!("lib{stem}.so"))
 }
 
-/// Wie `first_line`, ignoriert aber den Exit-Code: `find` liefert 1, sobald
-/// ein Suchpfad fehlt oder nicht lesbar ist, obwohl es Treffer ausgibt.
+/// Like `first_line`, but ignores the exit code: `find` returns 1 as soon
+/// as a search path is missing or unreadable, although it prints hits.
 fn first_output_line(output: &CommandOutput) -> Option<String> {
     output
         .text
@@ -1807,10 +1807,10 @@ fn first_line(output: CommandOutput) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Prüft ein CMake-Modul mit einem minimalen `find_package`-Projekt. Das ist
-/// auch für eingebaute Find-Module (ZLIB, OpenSSL, Threads) aussagekräftig,
-/// die keine eigene Config-Datei besitzen und bei denen ein reiner
-/// Datei-Treffer nur das mitgelieferte CMake-Modul selbst finden würde.
+/// Checks a CMake module with a minimal `find_package` project. This is
+/// also meaningful for built-in find modules (ZLIB, OpenSSL, Threads),
+/// which have no config file of their own and where a pure file hit would
+/// only find the bundled CMake module itself.
 fn verify_cmake_module(
     container: &BuildContainer,
     module: &str,
@@ -1821,10 +1821,10 @@ fn verify_cmake_module(
     if let Some(evidence) = first_line(container.exec(&probe, tx).ok()?) {
         return Some(evidence);
     }
-    // Ein Modul im CMake-Modulordner kann von CMake selbst stammen - dann ist
-    // der Fehlschlag eindeutig. Es kann aber auch von einem Paket mitgeliefert
-    // werden (OpenVDB installiert dort sein FindOpenVDB.cmake); dann ist das
-    // Modul der Beweis, dass die Bibliothek vorhanden ist.
+    // A module in the CMake module folder can come from CMake itself - then
+    // the failure is unambiguous. But it can also be shipped by a package
+    // (OpenVDB installs its FindOpenVDB.cmake there); then the module is
+    // proof that the library is present.
     let module_path = container
         .exec(
             &format!(
@@ -1838,23 +1838,23 @@ fn verify_cmake_module(
     if let Some(path) = module_path {
         let manager = detect_package_manager(container, tx);
         let owner = package_owner(container, &manager, &path, tx);
-        // Ohne Besitzer laesst sich nicht belegen, dass ein Paket das Modul
-        // mitbringt; der Fund waere sonst ein falsches "vorhanden".
+        // Without an owner it cannot be proven that a package ships the module;
+        // the hit would otherwise be a false "present".
         if owner.is_empty() || owner.contains("cmake") {
             return None;
         }
         return Some(path);
     }
-    // Projekt-eigene Module (Qt, ECM, OpenCV, …) über ihre Config-Datei.
+    // Project-owned modules (Qt, ECM, OpenCV, ...) via their config file.
     if let Some(evidence) = find_cmake_config(container, &safe, tx) {
         return Some(evidence);
     }
     if let Some(evidence) = find_cmake_finder_module(container, &safe, tx) {
         return Some(evidence);
     }
-    // Manche Projekte melden "Could not find libfoo!" nach eigenem
-    // find_path/find_library. Dann ist der Name nur ein Bibliotheks- bzw.
-    // Header-Name und kein echtes CMake-Modul.
+    // Some projects report "Could not find libfoo!" after their own
+    // find_path/find_library. Then the name is only a library or header name
+    // and not a real CMake module.
     let lower = safe.to_ascii_lowercase();
     let stem = lower.strip_prefix("lib").unwrap_or(&lower);
     for name in [format!("lib{}.so", stem), format!("{}.h", stem)] {
@@ -1869,8 +1869,8 @@ fn verify_cmake_module(
             return Some(found);
         }
     }
-    // Manche Find-Module suchen nur ein Programm (`find_program(Example)`).
-    // Dann ist der Befehl im PATH der Beweis, nicht eine Config-Datei.
+    // Some find modules only search for a program (`find_program(Example)`).
+    // Then the command in PATH is the proof, not a config file.
     for command_name in [lower.clone(), lower.replace('_', "-")] {
         let command = format!("command -v {} 2>/dev/null", shell_quote(&command_name));
         if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
@@ -1888,8 +1888,8 @@ fn sanitized_cmake_name(module: &str) -> Option<String> {
     (!safe.is_empty()).then_some(safe)
 }
 
-/// Baut das Shell-Skript, das ein CMake-Modul wirklich per `find_package`
-/// prüft. Reine Funktion, damit die Verifikationsart testbar bleibt.
+/// Builds the shell script that really checks a CMake module via
+/// `find_package`. A pure function so the verification kind stays testable.
 fn cmake_verification_probe(safe: &str) -> String {
     format!(
         r#"d=$(mktemp -d) && printf '%s\n' \
@@ -1911,9 +1911,9 @@ fn find_cmake_config(
     tx: &Sender<BuildEvent>,
 ) -> Option<String> {
     let lower = safe.to_ascii_lowercase();
-    // Zuerst die vom Superbuild selbst installierten Configs: sonst ersetzt
-    // ein Systempaket (z. B. Boost 1.83) die Version, gegen die das Projekt
-    // gebaut wurde (Boost 1.84 im destdir).
+    // First the configs installed by the superbuild itself: otherwise a system
+    // package (e.g. Boost 1.83) replaces the version against which the project
+    // was built (Boost 1.84 in the destdir).
     let command = format!(
         "find /work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
         safe, lower
@@ -1936,26 +1936,26 @@ fn find_cmake_finder_module(
     first_line(container.exec(&command, tx).ok()?)
 }
 
-/// Lenkt einen defekten Versions-Finder generisch auf den installierten
-/// CMake-Config-Modus um. Es werden keine Paketnamen aus dem Modulnamen
-/// geraten.
+/// Generically redirects a broken version finder to the installed CMake
+/// config mode. No package names are guessed
+/// from the module name.
 fn finder_broken_flags(
     container: &BuildContainer,
     module: &str,
     tx: &Sender<BuildEvent>,
 ) -> Vec<String> {
-    // Kein globales PREFER_CONFIG: Das wuerde jedes find_package auf eine
-    // Config-Datei umstellen. Der Superbuild liefert z. B. ein
-    // `freetype-config.cmake`, das nur `freetype` definiert, waehrend das
-    // Projekt `Freetype::Freetype` erwartet. Nur das betroffene Modul bekommt
-    // seinen `_DIR`-Zeiger.
+    // No global PREFER_CONFIG: that would switch every find_package to a
+    // config file. The superbuild for example ships a
+    // `freetype-config.cmake` that only defines `freetype`, while the project
+    // expects `Freetype::Freetype`. Only the affected module gets its `_DIR`
+    // pointer.
     let mut flags: Vec<String> = Vec::new();
     let Some(safe) = sanitized_cmake_name(module) else {
         return flags;
     };
     if let Some(config) = find_cmake_config(container, &safe, tx) {
         if let Some(dir) = Path::new(&config).parent() {
-            // CMake erwartet <PackageName>_DIR; nur bei einfachen Namen setzen.
+            // CMake expects <PackageName>_DIR; set it only for simple names.
             if safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 flags.push(shell_quote(&format!("-D{}_DIR={}", safe, dir.display())));
             }
@@ -1968,8 +1968,8 @@ fn finder_broken_flags(
     flags
 }
 
-/// Löst eine fehlende Abhängigkeit auf: gelernte Zuordnung, Datei-Datenbank,
-/// Namensvarianten, Tool-Datenbank und zuletzt eine generische Suche.
+/// Resolves a missing dependency: learned mapping, file database, name
+/// variants, tool database and finally a generic search.
 #[allow(clippy::too_many_arguments)]
 fn resolve_dependency(
     config: &BuildConfig,
@@ -1984,12 +1984,12 @@ fn resolve_dependency(
 ) -> Option<(String, String)> {
     let texts = Texts::new(config.language);
     let term = dep.search_term();
-    /// Mehr Kandidaten als das kosten nur fehlgeschlagene Installationen.
+    /// More candidates than that only cost failed installations.
     const MAX_SEARCH_CANDIDATES: usize = 5;
 
-    // 0. Kuratierte Tabelle: allgemeines Bibliothekswissen. Sie muss vor dem
-    //    Dateitreffer stehen, denn ein Treffer wie `libecm-dev` heisst nur
-    //    zufaellig wie das gesuchte Modul ECM (das ist `extra-cmake-modules`).
+    // 0. Curated table: general library knowledge. It must come before the
+    //    file hit, because a hit like `libecm-dev` only coincidentally has the
+    //    same name as the sought module ECM (that is `extra-cmake-modules`).
     if let Some(package) = crate::core::resolver::distro_package_name(&term, manager) {
         if let Some(result) = try_candidate(
             config,
@@ -2007,7 +2007,7 @@ fn resolve_dependency(
         }
     }
 
-    // 1. Gelernte, verifizierte Zuordnung.
+    // 1. Learned, verified mapping.
     if let Some(learning) = mappings.lookup_dependency(family, dep) {
         if let Some(result) = try_candidate(
             config,
@@ -2025,7 +2025,7 @@ fn resolve_dependency(
         }
     }
 
-    // 2. Datei-Datenbank: liefert das Paket, das die Datei/ das Modul enthält.
+    // 2. File database: returns the package that contains the file/module.
     for command in probe_commands(manager, dep) {
         if ensure_package_database(config, container, tx, db_synced).is_err() {
             continue;
@@ -2052,7 +2052,7 @@ fn resolve_dependency(
         }
     }
 
-    // 3. Namensvarianten (exakt, lib…, …-dev, …-devel).
+    // 3. Name variants (exact, lib…, …-dev, …-devel).
     for candidate in candidate_names(dep, manager) {
         if let Some(result) = try_candidate(
             config,
@@ -2070,7 +2070,7 @@ fn resolve_dependency(
         }
     }
 
-    // 4. Tool-Dateidatenbank (Binary heißt anders als das Paket).
+    // 4. Tool file database (binary is named differently than the package).
     if let MissingDep::Tool(tool) = dep {
         for command in tool_file_database_commands(manager, tool) {
             if ensure_package_database(config, container, tx, db_synced).is_err() {
@@ -2098,7 +2098,7 @@ fn resolve_dependency(
         }
     }
 
-    // 5. Generische Suche.
+    // 5. Generic search.
     let search = search_command(manager, dep);
     if !search.is_empty() && ensure_package_database(config, container, tx, db_synced).is_ok() {
         if let Ok(found) = container.exec(&search, tx) {
@@ -2132,7 +2132,7 @@ fn resolve_dependency(
     None
 }
 
-/// Findet den Include-Pfad eines fehlenden Headers in den Systemverzeichnissen.
+/// Finds the include path of a missing header in the system directories.
 fn header_include_dirs(
     container: &BuildContainer,
     header: &str,
@@ -2156,7 +2156,7 @@ fn header_include_dirs(
     include_dirs_from_command(container, &command, tx)
 }
 
-/// Fragt pkg-config nach den Include-Pfaden eines erkannten Moduls.
+/// Asks pkg-config for the include paths of a detected module.
 fn pkgconfig_include_dirs(
     container: &BuildContainer,
     name: &str,
@@ -2195,7 +2195,7 @@ fn include_dirs_from_command(
         .collect()
 }
 
-/// Paketprobe im laufenden Container. Erfolg = exit code 0.
+/// Package probe in the running container. Success = exit code 0.
 fn try_install(
     config: &BuildConfig,
     container: &BuildContainer,
@@ -2216,9 +2216,9 @@ fn try_install(
         if output.success {
             return true;
         }
-        // Ein veralteter Paketindex liefert 404 fuer eine Datei, die im
-        // Repository laengst ersetzt wurde. Ein voller Refresh (`-Syy`)
-        // holt die aktuellen Pakete; danach lohnt ein zweiter Versuch.
+        // An outdated package index returns 404 for a file that was long
+        // replaced in the repository. A full refresh (`-Syy`) fetches the current
+        // packages; afterwards a second attempt is worthwhile.
         if target.family == DistroFamily::Arch
             && (output.text.contains("failed to retrieve") || output.text.contains("404"))
         {
@@ -2234,13 +2234,13 @@ fn try_install(
             }
         }
     }
-    // Paketmanager-Hooks (z. B. `ConditionNeedsUpdate` unter Arch oder
-    // ldconfig unter Debian) koennen den Exit-Code verfaelschen. Wenn das
-    // Paket danach installiert ist, gilt die Installation als Erfolg.
+    // Package manager hooks (e.g. `ConditionNeedsUpdate` on Arch or ldconfig
+    // on Debian) can falsify the exit code. If the package is installed
+    // afterwards, the installation counts as success.
     package_is_installed(container, &target.package_manager, package, tx)
 }
 
-/// Erkennt den Paketmanager im Container (das Image folgt der Zielfamilie).
+/// Detects the package manager in the container (the image follows the target family).
 fn detect_package_manager(container: &BuildContainer, tx: &Sender<BuildEvent>) -> String {
     let command = "if command -v pacman >/dev/null 2>&1; then echo pacman; \
 elif command -v apt-get >/dev/null 2>&1; then echo apt; \
@@ -2253,7 +2253,7 @@ elif command -v zypper >/dev/null 2>&1; then echo zypper; fi";
         .unwrap_or_default()
 }
 
-/// Paket, dem eine Datei im Container gehoert (leer, wenn unbekannt).
+/// Package that owns a file in the container (empty when unknown).
 fn package_owner(
     container: &BuildContainer,
     manager: &str,
@@ -2275,7 +2275,7 @@ fn package_owner(
         .to_ascii_lowercase()
 }
 
-/// Kommando, das den Besitzer einer Datei nennt.
+/// Command that names the owner of a file.
 fn owner_command(manager: &str, path: &str) -> String {
     match manager {
         "pacman" => format!("pacman -Qoq {} 2>/dev/null", path),
@@ -2285,8 +2285,8 @@ fn owner_command(manager: &str, path: &str) -> String {
     }
 }
 
-/// Prueft, ob ein Paket im Container installiert ist - unabhaengig davon, was
-/// der Installationsbefehl fuer einen Exit-Code geliefert hat.
+/// Checks whether a package is installed in the container - regardless of
+/// which exit code the install command returned.
 fn package_is_installed(
     container: &BuildContainer,
     package_manager: &str,
@@ -2311,7 +2311,7 @@ fn package_is_installed(
         .unwrap_or(false)
 }
 
-/// Findet eine im CMake-Fehler genannte Datei relativ zum Quellcode-Cache.
+/// Finds a file named in the CMake error relative to the source cache.
 fn find_source_file(root: &Path, relative: &str) -> Option<PathBuf> {
     let direct = root.join(relative);
     if direct.is_file() {
@@ -2334,7 +2334,7 @@ fn find_source_file(root: &Path, relative: &str) -> Option<PathBuf> {
     walk(root, &needle)
 }
 
-/// Kommentiert einen `source_group(...)`-Block ab der angegebenen 1-basierten Zeile aus.
+/// Comments out a `source_group(...)` block from the given 1-based line.
 fn comment_source_group_block(path: &Path, line: usize) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return false;
@@ -2345,7 +2345,7 @@ fn comment_source_group_block(path: &Path, line: usize) -> bool {
     if start >= lines.len() || !lines[start].contains("source_group") {
         return false;
     }
-    // Bereits geheilt (z. B. nach einem früheren Versuch): nichts zu tun.
+    // Already healed (e.g. after an earlier attempt): nothing to do.
     if lines[start].trim_start().starts_with('#') {
         return false;
     }
@@ -2372,7 +2372,7 @@ fn comment_source_group_block(path: &Path, line: usize) -> bool {
     fs::write(path, output).is_ok()
 }
 
-/// Leitet das Wurzelverzeichnis aus dem absoluten Pfad der Fehlermeldung ab.
+/// Derives the root directory from the absolute path of the error message.
 fn find_source_file_from_hint(hint: &Path, relative: &str) -> Option<PathBuf> {
     let mut current = hint.parent();
     while let Some(dir) = current {
@@ -2385,7 +2385,7 @@ fn find_source_file_from_hint(hint: &Path, relative: &str) -> Option<PathBuf> {
     None
 }
 
-/// Selbstheilung: `source_group` ist unter Linux rein kosmetisch und darf entfallen.
+/// Self-healing: `source_group` is purely cosmetic on Linux and may be dropped.
 fn heal_source_group(work: &Path, error: &SourceGroupError, tx: &Sender<BuildEvent>) -> bool {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(hint) = &error.hint {
@@ -2419,19 +2419,19 @@ fn heal_source_group(work: &Path, error: &SourceGroupError, tx: &Sender<BuildEve
 
 fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOutcome, String> {
     let texts = Texts::new(config.language);
-    // 32-Bit-Ziele werden nicht unterstuetzt: lieber sofort und klar abbrechen
-    // als ein Paket mit falscher Architektur zu erzeugen.
+    // 32-bit targets are not supported: better to abort immediately and
+    // clearly than to produce a package with the wrong architecture.
     let arch = crate::core::packaging::PackageArch::detect();
     if !arch.is_supported() {
         return Err(texts.err_unsupported_arch(&arch.unsupported_label()));
     }
     let mut mappings = MappingStore::load();
     let mut failed_candidates: HashSet<String> = HashSet::new();
-    // Bereits erfolgreich installierte Abhängigkeiten dieses Builds. Fehlt eine
-    // davon später erneut, hat das Paket das Problem nicht gelöst.
+    // Dependencies of this build that were already installed successfully. If
+    // one of them is missing again later, the package did not solve the problem.
     let mut resolved_deps: HashMap<String, String> = HashMap::new();
-    // Build-only Stub-Archive, die dieser Lauf bereits erzeugt hat. Verhindert
-    // eine Schleife, wenn das Projekt die Symbole doch braucht.
+    // Build-only stub archives that this run already created. Prevents a loop
+    // when the project really needs the symbols.
     let mut stubbed_libraries: Vec<String> = Vec::new();
     let mut skipped_incomplete: HashSet<String> = HashSet::new();
 
@@ -2448,7 +2448,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         None => temp_workdir(&config.url)?,
     };
     let _ = fs::remove_file(work.join("FAILED"));
-    // Ausgabeordner sofort anlegen – auch wenn der Clone später fehlschlägt.
+    // Create the output folder immediately - even if the clone fails later.
     fs::create_dir_all(&config.output_dir).map_err(|e| format!("output dir: {}", e))?;
 
     let src = work.join("src");
@@ -2457,8 +2457,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
     let family = family_key(&resolved_target_info(config).family);
-    // Abhaengigkeitsbau aus einem frueheren Lauf wiederverwenden: der Container
-    // sieht immer /work/deps-build, deshalb bleiben die Pfade darin gueltig.
+    // Reuse the dependency build from an earlier run: the container always
+    // sees /work/deps-build, so the paths inside remain valid.
     let deps_target = resolved_target_info(config);
     let deps_key = workspace_commit(&src)
         .map(|commit| deps_cache_key(&config.url, &commit, family, &deps_target.base_image));
@@ -2466,8 +2466,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         Some(key) => restore_deps_cache(&work, key, tx),
         None => false,
     };
-    // Ein wiederverwendeter Arbeitsbereich kann den deps-Build schon enthalten
-    // (GUI-Wiederholung); er zaehlt fuer ein Rezept genauso wie ein Cache-Treffer.
+    // A reused workspace may already contain the deps build (GUI retry); it
+    // counts for a recipe just like a cache hit.
     let deps_available = deps_cached || work.join("deps-build").is_dir();
     let _deps_cache_guard = DepsCacheGuard {
         key: deps_key,
@@ -2536,9 +2536,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     )));
 
     let system = detect_build_system(&src);
-    // Laufzeitabhaengigkeiten eines Python-Projekts: die Distributionen aus
-    // pyproject.toml werden auf Distributionspakete abgebildet. Sie werden
-    // nicht in den Build-Container installiert, sondern nur deklariert.
+    // Runtime dependencies of a Python project: the distributions from
+    // pyproject.toml are mapped to distribution packages. They are not installed
+    // into the build container, only declared.
     let python_deps = if system == BuildSystem::Python {
         crate::core::python::runtime_dependencies(&src, &resolved_target_info(config).family)
     } else {
@@ -2567,7 +2567,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         let _ = tx.send(BuildEvent::Log(texts.unknown_system().to_string()));
     }
 
-    // Ein Container fuer den gesamten Build inklusive Suche und Nachinstallation.
+    // One container for the entire build including search and post-install.
     let mut container = BuildContainer::start(config, &work, tx)?;
     let watch_done = Arc::new(AtomicBool::new(false));
     let _watch_guard = CancelWatchDone(watch_done.clone());
@@ -2594,35 +2594,35 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut db_synced = false;
     let mut extra_packages: Vec<String> = learned_packages;
     let mut cmake_flags: Vec<String> = Vec::new();
-    // Der Initialwert ist nur ein Platzhalter; jeder Versuch setzt ihn neu.
+    // The initial value is only a placeholder; every attempt sets it anew.
     #[allow(unused_assignments)]
     let mut last_output = String::new();
     let mut forced_strategy: Option<BuildStrategy> = None;
-    // Einmal pro Lauf dürfen die Abhängigkeiten nachinstallierter Pakete neu
-    // konfiguriert werden, wenn CMake den alten Stand zwischengespeichert hat.
+    // Once per run the dependencies of post-installed packages may be
+    // reconfigured when CMake cached the old state.
     let mut deps_reconfigured = false;
 
     let mut strategy_attempt: u8 = 1;
     let mut visited_strategies: HashSet<&'static str> = HashSet::new();
     let mut heal_round: u8 = 1;
-    // Module, die im Container nachweislich vorhanden sind, aber vom
-    // projekt-eigenen Find-Modul weiter abgelehnt werden.
+    // Modules that are provably present in the container but are still
+    // rejected by the project's own find module.
     let mut rejected_modules: HashSet<String> = HashSet::new();
-    // Die MSRV-Heilung wird pro Lauf hoechstens einmal angewandt.
+    // The MSRV healing is applied at most once per run.
     let mut toolchain_healed = false;
-    // Ebenso die C++-Compiler-Heilung.
+    // Same for the C++ compiler healing.
     let mut gxx_healed = false;
     let mut allowed_rounds: u8 = INITIAL_HEAL_ROUNDS;
-    // Flags aus dem projekt-eigenen Bau-Skript werden einmal gelesen.
+    // Flags from the project's own build script are read once.
     let mut project_flags: Option<Vec<String>> = None;
-    // Wie oft eine unbrauchbare Projekt-Config verworfen wurde (Begrenzung
-    // gegen Endlosschleifen, falls etwas sie immer wieder anlegt).
+    // How often an unusable project config was discarded (limit against
+    // endless loops if something recreates it again and again).
     let mut dropped_config_retries: u8 = 0;
-    // Wie oft ein durch ein Signal beendeter Schritt wiederholt wurde.
+    // How often a step ended by a signal was repeated.
     let mut transient_retries: u8 = 0;
-    // Wie oft ein gestorbener Container ersetzt wurde.
+    // How often a dead container was replaced.
     let mut dead_container_retries: u8 = 0;
-    // Ziel-Metadaten fuer die Vorab-Analyse (Paketmanager-Name).
+    // Target metadata for the pre-analysis (package manager name).
     let declared_target = resolved_target_info(config);
     let _ = &declared_target;
     'attempt: loop {
@@ -2647,7 +2647,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 allowed_rounds,
             ),
         );
-        // Frische Artefakte pro Versuch, der geklonte Quellcode bleibt erhalten.
+        // Fresh artifacts per attempt, the cloned source code is kept.
         for name in ["out", "dist", "pkg"] {
             let dir = work.join(name);
             if dir.exists() {
@@ -2674,16 +2674,16 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 forced_strategy = Some(next);
                 continue 'attempt;
             }
-            // Alle Strategien sind markiert: Marker verwerfen und trotzdem
-            // einen echten Versuch starten, statt ohne Build abzubrechen.
+            // All strategies are marked: discard the markers and start a real attempt
+            // anyway, instead of aborting without a build.
             let _ = tx.send(BuildEvent::Log(
                 "[learn] every strategy is marked incomplete - clearing the stored markers and retrying"
                     .to_string(),
             ));
             mappings.clear_incomplete_strategies(&config.url);
             skipped_incomplete.clear();
-            // Von vorn beginnen, statt mit der zuletzt übrig gebliebenen
-            // Ausweichstrategie weiterzumachen.
+            // Start over instead of continuing with the last remaining fallback
+            // strategy.
             visited_strategies.clear();
             strategy_attempt += 1;
             heal_round = 1;
@@ -2693,7 +2693,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             continue 'attempt;
         }
         visited_strategies.insert(effective_strategy.key());
-        // Nur Stufe 1 baut lokale deps/ vor; alle späteren Stufen nutzen Systemlibs.
+        // Only stage 1 prebuilds local deps/; all later stages use system libs.
         let deps_first = has_deps && effective_strategy == BuildStrategy::Default;
         if deps_first {
             allowed_rounds = allowed_rounds.max(SUPERBUILD_HEAL_ROUNDS.min(max_heal_rounds()));
@@ -2703,8 +2703,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             ));
         }
         if system == BuildSystem::CMake {
-            // Was das Projekt selbst per find_package verlangt, kann sofort
-            // installiert werden - lange bevor der erste CMake-Fehler sichtbar wird.
+            // What the project itself requests via find_package can be installed
+            // right away - long before the first CMake error becomes visible.
             let declared = crate::core::detector::declared_cmake_packages(
                 &src,
                 &declared_target.package_manager,
@@ -2778,8 +2778,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         last_output = result.text.clone();
         let deps_failed = deps_fallback_needed(&last_output, config.skip_deps);
 
-        // Ein gestorbener Container (OOM, Daemon-Neustart) beantwortet keine
-        // Befehle mehr; jede weitere Heilung liefe ins Leere.
+        // A dead container (OOM, daemon restart) answers no more commands; every
+        // further healing would run into nothing.
         if last_output.contains("is not running") && dead_container_retries < 2 {
             dead_container_retries += 1;
             let _ = tx.send(BuildEvent::Log(
@@ -2787,12 +2787,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             ));
             container.stop();
             container = BuildContainer::start(config, &work, tx)?;
-            // Der neue Container kennt weder Paketdatenbank noch installierte
-            // Abhaengigkeiten; der alte Zustand darf nicht weiter gelten.
+            // The new container knows neither the package database nor installed
+            // dependencies; the old state must not count any longer.
             db_synced = false;
             resolved_deps.clear();
             failed_candidates.clear();
-            // Ein neuer Container hat auch die Stub-Archive verloren.
+            // A new container has also lost the stub archives.
             stubbed_libraries.clear();
             continue 'attempt;
         }
@@ -2805,8 +2805,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             continue 'attempt;
         }
 
-        // Ein Speicher-Abbruch (SIGKILL/OOM) laesst sich nicht mit Paketen
-        // heilen: der naechste Versuch braucht weniger parallele Auftraege.
+        // A memory abort (SIGKILL/OOM) cannot be healed with packages: the next
+        // attempt needs fewer parallel jobs.
         if is_out_of_memory_kill(&last_output) {
             let cores = std::thread::available_parallelism()
                 .map(|value| value.get())
@@ -2821,19 +2821,19 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
                 container.stop();
                 container = BuildContainer::start(config, &work, tx)?;
-                // Der neue Container kennt weder Paketdatenbank noch installierte
-                // Abhaengigkeiten; der alte Zustand darf nicht weiter gelten.
+                // The new container knows neither the package database nor installed
+                // dependencies; the old state must not count any longer.
                 db_synced = false;
                 resolved_deps.clear();
                 failed_candidates.clear();
-                // Ein neuer Container hat auch die Stub-Archive verloren.
+                // A new container has also lost the stub archives.
                 stubbed_libraries.clear();
                 continue 'attempt;
             }
         }
 
-        // Ein transienter Netzwerkfehler (HTTP 5xx, Timeout) ist kein Grund,
-        // die Strategie zu wechseln. Die Abhängigkeitsquelle bleibt erhalten.
+        // A transient network error (HTTP 5xx, timeout) is no reason to switch
+        // strategies. The dependency source is retained.
         if deps_failed
             && heal_round < allowed_rounds
             && is_transient_network_error(&tail_lines(&last_output, 120))
@@ -2845,8 +2845,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             continue 'attempt;
         }
 
-        // Repo-Skripte pruefen oft nur wenige Distributionen. Wenn sie diese
-        // Distro ablehnen, generisch weiterbauen statt den Lauf zu beenden.
+        // Repo scripts often check only a few distributions. If they reject this
+        // distro, keep building generically instead of ending the run.
         if effective_strategy == BuildStrategy::RepoScript
             && detect_repo_script_distro_rejection(&last_output)
         {
@@ -2881,8 +2881,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 &mut mappings,
             );
             if verification != VerifyOutcome::Ok {
-                // Die Prüfung hat das Paket bereits verworfen. Im direkten
-                // Fallback gibt es keine weitere Stufe mehr.
+                // The check already discarded the package. In the direct fallback there
+                // is no further stage.
                 if effective_strategy == BuildStrategy::DirectStagingFallback {
                     mark_failed_build(&work);
                     return Err(
@@ -2939,9 +2939,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             return Ok(outcome);
         }
 
-        // CMake meldet fehlende Bibliotheksdateien oft, obwohl die Bibliothek
-        // installiert ist: das Find-Modul sucht an einer anderen Stelle. Dann
-        // wird die Datei gesucht und die Variable direkt gesetzt.
+        // CMake often reports missing library files although the library is
+        // installed: the find module searches in a different place. Then the file
+        // is searched and the variable set directly.
         for (var, stem) in crate::core::resolver::missing_library_vars(&last_output) {
             if cmake_flags
                 .iter()
@@ -2971,8 +2971,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             push_unique_string(&mut cmake_flags, flag);
         }
 
-        // Fehlt nur das Include-Verzeichnis, reicht ein passendes Verzeichnis
-        // unter /usr/include (etwa /usr/include/webkitgtk-4.1).
+        // If only the include directory is missing, a matching directory under
+        // /usr/include (e.g. /usr/include/webkitgtk-4.1) is enough.
         for (var, stem) in crate::core::resolver::missing_include_vars(&last_output) {
             if cmake_flags
                 .iter()
@@ -2980,8 +2980,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             {
                 continue;
             }
-            // Flachste Fundstelle zuerst: /usr/include/webkitgtk-4.1 ist die
-            // Include-Wurzel, /usr/include/webkitgtk-4.1/webkit nur ein Teil.
+            // Shallowest hit first: /usr/include/webkitgtk-4.1 is the include root,
+            // /usr/include/webkitgtk-4.1/webkit only a part.
             let command = format!(
                 "for d in $(find /usr/include /usr/local/include -maxdepth 2 -type d -iname '*{stem}*' 2>/dev/null | awk -F/ '{{print NF\" \"$0}}' | sort -n | cut -d' ' -f2-); do if [ -n \"$(find \"$d\" -maxdepth 2 -name '*.h' -print -quit 2>/dev/null)\" ]; then echo \"$d\"; break; fi; done",
             );
@@ -3003,9 +3003,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             push_unique_string(&mut cmake_flags, flag);
         }
 
-        // CMake nennt im Fehlertext oft alternative -D-Flags oder benoetigt
-        // Policy-/Eigen-Kompatibilitaetsflags. Das gilt nur fuer den naechsten
-        // Versuch derselben Strategie, nie fuer spaetere Laeufe.
+        // CMake often names alternative -D flags in the error text or needs
+        // policy/eigen compatibility flags. This applies only to the next attempt
+        // of the same strategy, never to later runs.
         let discovered_flags = cmake_retry_flags(&last_output, &cmake_flags);
         if !discovered_flags.is_empty() {
             let _ = tx.send(BuildEvent::Log(format!(
@@ -3066,10 +3066,10 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         config.cstdint_fix = mappings.build_fix("cstdint").is_some();
         config.submodule_fix = mappings.build_fix("submodules").is_some();
         let cargo_project = system == BuildSystem::Cargo;
-        // Gelernte Fixes gelten global; sie duerfen aber nur greifen, wenn der
-        // aktuelle Fehlertext dazu passt. Sonst installiert ein alter Eintrag
-        // aus einem anderen Projekt eine Toolchain fuer einen Build, der
-        // fehlerfrei kompiliert hat.
+        // Learned fixes apply globally; but they may only take effect when the
+        // current error text matches. Otherwise an old entry from another project
+        // installs a toolchain for a build that compiled cleanly, which is wrong
+        // and wastes a full toolchain download.
         let rustup_evidence = cargo_project
             && crate::core::resolver::detect_outdated_rustc(&last_output)
             && mappings.build_fix("rustup_toolchain").is_some();
@@ -3083,18 +3083,18 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         config.newer_gxx |=
             mappings.build_fix("newer_gxx").is_some() && is_compiler_too_old(&last_output);
 
-        // Ein Projekt-Superbuild kann CMake-Dateien mitliefern, die auf Dateien
-        // einer anderen Plattform zeigen (etwa `.lib` unter Linux). CMake
-        // bricht dann ab, obwohl die Bibliothek vorhanden ist. Das unbrauchbare
-        // Paket wird einmal entfernt und der Versuch wiederholt.
+        // A project superbuild can ship CMake files that point to files of another
+        // platform (e.g. `.lib` on Linux). CMake then aborts although the library
+        // is present. The unusable package is removed once and the attempt
+        // repeated.
         if dropped_config_retries < 2 {
             if let Some(dir) = crate::core::resolver::staged_cmake_config_to_drop(&last_output) {
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[heal] project CMake config points at missing files - dropping {} and retrying",
                     dir
                 )));
-                // Im Deps-Lauf entfernt das Skript den Pfad nach dem Abhaengigkeitsbau;
-                // sonst muss es hier sofort geschehen.
+                // During the deps run the script removes the path after the dependency
+                // build; otherwise it must happen here immediately.
                 if !deps_first {
                     let _ = container.exec(&format!("rm -rf {}", shell_quote(&dir)), tx);
                 }
@@ -3104,8 +3104,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
         }
 
-        // Ein Fehler im Unterprojekt steht nur in dessen Log; ohne diese
-        // Ergänzung sieht der Resolver nur "Error 1" im Hauptlauf.
+        // An error in a subproject only appears in its log; without this addition
+        // the resolver only sees "Error 1" in the main run.
         if deps_failed {
             append_subproject_errors(&work, &mut last_output);
         }
@@ -3130,9 +3130,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
         }
         if missing.is_empty() {
-            // Der Toolchain-Fix wurde gerade erst gelernt; das laufende Skript
-            // kennt ihn noch nicht. Einmal mit rustup wiederholen, statt mit
-            // einer nichtssagenden Diagnose abzubrechen.
+            // The toolchain fix was only just learned; the running script does not
+            // know it yet. Repeat once with rustup instead of aborting with a
+            // meaningless diagnosis.
             if !toolchain_healed
                 && config.rustup_fix
                 && classify_failure(&last_output) == FailureKind::Toolchain
@@ -3168,9 +3168,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 continue 'attempt;
             }
             let kind = classify_failure(&last_output);
-            // Ein Projekt, das nur ein Bau-Skript mitbringt, erzeugt auf dem
-            // generischen Weg oft gar kein Paket. Dann ist das Skript des
-            // Projekts die naechste sinnvolle Stufe - nicht das Ende.
+            // A project that only ships a build script often produces no package at
+            // all on the generic path. Then the project's script is the next sensible
+            // stage - not the end.
             let empty_result = matches!(kind, FailureKind::EmptyPackage | FailureKind::NoArtifact);
             if empty_result && repo_script.is_some() {
                 if let Some(next) =
@@ -3219,14 +3219,14 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         }
 
         let mut unresolved: Option<MissingDep> = None;
-        // Hat diese Runde überhaupt etwas verändert? Nur dann lohnt ein
-        // erneuter Buildversuch trotz unauflösbarer (z. B. optionaler) Deps.
+        // Did this round change anything at all? Only then is another build
+        // attempt worthwhile despite unresolvable (e.g. optional) deps.
         let mut round_progress = false;
         let mut resolved_now = 0usize;
         for dep in &missing {
             if let MissingDep::FinderBroken(module) = dep {
-                // Kein Paket raten: Der Finder des Projekts parst die Version
-                // falsch. Stattdessen den installierten Config-Modus erzwingen.
+                // Do not guess a package: the project's finder parses the version
+                // incorrectly. Instead force the installed config mode.
                 let before = cmake_flags.len();
                 for flag in finder_broken_flags(&container, module, tx) {
                     push_unique_string(&mut cmake_flags, flag);
@@ -3234,8 +3234,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 if cmake_flags.len() > before {
                     round_progress = true;
                 }
-                // Eine frühere Auflösung desselben Moduls darf jetzt nicht als
-                // Fehlschlag abgewertet werden.
+                // An earlier resolution of the same module must not be downgraded to a
+                // failure now.
                 resolved_deps.remove(&dependency_id(&MissingDep::CMakeModule(module.clone())));
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[cmake] finder for '{}' reports a broken version probe - using CMake config mode",
@@ -3243,9 +3243,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
                 continue;
             }
-            // Ein Find-Modul kann scheitern, obwohl das Paket installiert ist und
-            // eine CMake-Config mitbringt (typisch fuer wxWidgets). Dann ist der
-            // Config-Modus die Loesung - nicht die naechste Paketinstallation.
+            // A find module can fail although the package is installed and ships a
+            // CMake config (typical for wxWidgets). Then config mode is the solution
+            // - not the next package installation.
             if let MissingDep::CMakeModule(module) = dep {
                 let marker = sanitized_cmake_name(module)
                     .filter(|safe| safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
@@ -3270,8 +3270,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     }
                 }
             }
-            // Fehlt ein Header, obwohl das Paket installiert ist, liegt er oft
-            // in einem Unterordner von /usr/include. Diesen Pfad ergänzen.
+            // If a header is missing although the package is installed, it often lies
+            // in a subfolder of /usr/include. Add that path.
             if let MissingDep::Header(header) = dep {
                 for dir in header_include_dirs(&container, header, tx) {
                     if !config.include_dirs.contains(&dir) {
@@ -3328,10 +3328,10 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 &mut db_synced,
                 tx,
             ) else {
-                // Datengetriebener Stub: Die Distribution bietet die
-                // Bibliothek nicht mehr an. Ein leeres statisches Archiv im
-                // Container befriedigt den Linker, erzeugt aber keine
-                // Laufzeitabhaengigkeit und wird nie ins Paket gestaged.
+                // Data-driven stub: the distribution no longer offers the library. An
+                // empty static archive in the container satisfies the linker but creates
+                // no runtime dependency and is never staged
+                // into the package.
                 if let Some(stub) =
                     try_stub_library(&container, dep, family, &mut stubbed_libraries, tx)
                 {
@@ -3344,8 +3344,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     resolved_now += 1;
                     continue;
                 }
-                // Eine unauflösbare Abhängigkeit darf die späteren, vielleicht
-                // lösbaren nicht blockieren.
+                // An unresolvable dependency must not block the later, possibly solvable
+                // ones.
                 if unresolved.is_none() {
                     unresolved = Some(dep.clone());
                 }
@@ -3383,9 +3383,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         }
         if let Some(dep) = unresolved {
             if deps_failed {
-                // Wenn in dieser Runde neue Pakete oder Flags dazugekommen sind,
-                // lohnt ein erneuter Versuch derselben Strategie: Der neue Stand
-                // kann genau die vorher fehlende Abhängigkeit liefern.
+                // If new packages or flags were added in this round, another attempt of
+                // the same strategy is worthwhile: the new state can provide exactly the
+                // previously missing dependency.
                 let after_state = RetryState {
                     packages: extra_packages.clone(),
                     cmake_flags: cmake_flags.clone(),
@@ -3437,9 +3437,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 }
                 return Err(texts.err_no_package(&dep.label()));
             }
-            // Andere Abhängigkeiten wurden gelöst: erst erneut bauen. Viele
-            // CMake-Module sind optional, ein fehlendes darf den Build nicht
-            // verhindern, solange er noch erfolgreich werden kann.
+            // Other dependencies were resolved: build again first. Many CMake modules
+            // are optional; a missing one must not prevent the build as long as it can
+            // still succeed.
             let _ = tx.send(BuildEvent::Log(format!(
                 "[warn] could not resolve {} - retrying anyway (optional dependencies are not fatal)",
                 dep.label()
@@ -3461,9 +3461,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             stubs: stubbed_libraries.clone(),
         };
         if !retry_state_changed(&round_state, &after_state) {
-            // Pakete sind installiert, aber CMake hat den alten Stand noch im
-            // Cache (z. B. ein Paket mit veralteten Include-Pfaden). Einmalig
-            // die Configure-Stempel der Abhängigkeiten verwerfen.
+            // Packages are installed, but CMake still has the old state in the cache
+            // (e.g. a package with outdated include paths). Discard the configure
+            // stamps of the dependencies once.
             if deps_failed && !deps_reconfigured {
                 let removed = reset_dependency_configure_stamps(&work);
                 if removed > 0 {
@@ -3521,7 +3521,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     ))
 }
 
-/// Nur echte Fehlermeldungen als `[err]` markieren - nicht alles, was auf stderr kommt.
+/// Only mark real error messages as `[err]` - not everything that goes to stderr.
 fn is_error_line(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     lower.contains("error:")
@@ -3555,9 +3555,9 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
                         shared.push('\n');
                     }
                 }
-                // Ein unterbrochener Systemaufruf (EINTR) darf den Leser nicht
-                // beenden: sonst schliesst die Pipe und der Build-Prozess
-                // stirbt an SIGPIPE (Exit-Code 141).
+                // An interrupted system call (EINTR) must not end the reader: otherwise
+                // the pipe closes and the build process dies
+                // of SIGPIPE (exit code 141).
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
@@ -3565,9 +3565,9 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
     })
 }
 
-/// Baut das Kommando fuer externe Programme. Git bekommt eine feste
-/// C-Locale: die Fehlerauswertung sucht englische Meldungen, und die
-/// Build-Logs sind ebenfalls englisch.
+/// Builds the command for external programs. Git gets a fixed C locale:
+/// the error evaluation looks for English messages, and the build logs
+/// are English too.
 fn command_for(program: &str, args: &[String]) -> Command {
     let mut command = Command::new(program);
     command.args(args);
@@ -3636,22 +3636,22 @@ fn has_local_dependencies(src: &Path) -> bool {
     has_local_deps(src)
 }
 
-/// Shell-Funktion, die nur existierende lokale Superbuild-Prefixe als
-/// `CMAKE_PREFIX_PATH` übergibt. Wird erst zur Laufzeit im Container
-/// ausgewertet, damit ein nicht existierender Pfad nie in CMake landet.
+/// Shell function that passes only existing local superbuild prefixes as
+/// `CMAKE_PREFIX_PATH`. Evaluated only at runtime in the container so that
+/// a nonexistent path never lands in CMake.
 ///
-/// Superbuilds (etwa ein mitgeliefertes `deps/`) installieren ihre Ergebnisse
-/// oft nach `DESTDIR/usr/local` statt in `--prefix`. Wird dieser Staging-Pfad
-/// nicht uebergeben, findet das Hauptprojekt nur die Systembibliotheken - und
-/// scheitert an seinem eigenen Find-Modul, obwohl die richtige Bibliothek
-/// fertig gebaut daneben liegt.
+/// Superbuilds (for example a bundled `deps/`) often install their results
+/// to `DESTDIR/usr/local` instead of `--prefix`. If this staging path is
+/// not passed, the main project finds only the system libraries - and
+/// fails on its own find module although the correct library lies next to
+/// it, fully built.
 fn cmake_prefix_flag_function() -> String {
     r#"g2p_cmake_prefix_add() {
   local dir="$1"
   [ -d "$dir" ] || return 0
-  # Nur echte Prefixe: ein Verzeichnis, das lediglich ein Unterprefix enthaelt
-  # (etwa destdir/usr mit nur usr/local), wuerde Pfade wie
-  # ${CMAKE_PREFIX_PATH}/lib/... auf nicht existierende Orte zeigen lassen.
+  # Only real prefixes: a directory that merely contains a subprefix
+  # (for example destdir/usr with only usr/local) would make paths like
+  # ${CMAKE_PREFIX_PATH}/lib/... point at nonexistent places.
   if [ ! -d "$dir/lib" ] && [ ! -d "$dir/lib64" ] && [ ! -d "$dir/include" ] \
      && [ ! -d "$dir/share/cmake" ] && [ ! -d "$dir/lib/cmake" ]; then
     return 0
@@ -3668,12 +3668,12 @@ g2p_cmake_prefix_flag() {
   local out=""
   local base
   local sub
-  # Klassische Installationsprefixe eines Superbuilds.
+  # Classic install prefixes of a superbuild.
   for base in /work/deps-install /work/src/deps-install /work/install /work/src/install; do
     g2p_cmake_prefix_add "$base"
   done
-  # Staging-Baeume werden gefunden, nicht aufgezaehlt: Projekte legen sie unter
-  # beliebigen Namen an (destdir, staging, install) und haengen usr/usr/local an.
+  # Staging trees are found, not enumerated: projects create them under
+  # arbitrary names (destdir, staging, install) and append usr/usr/local.
   while IFS= read -r base; do
     [ -n "$base" ] || continue
     for sub in /usr/local /usr; do
@@ -3688,7 +3688,7 @@ G2P_PREFIX_EOF
     .to_string()
 }
 
-/// Standard-CMake-Flags plus alle aus Fehlermeldungen gelernten Zusatz-Flags.
+/// Standard CMake flags plus all extra flags learned from error messages.
 fn cmake_configure_flags(extra: &[String]) -> String {
     let mut flags = vec![
         "-DCMAKE_BUILD_TYPE=Release".to_string(),
@@ -3701,8 +3701,8 @@ fn cmake_configure_flags(extra: &[String]) -> String {
     flags.join(" ")
 }
 
-/// CMake-Projekte mit `deps/` oder `third_party/` erwarten vorgebaute lokale
-/// Abhängigkeiten. Das lokale Install-Prefix wird an das Hauptprojekt gereicht.
+/// CMake projects with `deps/` or `third_party/` expect prebuilt local
+/// dependencies. The local install prefix is passed to the main project.
 #[cfg(test)]
 fn with_deps_prebuild(script: &str) -> String {
     with_deps_prebuild_flags(script, &[], None)
@@ -3731,7 +3731,7 @@ fn with_deps_prebuild_flags(script: &str, flags: &[String], drop_config: Option<
     lines.join("\n")
 }
 
-/// Standard-Libdir der Ziel-Distribution (RPM-Distributionen nutzen lib64).
+/// Standard libdir of the target distribution (RPM distributions use lib64).
 fn target_libdir(family: &DistroFamily) -> &'static str {
     match family {
         DistroFamily::Fedora | DistroFamily::Suse => "/usr/lib64",
@@ -3771,8 +3771,8 @@ fn toolchain_packages(family: &DistroFamily, system: &BuildSystem) -> Vec<&'stat
     packages
 }
 
-/// Zusaetzliche Pakete fuer Upstream-Bootstrap-Builds (`x.py`): sie laden eine
-/// Stage0-Toolchain und ein LLVM-Archiv und brauchen curl, xz, zlib und OpenSSL.
+/// Extra packages for upstream bootstrap builds (`x.py`): they download a
+/// stage0 toolchain and an LLVM archive and need curl, xz, zlib and OpenSSL.
 fn bootstrap_packages(family: &DistroFamily) -> Vec<String> {
     let names: &[&str] = match family {
         DistroFamily::Arch => &["curl", "xz", "zlib", "openssl"],
@@ -3793,8 +3793,8 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
             "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev apt-file; apt-file update >/dev/null 2>&1 || echo '[pkg] apt-file database unavailable - continuing without it' >&2"
         }
         DistroFamily::Fedora => {
-            // `@development-tools` bringt in neueren Fedora-Versionen keinen
-            // C++-Compiler mehr mit; CMake-Projekte brauchen ihn zwingend.
+            // `@development-tools` in newer Fedora versions no longer includes a C++
+            // compiler; CMake projects absolutely need it.
             "dnf install -y @development-tools gcc gcc-c++ make git pkgconf-pkg-config python3-pip cmake meson ninja-build rpm-build rpmdevtools dnf-plugins-core"
         }
         DistroFamily::Suse => {
@@ -3810,8 +3810,8 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
     }
 }
 
-/// Installiert bei zu alter System-`rustc` eine aktuelle stabile Toolchain
-/// ueber rustup und stellt deren `bin` vor `/usr/bin` im PATH.
+/// Installs a current stable toolchain via rustup when the system `rustc` is
+/// too old, and puts its `bin` before `/usr/bin` in PATH.
 fn rustup_bootstrap_step(family: &DistroFamily) -> Vec<String> {
     let base: &[&str] = match family {
         DistroFamily::Debian => &["curl", "ca-certificates", "build-essential"],
@@ -3840,10 +3840,10 @@ fn rustup_bootstrap_step(family: &DistroFamily) -> Vec<String> {
     lines
 }
 
-/// Installiert den neuesten verfuegbaren C++-Compiler und stellt ihn als
-/// `CC`/`CXX` bereit. Aeltere Distributionen bringen moderne C++23-Projekte
-/// nicht mit dem Standard-Compiler zusammen, bieten aber neuere Pakete an
-/// (Ubuntu 24.04 liefert g++-13 als Standard, g++-14 als Paket).
+/// Installs the newest available C++ compiler and provides it as `CC`/`CXX`.
+/// Older distributions cannot build modern C++23 projects with the default
+/// compiler, but offer newer packages
+/// (Ubuntu 24.04 ships g++-13 as default, g++-14 as a package).
 fn newer_gxx_step(family: &DistroFamily) -> Vec<String> {
     let install = match family {
         DistroFamily::Debian => {
@@ -3880,8 +3880,8 @@ fn install_packages_command(family: &DistroFamily, packages: &[String]) -> Strin
     }
     let list = cleaned.join(" ");
     match family {
-        // `pacman --noconfirm` reicht; `yes | pacman` liefert unter pipefail
-        // beim Schliessen der Pipe einen harmlosen SIGPIPE (141).
+        // `pacman --noconfirm` is enough; `yes | pacman` produces a harmless
+        // SIGPIPE (141) under pipefail when the pipe closes.
         DistroFamily::Arch => format!("pacman -S --noconfirm --needed -- {}", list),
         DistroFamily::Debian => {
             format!("DEBIAN_FRONTEND=noninteractive apt-get install -y {}", list)
@@ -3892,7 +3892,7 @@ fn install_packages_command(family: &DistroFamily, packages: &[String]) -> Strin
     }
 }
 
-/// Name, Version und redaktionelle Metadaten des gebauten Projekts.
+/// Name, version and editorial metadata of the built project.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectIdentity {
     pub name: String,
@@ -3922,9 +3922,9 @@ fn package_slug(raw: &str) -> String {
     }
 }
 
-/// Zentrale Versionsbereinigung für alle Paketformate.
-/// Entfernt `v`/`V`-Präfixe, ersetzt ungültige Zeichen durch Punkte,
-/// fasst Mehrfachpunkte zusammen und erzwingt einen führenden Ziffer.
+/// Central version cleanup for all package formats.
+/// Removes `v`/`V` prefixes, replaces invalid characters with dots,
+/// merges multiple dots and enforces a leading digit.
 fn version_slug(raw: &str) -> String {
     let mut text = raw.trim();
     while let Some(rest) = text.strip_prefix('v').or_else(|| text.strip_prefix('V')) {
@@ -3967,8 +3967,8 @@ fn toml_version(text: &str) -> Option<String> {
     re.captures(text).map(|caps| caps[1].to_string())
 }
 
-/// Projektname aus `[project]` (PEP 621) oder `[tool.poetry]`. Ein `name`
-/// ausserhalb dieser Abschnitte (z. B. in einem Tool-Block) zaehlt nicht.
+/// Project name from `[project]` (PEP 621) or `[tool.poetry]`. A `name`
+/// outside these sections (e.g. in a tool block) does not count.
 fn toml_project_name(text: &str) -> Option<String> {
     let re = Regex::new(r#"(?m)^\s*name\s*=\s*"([^"]+)""#).ok()?;
     for header in ["project", "tool.poetry"] {
@@ -4022,21 +4022,21 @@ fn git_version(src: &Path) -> Option<String> {
             Some(text)
         }
     };
-    // Ein Tag direkt am HEAD ist die genaueste Aussage.
+    // A tag directly at HEAD is the most precise statement.
     if let Some(tag) = git(&["describe", "--tags", "--exact-match", "HEAD"]) {
         return Some(tag);
     }
-    // Sonst der naechste erreichbare Tag (nur bei vollstaendiger Historie).
+    // Otherwise the nearest reachable tag (only with complete history).
     if let Some(tag) = git(&["describe", "--tags", "--abbrev=0"]) {
         return Some(tag);
     }
-    // Shallow-Clone: HEAD liegt in keiner getaggten Historie, aber die Tags
-    // selbst sind vorhanden. Dann gilt der neueste Versions-Tag.
+    // Shallow clone: HEAD lies in no tagged history, but the tags themselves
+    // are present. Then the newest version tag counts.
     git(&["tag", "--sort=-v:refname"]).and_then(|tags| pick_version_tag(&tags))
 }
 
-/// Haengt an eine Version den Stand hinter dem letzten Tag: `.r<count>.g<hash>`.
-/// `git describe --long` liefert `v1.2.3-1249-gabc1234`.
+/// Appends the state behind the last tag to a version: `.r<count>.g<hash>`.
+/// `git describe --long` returns `v1.2.3-1249-gabc1234`.
 fn snapshot_suffix(describe: &str) -> Option<String> {
     let (left, hash) = describe.rsplit_once("-g")?;
     let (_, count) = left.rsplit_once('-')?;
@@ -4050,9 +4050,9 @@ fn snapshot_suffix(describe: &str) -> Option<String> {
     Some(format!(".r{count}.g{hash}"))
 }
 
-/// Kennzeichnet einen Stand, der nicht genau auf einem Tag liegt. Ein Paket
-/// `1.2.3` aus einem 1249 Commits entfernten `main` waere sonst nicht vom
-/// echten Release zu unterscheiden.
+/// Marks a state that does not lie exactly on a tag. A package `1.2.3` from
+/// a `main` 1249 commits away would otherwise be indistinguishable from the
+/// real release.
 fn snapshot_version(src: &Path, base: String) -> String {
     if src.as_os_str().is_empty() {
         return base;
@@ -4070,7 +4070,7 @@ fn snapshot_version(src: &Path, base: String) -> String {
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
         (!text.is_empty()).then_some(text)
     };
-    // HEAD genau auf einem Tag: die Manifest-Version ist die Release-Version.
+    // HEAD exactly on a tag: the manifest version is the release version.
     if git(&["describe", "--tags", "--exact-match", "HEAD"]).is_some() {
         return base;
     }
@@ -4079,18 +4079,18 @@ fn snapshot_version(src: &Path, base: String) -> String {
             return format!("{base}{suffix}");
         }
     }
-    // Shallow-Clone ohne erreichbaren Tag: wenigstens den Commit nennen.
+    // Shallow clone without a reachable tag: at least name the commit.
     if let Some(hash) = git(&["rev-parse", "--short=7", "HEAD"]) {
         return format!("{base}.g{hash}");
     }
     base
 }
 
-/// Waehlt aus der Tag-Liste die plausibelste Projektversion.
+/// Picks the most plausible project version from the tag list.
 ///
-/// Kriterien in dieser Reihenfolge: hoehere Versionsnummer (damit gewinnt
-/// `1.102.0` gegen `release-0.7`), stabile Version vor `alpha`/`beta`/`rc`,
-/// dann kurzes Namenspraefix ("v2.0.0" vor "release-2.0.0").
+/// Criteria in this order: higher version number (so `1.102.0` wins
+/// against `release-0.7`), stable version before `alpha`/`beta`/`rc`,
+/// then short name prefix ("v2.0.0" before "release-2.0.0").
 fn pick_version_tag(tags: &str) -> Option<String> {
     let re = Regex::new(r"(?i)^([a-z][a-z0-9_-]*[-_]?)?v?(\d+)(?:\.(\d+))?(?:\.(\d+))?").ok()?;
     let mut best: Option<(usize, Vec<u32>, bool, String)> = None;
@@ -4114,7 +4114,7 @@ fn pick_version_tag(tags: &str) -> Option<String> {
     best.map(|(_, _, _, tag)| tag)
 }
 
-/// `true`, wenn `candidate` den bisherigen Kandidaten schlaegt.
+/// `true` when `candidate` beats the previous candidate.
 fn better_tag(
     candidate: &(usize, Vec<u32>, bool, String),
     current: &(usize, Vec<u32>, bool, String),
@@ -4138,11 +4138,11 @@ fn is_prerelease(tag: &str) -> bool {
         .any(|marker| lower.contains(marker))
 }
 
-/// Erkennt die Lizenz an den Lizenzdateien im Projektwurzelverzeichnis.
+/// Detects the license from the license files in the project root.
 ///
-/// Viele Projekte deklarieren ihre Lizenz nur in `LICENSE`/`COPYING` und nicht
-/// in einem Manifest. Mehrere Treffer (duale Lizenz) werden in fester
-/// Reihenfolge mit ` OR ` verbunden.
+/// Many projects declare their license only in `LICENSE`/`COPYING` and not
+/// in a manifest. Multiple hits (dual license) are joined in a fixed
+/// order with ` OR `.
 fn license_from_files(src: &Path) -> Option<String> {
     let Ok(entries) = fs::read_dir(src) else {
         return None;
@@ -4344,8 +4344,8 @@ fn nfpm_metadata(src: &Path) -> Option<(Option<String>, Option<String>, Option<S
     None
 }
 
-/// Nur http(s)-Adressen sind erlaubt. Ein Wert wie `--upload-pack=...` waere
-/// sonst eine Git-Option statt einer Adresse.
+/// Only http(s) addresses are allowed. A value like `--upload-pack=...`
+/// would otherwise be a Git option instead of an address.
 pub fn is_supported_url(url: &str) -> bool {
     let url = url.trim();
     url.strip_prefix("https://")
@@ -4354,9 +4354,9 @@ pub fn is_supported_url(url: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Ein Git-Ref wird als Argument an `git` gegeben, nie durch eine Shell.
-/// Erlaubt sind Tags, Branches und Commit-Hashes; `..` und ein fuehrendes
-/// `-` wuerden als Bereich bzw. Option interpretiert und sind gesperrt.
+/// A Git ref is passed to `git` as an argument, never through a shell.
+/// Tags, branches and commit hashes are allowed; `..` and a leading `-`
+/// would be interpreted as a range or option and are blocked.
 pub fn is_valid_git_ref(reference: &str) -> bool {
     let reference = reference.trim();
     !reference.is_empty()
@@ -4373,8 +4373,8 @@ fn http_url(value: Option<String>) -> Option<String> {
     value.filter(|url| is_supported_url(url))
 }
 
-/// Paketname aus `debian/control` (`Source:` zuerst, dann `Package:`).
-/// Name und Version aus der ersten `.spec` im Projektwurzelverzeichnis.
+/// Package name from `debian/control` (`Source:` first, then `Package:`).
+/// Name and version from the first `.spec` in the project root.
 fn spec_identity(src: &Path) -> Option<(String, String)> {
     let entries = fs::read_dir(src).ok()?;
     let mut specs: Vec<std::path::PathBuf> = entries
@@ -4407,7 +4407,7 @@ fn debian_package_name(text: &str) -> Option<String> {
     re.captures(text).map(|caps| caps[1].to_string())
 }
 
-/// Version aus der ersten Zeile von `debian/changelog`.
+/// Version from the first line of `debian/changelog`.
 fn debian_changelog_version(text: &str) -> Option<String> {
     let first = text.lines().next()?;
     let re = Regex::new(r"^\S+\s+\(([^)]+)\)").ok()?;
@@ -4415,8 +4415,8 @@ fn debian_changelog_version(text: &str) -> Option<String> {
 }
 
 fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
-    // Bringt das Projekt eine eigene Debian-Paketierung mit, sind deren Angaben
-    // verbindlich - so heisst das Paket wie beim Distributions-Paketbauer.
+    // If the project ships its own Debian packaging, its data is binding -
+    // the package is then named like the distribution package builder would.
     let debian_name = if src.as_os_str().is_empty() {
         None
     } else {
@@ -4464,8 +4464,8 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
             .ok()
             .and_then(|text| debian_changelog_version(&text));
         let from_spec = spec.as_ref().map(|(_, version)| version.clone());
-        // Eine eigene Debian-/RPM-Rezeptur bringt ihre Version selbst mit;
-        // dpkg-buildpackage bzw. rpmbuild verwenden genau diese Angabe.
+        // An own Debian/RPM recipe ships its own version;
+        // dpkg-buildpackage resp. rpmbuild use exactly this value.
         project_versioned = from_debian.is_some() || from_spec.is_some();
         from_debian
             .or(from_spec)
@@ -4572,7 +4572,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
     }
 }
 
-/// Paketinstallationsschritt mit dem echten Projektnamen.
+/// Package installation step with the real project name.
 fn project_install_step(
     system: &BuildSystem,
     name: &str,
@@ -4604,9 +4604,9 @@ done
         BuildSystem::CMake => {
             r#"cmake --build build -j"$(g2p_jobs)"
 if [ -f build/cmake_install.cmake ]; then DESTDIR="$pkgdir" cmake --install build; fi
-# Entscheidend ist, ob die Install-Regeln ueberhaupt Dateien abgelegt haben.
-# Eine Bibliothek installiert Header und .a/.so, aber kein ausfuehrbares
-# Programm; ein Fallback wuerde nur Beispiele/Tests als "Programm" einstufen.
+# What matters is whether the install rules stored any files at all.
+# A library installs headers and .a/.so, but no executable program;
+# a fallback would only classify examples/tests as a "program".
 if [ -z "$(find "$pkgdir/usr" -type f -print -quit 2>/dev/null)" ]; then
   echo '[pkg] no install rules - staging built binaries' >&2
   find build -maxdepth 4 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.a|*.o) exit 0;; *.so|*.so.*) install -Dm755 "$1" "$2/$(basename "$1")"; exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null || exit 0; install -Dm755 "$1" "$3/$(basename "$1")"' _ {} "$pkgdir/usr/lib" "$pkgdir/usr/bin" \;
@@ -4627,8 +4627,8 @@ fi"#
         BuildSystem::Python => {
             let mut step = r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
 # __GIT2PKG_VENDOR__
-# Debian/Ubuntu: pip --prefix=/usr legt unter usr/local ab. Das ist weder auf
-# sys.path noch im Paketlayout; in die Distributionspfade verschieben.
+# Debian/Ubuntu: pip --prefix=/usr installs under usr/local. That is neither
+# on sys.path nor in the package layout; move it to the distribution paths.
 if [ -d "$pkgdir/usr/local" ]; then
   if command -v dpkg >/dev/null 2>&1; then
     python_target="$pkgdir/usr/lib/python3/dist-packages"
@@ -4659,8 +4659,8 @@ if [ -d "$pkgdir/usr/local" ]; then
   fi
   find "$pkgdir/usr/local" -depth -type d -empty -delete 2>/dev/null || true
 fi
-# pip schreibt den Shebang des Build-Python hinein (z. B. /usr/sbin/python3).
-# Der Paketpfad ist /usr/bin/python3; fuer beide Familien ist env portabel.
+# pip writes the shebang of the build Python into it (e.g. /usr/sbin/python3).
+# The package path is /usr/bin/python3; env is portable for both families.
 find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
 touch /work/g2p_python"#
                 .to_string();
@@ -4676,8 +4676,8 @@ touch /work/g2p_python"#
         BuildSystem::Qmake => "make INSTALL_ROOT=\"$pkgdir\" install".to_string(),
         BuildSystem::Unknown => "true".to_string(),
     };
-    // Hat das Projekt-Skript bereits in das Staging installiert, entfaellt nur
-    // der Install-Aufruf selbst - Aufraeumen und Strippen laufen weiter.
+    // If the project script already installed into the staging, only the install
+    // call itself is omitted - cleanup and stripping continue.
     let step = if repo_script {
         format!(
             "if [ -f /work/.g2p_repo_staged ]; then echo '[pkg] install step skipped - the project build script staged the files'; else {}; fi",
@@ -4694,10 +4694,10 @@ touch /work/g2p_python"#
     )
 }
 
-/// Anwendungspakete sollen keine Entwicklungsdateien ausliefern. Header,
-/// statische Bibliotheken und pkg-config-Dateien stammen bei solchen Projekten
-/// fast immer aus mitgebauten Fremdbibliotheken (z. B. einem eingebetteten
-/// Test-Framework) und gehoeren in ein separates -dev-Paket.
+/// Application packages should not ship development files. Headers, static
+/// libraries and pkg-config files in such projects almost always come from
+/// co-built third-party libraries (e.g. an embedded test framework) and
+/// belong in a separate -dev package.
 fn dev_artifacts_cleanup_step() -> &'static str {
     r#"if [ -n "$(find "$pkgdir/usr/bin" -maxdepth 1 -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
   rm -rf "$pkgdir/usr/include"
@@ -4746,13 +4746,13 @@ fn binary_build_step_with_flags(system: &BuildSystem, flags: &[String]) -> Strin
     binary_build_step(system).to_string()
 }
 
-/// Logtexte niemals als nackte Shell-Zeilen einbetten: Klammern wie in
-/// `== Setup (pacman) ==` würden von `sh` als Syntaxfehler interpretiert.
+/// Never embed log texts as bare shell lines: parentheses like in
+/// `== Setup (pacman) ==` would be interpreted by `sh` as a syntax error.
 fn echo_line(text: &str) -> String {
     format!("echo '{}'", text.replace('\'', "'\\''"))
 }
 
-/// Paketnamen aus Suchergebnissen bereinigen: `foo (bar)` -> `foo`.
+/// Clean package names from search results: `foo (bar)` -> `foo`.
 fn sanitize_package(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.starts_with('-') {
@@ -4786,13 +4786,13 @@ fn build_script(config: &BuildConfig, system: &BuildSystem, extra: &[String]) ->
     )
 }
 
-/// Build-Schritt unter Berücksichtigung der ausgewählten Strategie.
+/// Build step considering the selected strategy.
 ///
-/// Generisches Nachinstallieren von Desktop-Dateien und deren Icons.
-/// Wirkt für jedes Build-System und jede Distribution - ohne Projektname.
+/// Generic post-install of desktop files and their icons.
+/// Works for every build system and every distribution - without a project name.
 const ASSET_STAGING_SCRIPT: &str = r#"
-# Verzeichnisse entstehen erst beim Ablegen echter Dateien - leere
-# applications/- oder hicolor/-Ordner gehoeren nicht in ein Paket.
+# Directories only appear when real files are stored - empty
+# applications/ or hicolor/ folders do not belong in a package.
 find_repo_assets() {
   find . -maxdepth 4 -type f \
     \( -iname '*.svg' -o -iname '*.png' -o -iname '*.ico' -o -iname '*.xpm' \
@@ -4832,12 +4832,12 @@ png_dimensions() {
   fi
   printf '%s' "$size"
 }
-# Legt eine Metainfo-/MIME-Datei ab. Eine `.in`-Vorlage wird ohne Endung
-# installiert; bekannte Platzhalter werden ersetzt, unbekannte sichtbar gemeldet.
+# Stores a metainfo/MIME file. A `.in` template is installed without the
+# suffix; known placeholders are replaced, unknown ones are reported visibly.
 install_asset_file() {
   local source="$1" target="$2" content unresolved placeholder
   if grep -m1 -qE '@[A-Z0-9_]+@' "$source" 2>/dev/null; then
-    # Der Marker `x` erhaelt abschliessende Zeilenumbrueche der Vorlage.
+    # The marker `x` preserves trailing newlines of the template.
     content=$(cat "$source"; printf x)
     content=${content%x}
     content=${content//@VERSION@/$PKG_VERSION}
@@ -4914,9 +4914,9 @@ install_icons() {
         install -Dm644 "$best" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$expected.svg" 2>/dev/null || true
         ;;
       png)
-        # Die gemessene Groesse bestimmt den Ordner. Ein 1024er-Bild als
-        # 128x128 abzulegen waere eine falsche Angabe; lieber gar kein
-        # hicolor-Eintrag als ein falsch bezeichneter.
+        # The measured size determines the folder. Storing a 1024 image as
+        # 128x128 would be a false statement; better no hicolor entry at all
+        # than a mislabeled one.
         dims=$(png_dimensions "$best")
         case "$dims" in
           [0-9]*x[0-9]*)
@@ -4960,8 +4960,8 @@ while IFS= read -r -d '' desktop; do
   [ -z "$icon" ] && icon="$name"
   install_icons "$icon" "$name"
 done < <(find_repo_assets | while IFS= read -r -d '' f; do case "$f" in *.desktop|*.desktop.in) printf '%s\0' "$f" ;; esac; done)
-# AppStream-Metainfo und MIME-Definitionen gehoeren in eigene Verzeichnisse.
-# Die Namen stammen aus dem Projekt; `.in`-Vorlagen verlieren die Endung.
+# AppStream metainfo and MIME definitions belong in their own directories.
+# The names come from the project; `.in` templates lose the suffix.
 while IFS= read -r -d '' meta; do
   base=$(basename "$meta")
   case "$base" in
@@ -4978,9 +4978,9 @@ while IFS= read -r -d '' meta; do
   mkdir -p "$pkgdir/$dir"
   install_asset_file "$meta" "$target"
 done < <(find_repo_assets | while IFS= read -r -d '' f; do case "$f" in *.metainfo.xml|*.metainfo.xml.in|*.appdata.xml|*.appdata.xml.in|*.mime.xml|*.mime.xml.in) printf '%s\0' "$f" ;; esac; done)
-# Kein Desktop-Eintrag erfinden: CLI-Werkzeuge haben in nativen Paketen
-# keinen, und ein geratener `Exec=`-Name hat schon Pakete als "ungueltig"
-# abgelehnt. Es wird nur gestagt, was das Projekt selbst mitbringt.
+# Do not invent a desktop entry: CLI tools have none in native packages,
+# and a guessed `Exec=` name has already rejected packages as "invalid".
+# Only what the project itself ships is staged.
 mkdir -p "$pkgdir/usr/share/doc/$PKG_NAME" "$pkgdir/usr/share/licenses/$PKG_NAME"
 for f in LICENSE LICENSE-* LICENSE.* NOTICE NOTICE-* README README.* THIRD-PARTY*; do
   [ -f "$f" ] || continue
@@ -4996,9 +4996,9 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\\''"))
 }
 
-/// Stagt Manpages und standardisierte `packaging/`-Verzeichnisse. Bewusst
-/// konservativ: keine geratenen Helfer, keine Maintainer-Skripte. udev,
-/// sysusers und modules-load greifen beim naechsten Boot.
+/// Stages man pages and standardized `packaging/` directories. Deliberately
+/// conservative: no guessed helpers, no maintainer scripts. udev, sysusers
+/// and modules-load take effect on the next boot.
 fn system_files_step(family: &DistroFamily) -> String {
     let (udev, systemd, modprobe, modules_load) = match family {
         DistroFamily::Debian => (
@@ -5015,7 +5015,7 @@ fn system_files_step(family: &DistroFamily) -> String {
         ),
     };
     format!(
-        r#"# Manpages und standardisierte packaging/-Verzeichnisse.
+        r#"# Manpages and standardized packaging/ directories.
 for page in /work/src/man/man[1-9]/*.[1-9]; do
   [ -f "$page" ] || continue
   section=$(basename "$(dirname "$page")")
@@ -5107,7 +5107,7 @@ fn build_step_text_with_flags(
     repo_script: Option<&str>,
     flags: &[String],
 ) -> String {
-    // Direkter Fallback ignoriert Repo-Skripte und Generator-Sonderwege.
+    // Direct fallback ignores repo scripts and generator special cases.
     if strategy == BuildStrategy::DirectStagingFallback {
         if *system == BuildSystem::CMake {
             return format!(
@@ -5125,16 +5125,16 @@ fn build_step_text_with_flags(
     if let Some(script) = repo_script {
         return format!(
             r#"script="./{name}"
-# Kein Probe-Lauf: `bash "$script" --help` kann bei einem Bau-Skript bereits
-# den Build starten. Das Skript wird so ausgefuehrt, wie das Projekt es
-# dokumentiert - ohne Argumente.
-# Das Skript soll in unser Staging installieren, nicht ins Container-System.
+# No probe run: `bash "$script" --help` can already start the build for a
+# build script. The script is executed as the project documents it -
+# without arguments.
+# The script should install into our staging, not into the container system.
 rm -f /work/.g2p_repo_staged
 export DESTDIR=/work/out
 export PREFIX=/usr
 export CMAKE_INSTALL_PREFIX=/usr
 bash "$script"
-# Hat das Skript einen Installationsbaum erzeugt, ist dieser der Paketinhalt.
+# If the script produced an install tree, that tree is the package content.
 for base in $(find . -maxdepth 4 -type d \( -name destdir -o -name staging -o -name install \) -not -path '*/CMakeFiles/*' 2>/dev/null | sort); do
   if [ -d "$base/usr" ]; then
     echo "[build] adopting install tree $base/usr" >&2
@@ -5233,11 +5233,11 @@ fn build_script_full(
         "set -e".to_string(),
         "set -o pipefail".to_string(),
         "trap 'chown -R $(stat -c '%u:%g' /work 2>/dev/null || echo 0:0) /work 2>/dev/null || true' EXIT".to_string(),
-        // Ohne eigenen Signal-Trap beendet ein `docker stop` (SIGTERM) die Shell,
-        // ohne den EXIT-Trap auszufuehren - die Dateien bleiben dann root.
+        // Without its own signal trap, a `docker stop` (SIGTERM) ends the shell
+        // without running the EXIT trap - the files then stay root-owned.
         "trap 'exit 143' TERM INT".to_string(),
-        // Zeigt bei jedem Abbruch die Stelle im Skript - ohne diese Zeile
-        // bleibt im Log nur ein Exit-Code ohne Kontext.
+        // Shows the position in the script on every abort - without this line only
+        // an exit code without context remains in the log.
         "trap 'code=$?; echo \"[err] line $LINENO: $BASH_COMMAND (exit $code)\" >&2' ERR"
             .to_string(),
         "export CMAKE_POLICY_VERSION_MINIMUM=3.5".to_string(),
@@ -5252,12 +5252,12 @@ fn build_script_full(
             Some(jobs) => format!("export GIT2PKG_JOBS={}", jobs),
             None => "export GIT2PKG_JOBS=".to_string(),
         },
-        // Parallelitaet an den Speicher binden: viele C++-Uebersetzungen
-        // brauchen je 1-2 GB. Auf einem 8-GB-Rechner fuehren 16 Auftraege
-        // zum OOM-Kill, der wie ein Compilerfehler aussieht.
-        // Entfernt CMake-Paketkonfigurationen, die auf plattformfremde Dateien
-        // zeigen (etwa Windows-`.lib` aus einem Superbuild). Sie bringen CMake
-        // zum Abbruch, obwohl die Bibliothek vorhanden ist.
+        // Bind parallelism to memory: many C++ compilations need 1-2 GB each. On an
+        // 8 GB machine 16 jobs lead to the OOM kill, which looks like a compiler
+        // error.
+        // Removes CMake package configs that point to platform-foreign files (e.g.
+        // Windows `.lib` from a superbuild). They make CMake abort although the
+        // library is present.
         r#"g2p_prune_cmake_configs() {
           local base dir pkg file bad
           for base in "$@"; do
@@ -5294,8 +5294,8 @@ fn build_script_full(
         }"#
         .to_string(),
     ];
-    // Ein vorgebautes Builder-Image bringt die Toolchain schon mit; dann
-    // entfaellt die Paketinstallation zu Beginn jedes Builds.
+    // A prebuilt builder image already ships the toolchain; then the package
+    // installation at the start of every build is omitted.
     if choose_build_image(config, &target.base_image) != target.base_image {
         lines.push(echo_line(
             "[build] prebuilt builder image - toolchain already installed",
@@ -5303,9 +5303,9 @@ fn build_script_full(
     } else {
         lines.push(base_dependencies(&target.family, system));
     }
-    // Upstream-Bootstrap-Projekte (`x.py`, z. B. der Rust-Compiler) laden ihre
-    // Stage0-Toolchain und LLVM selbst herunter. Die Dateien werden erst zur
-    // Laufzeit geprueft, damit normale Cargo-Projekte nichts extra installieren.
+    // Upstream bootstrap projects (`x.py`, e.g. the Rust compiler) download their
+    // stage0 toolchain and LLVM themselves. The files are checked only at runtime
+    // so that normal Cargo projects install nothing extra.
     let bootstrap_cmd =
         install_packages_command(&target.family, &bootstrap_packages(&target.family));
     if !bootstrap_cmd.is_empty() {
@@ -5314,7 +5314,7 @@ fn build_script_full(
             bootstrap_cmd
         ));
     }
-    // Erst nach der Installation von git wirksam.
+    // Only takes effect after git is installed.
     lines.push("git config --global --add safe.directory '*' 2>/dev/null || true".to_string());
     if config.cmake_compat {
         lines.push("export CMAKE_SUPPRESS_DEVELOPER_ERRORS=ON".to_string());
@@ -5351,8 +5351,8 @@ fn build_script_full(
     let extra_cmd = install_packages_command(&target.family, &extra);
     if !extra_cmd.is_empty() {
         lines.push(echo_line(&texts.log_extra(&extra.join(" "))));
-        // Vorgemerkte Pakete können inzwischen umbenannt sein. Ein Fehlschlag
-        // darf den Build nicht verhindern: der Resolver findet sonst nichts.
+        // Pre-declared packages may have been renamed meanwhile. A failure must not
+        // prevent the build: otherwise the resolver finds nothing.
         lines.push(format!(
             "if ! ( {} ); then echo '[pkg] some extra packages could not be installed - continuing' >&2; fi",
             extra_cmd
@@ -5365,8 +5365,8 @@ fn build_script_full(
         lines.extend(newer_gxx_step(&target.family));
     }
 
-    // Strategie-Wiederholungen laufen im selben Container: Reste des vorherigen
-    // Versuchs (Paket, Marker, altes Artefakt) duerfen nicht mitwandern.
+    // Strategy retries run in the same container: leftovers of the previous
+    // attempt (package, marker, old artifact) must not travel along.
     lines.push("rm -rf /work/out /work/deb /work/pkg /work/dist".to_string());
     lines.push("rm -f /work/g2p_python /work/g2p_optional_deps".to_string());
     lines.push("mkdir -p /work/out /work/dist".to_string());
@@ -5432,7 +5432,7 @@ fn build_script_full(
         }
     }
 
-    // Erfolg nur melden, wenn wirklich ein Artefakt im Zielordner liegt.
+    // Report success only when an artifact really lies in the target folder.
     let artifact_glob = match &config.target {
         TargetFormat::NativePackage => {
             "artifact=\"\"; for candidate in /work/dist/*.pkg.tar.zst /work/dist/*.deb /work/dist/*.rpm; do [ -f \"$candidate\" ] && artifact=\"$candidate\" && break; done"
@@ -5445,8 +5445,8 @@ fn build_script_full(
     lines.push(
         "if [ -z \"$artifact\" ]; then echo '__GIT2PKG_NO_ARTIFACT__' >&2; exit 1; fi".to_string(),
     );
-    // Ein bloß vorhandenes Paket ist kein Erfolg: nach einem CMake-/Compiler-
-    // Fehler darf kein leeres Artefakt den OK-Marker ausloesen.
+    // A merely present package is no success: after a CMake/compiler error no
+    // empty artifact may trigger the OK marker.
     lines.push(
         r#"case "$artifact" in
   *.pkg.tar.zst|*.tar.zst)
@@ -5470,28 +5470,28 @@ fn build_script_full(
 esac"#
             .to_string(),
     );
-    // Root-eigene Bauordner muessen im Container entfernt werden; /work/dist
-    // bleibt bis zum Kopieren der Artefakte durch den Host erhalten.
+    // Root-owned build folders must be removed inside the container; /work/dist
+    // stays until the host copied the artifacts.
     lines.push(
         "rm -rf /work/cargo-target /work/cargo-home /work/ccache /work/build /work/deps-build /work/out /work/pkg 2>/dev/null || true"
             .to_string(),
     );
-    // Der Host muss den gemounteten Ordner danach restlos loeschen koennen.
+    // The host must be able to delete the mounted folder completely afterwards.
     lines.push("chown -R --reference=/work /work 2>/dev/null || true".to_string());
     lines.push("chmod -R u+rwX /work 2>/dev/null || true".to_string());
     lines.push(format!("echo '{}'", OK_MARKER));
     lines.join("\n")
 }
 
-/// Stabiler Cache-Key aus der Repository-URL (FNV-1a), damit ein erneuter
-/// Build desselben Repos den vorhandenen Quellcode wiederfindet.
-/// Verzeichnis der wiederverwendbaren Abhaengigkeitsbauten.
+/// Stable cache key from the repository URL (FNV-1a) so that a repeated
+/// build of the same repo finds the existing source code again.
+/// Directory of reusable dependency builds.
 fn deps_cache_root() -> PathBuf {
     git2pkg_cache_root().join("deps")
 }
 
-/// Schluessel eines Abhaengigkeitsbaus: Projektstand, Zielfamilie und Image.
-/// Aendert sich einer davon, ist der Eintrag ungueltig.
+/// Key of a dependency build: project state, target family and image.
+/// If one of them changes, the entry is invalid.
 fn deps_cache_key(url: &str, commit: &str, family: &str, image: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for part in [url, commit, family, image] {
@@ -5505,7 +5505,7 @@ fn deps_cache_key(url: &str, commit: &str, family: &str, image: &str) -> String 
     format!("{:016x}", hash)
 }
 
-/// Commit des geklonten Projekts (leer, wenn nicht ermittelbar).
+/// Commit of the cloned project (empty when not determinable).
 fn workspace_commit(src: &Path) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
@@ -5517,8 +5517,8 @@ fn workspace_commit(src: &Path) -> Option<String> {
     (output.status.success() && !text.is_empty()).then_some(text)
 }
 
-/// Kopiert einen Baum mit erhaltenen Rechten und Zeitstempeln (schnell, weil
-/// `cp -a` verwendet wird - Abhaengigkeitsbaeume haben zehntausende Dateien).
+/// Copies a tree with preserved permissions and timestamps (fast because
+/// `cp -a` is used - dependency trees have tens of thousands of files).
 fn copy_tree_fast(from: &Path, to: &Path) -> bool {
     if let Some(parent) = to.parent() {
         let _ = fs::create_dir_all(parent);
@@ -5532,7 +5532,7 @@ fn copy_tree_fast(from: &Path, to: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Behaelt nur die juengsten Eintraege des Abhaengigkeits-Caches.
+/// Keeps only the youngest entries of the dependency cache.
 fn prune_deps_cache(max_entries: usize) -> usize {
     let root = deps_cache_root();
     let Ok(entries) = fs::read_dir(&root) else {
@@ -5556,7 +5556,7 @@ fn prune_deps_cache(max_entries: usize) -> usize {
     removed
 }
 
-/// Legt den Abhaengigkeitsbau im Cache ab, sobald der Lauf endet.
+/// Stores the dependency build in the cache when the run ends.
 struct DepsCacheGuard {
     key: Option<String>,
     work: PathBuf,
@@ -5600,11 +5600,11 @@ impl Drop for DepsCacheGuard {
     }
 }
 
-/// Stellt einen frueheren Abhaengigkeitsbau wieder her, wenn er zum Projektstand
-/// passt. Der Container sieht immer denselben Pfad `/work/deps-build`, deshalb
-/// bleiben die absoluten Pfade in den CMake-Dateien gueltig.
+/// Restores an earlier dependency build when it matches the project state.
+/// The container always sees the same path `/work/deps-build`, so the absolute
+/// paths in the CMake files stay valid.
 fn restore_deps_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bool {
-    // Nur Projekte mit eigenem Superbuild haben etwas zu holen.
+    // Only projects with their own superbuild have something to fetch.
     let has_deps = ["deps", "third_party"]
         .iter()
         .any(|name| work.join("src").join(name).join("CMakeLists.txt").is_file());
@@ -5638,20 +5638,20 @@ fn source_cache_key(url: &str) -> String {
     format!("{:016x}", hash)
 }
 
-/// Prüft im erhaltenen Quellcode-Cache, ob lokale deps/ vorhanden sind.
-/// Die GUI nutzt das, um Stufe 2 bei Bedarf zu überspringen.
+/// Checks the kept source code cache for local deps/.
+/// The GUI uses this to skip stage 2 when needed.
 pub fn cached_repo_has_local_dependencies(url: &str) -> bool {
     let src = repo_cache_root().join(repo_cache_dir_name(url));
     has_local_dependencies(&src)
 }
 
-/// Ein vorhandener Workspace ist nur gültig, wenn sein Quellbaum noch existiert.
+/// An existing workspace is only valid when its source tree still exists.
 fn reusable_workspace(path: Option<&Path>) -> Option<PathBuf> {
     path.filter(|path| path.join("src").is_dir())
         .map(Path::to_path_buf)
 }
 
-/// Eindeutiges, vom Repo-Cache getrenntes Arbeitsverzeichnis pro Build.
+/// Unique working directory per build, separate from the repo cache.
 fn temp_workdir(_url: &str) -> Result<PathBuf, String> {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -5675,8 +5675,8 @@ fn install_command(config: &BuildConfig, artifacts: &[PathBuf]) -> String {
     let target = resolved_target_info(config);
     match (&config.target, &target.family) {
         (TargetFormat::StandaloneBinary, _) => format!("install -m755 {} ~/.local/bin/", file),
-        // Nicht-interaktiv: der Befehl laeuft auch unter pkexec, wo es kein
-        // Terminal gibt, das eine Rueckfrage beantworten koennte.
+        // Non-interactive: the command also runs under pkexec, where there is no
+        // terminal that could answer a prompt.
         (_, DistroFamily::Arch) | (_, DistroFamily::Unknown) => {
             format!("sudo pacman -U --noconfirm {}", file)
         }
@@ -5720,8 +5720,8 @@ fn package_result(
                         continue;
                     }
                     let mut final_name = name.to_string_lossy().into_owned();
-                    // Nur der generische Fallback-Name unseres eigenen
-                    // Go-Builds wird durch den Projektnamen ersetzt.
+                    // Only the generic fallback name of our own Go build is replaced by the
+                    // project name.
                     if config.target == TargetFormat::StandaloneBinary && final_name == "app" {
                         final_name = identity.name.clone();
                     }
@@ -5740,7 +5740,7 @@ fn package_result(
     let recipe = fs::read_to_string(work.join("build.sh"))
         .unwrap_or_else(|_| "build.sh in cache".to_string());
     let cmd = install_command(config, &artifacts);
-    // Log und Rezept bleiben intern im Cache; der Ausgabeordner enthält nur Artefakte.
+    // Log and recipe stay internal in the cache; the output folder contains only artifacts.
     let _ = fs::write(work.join("BUILD_LOG.txt"), output);
 
     Ok(BuildOutcome {
@@ -5755,7 +5755,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lange_ausgaben_werden_fuer_fehler_gekuerzt() {
+    fn long_output_is_shortened_for_errors() {
         let text = (0..200)
             .map(|index| format!("line {}", index))
             .collect::<Vec<_>>()
@@ -5801,15 +5801,15 @@ mod tests {
     }
 
     #[test]
-    fn ziel_image_bestimmt_die_paketfamilie() {
-        // Host Arch, aber ein Ubuntu-Release gewaehlt: apt und .deb, nicht pacman.
+    fn target_image_determines_package_family() {
+        // Host Arch, but an Ubuntu release chosen: apt and .deb, not pacman.
         let mut build = config(DistroFamily::Arch, TargetFormat::NativePackage);
         build.target_image = Some("ubuntu:24.04".to_string());
         let info = resolved_target_info(&build);
         assert_eq!(info.family, DistroFamily::Debian);
         assert_eq!(info.base_image, "ubuntu:24.04");
 
-        // Eigenes Image ohne bekannten Namen: gewaehlte Familie bleibt.
+        // Own image without a known name: the chosen family stays.
         let mut build = config(DistroFamily::Arch, TargetFormat::NativePackage);
         build.target_image = Some("registry.example.invalid/app-builder:7".to_string());
         let info = resolved_target_info(&build);
@@ -5818,20 +5818,20 @@ mod tests {
     }
 
     #[test]
-    fn install_schritt_entfaellt_nach_projekt_skript_aber_strip_bleibt() {
+    fn install_step_omitted_after_project_script_but_strip_remains() {
         let step = project_install_step(&BuildSystem::CMake, "example-app", true, &[]);
         assert!(step.contains("/work/.g2p_repo_staged"), "{step}");
         assert!(step.contains("install step skipped"), "{step}");
-        // Aufraeumen und Strippen laufen weiterhin.
+        // Cleanup and stripping continue.
         assert!(step.contains("strip --strip-unneeded"), "{step}");
         assert!(step.contains("usr/include"), "{step}");
     }
 
     #[test]
-    fn stub_archiv_ist_leer_und_keine_shared_library() {
+    fn stub_archive_is_empty_and_not_a_shared_library() {
         let ar = std::process::Command::new("ar").arg("--version").output();
         if ar.is_err() {
-            return; // Host ohne binutils: der Container hat ar, der Test nicht.
+            return; // Host without binutils: the container has ar, the test does not.
         }
         let root = std::env::temp_dir().join(format!("g2p-stub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -5852,13 +5852,13 @@ mod tests {
             .expect("ar");
         assert!(listing.status.success());
         assert!(String::from_utf8_lossy(&listing.stdout).trim().is_empty());
-        // Der Stub darf niemals als Shared Library entstehen.
+        // The stub must never become a shared library.
         assert!(!root.join("libexample.so").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn git_bekommt_eine_feste_locale() {
+    fn git_gets_a_fixed_locale() {
         use std::ffi::OsStr;
         let args: Vec<String> = Vec::new();
         let git = command_for("git", &args);
@@ -5870,7 +5870,7 @@ mod tests {
     }
 
     #[test]
-    fn paketname_kommt_aus_dem_python_projekt() {
+    fn package_name_comes_from_python_project() {
         let root = std::env::temp_dir().join(format!("g2p-py-name-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -5890,7 +5890,7 @@ mod tests {
     }
 
     #[test]
-    fn systemdateien_pfade_sind_familienabhaengig() {
+    fn system_file_paths_depend_on_family() {
         let arch = system_files_step(&DistroFamily::Arch);
         assert!(arch.contains("/usr/lib/udev/rules.d"), "{arch}");
         assert!(arch.contains("/usr/lib/modprobe.d"), "{arch}");
@@ -5904,7 +5904,7 @@ mod tests {
     }
 
     #[test]
-    fn systemdateien_werden_aus_standardverzeichnissen_gestagt() {
+    fn system_files_are_staged_from_standard_directories() {
         let root = std::env::temp_dir().join(format!("g2p-sysfiles-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let src = root.join("src");
@@ -5986,7 +5986,7 @@ mod tests {
     }
 
     #[test]
-    fn python_shebang_wird_nur_in_echten_skripten_ersetzt() {
+    fn python_shebang_replaced_only_in_real_scripts() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("g2p-py-shebang-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -6021,10 +6021,7 @@ mod tests {
             .map(|status| status.success())
             .unwrap_or(false);
         let _ = std::fs::remove_file(&syntax);
-        assert!(
-            ok,
-            "Python-Installationsschritt ist kein gueltiges Bash: {step}"
-        );
+        assert!(ok, "Python install step is not valid Bash: {step}");
         let rewrite = step
             .lines()
             .find(|line| line.contains("first=$(head -n1"))
@@ -6051,7 +6048,7 @@ mod tests {
     }
 
     #[test]
-    fn script_bereinigt_paketnamen_mit_klammern() {
+    fn script_cleans_package_names_with_parentheses() {
         let script = build_script(
             &config(DistroFamily::Arch, TargetFormat::StandaloneBinary),
             &BuildSystem::CMake,
@@ -6062,7 +6059,7 @@ mod tests {
     }
 
     #[test]
-    fn script_startet_mit_bash_shebang() {
+    fn script_starts_with_bash_shebang() {
         let script = build_script(
             &config(DistroFamily::Arch, TargetFormat::NativePackage),
             &BuildSystem::Cargo,
@@ -6070,13 +6067,13 @@ mod tests {
         );
         assert!(script.starts_with("#!/usr/bin/env bash\n"));
         assert!(!script.contains("#!/bin/sh"));
-        // Logzeilen müssen als echo-Befehle eingebettet sein, nicht als nackter Text.
+        // Log lines must be embedded as echo commands, not as bare text.
         assert!(script.contains("echo '== git2pkg: Setup (pacman) =='"));
         assert!(script.lines().all(|line| !line.starts_with("==")));
     }
 
     #[test]
-    fn desktop_dateien_und_icons_werden_generisch_gestaget() {
+    fn desktop_files_and_icons_are_staged_generically() {
         let identity = ProjectIdentity {
             name: "repo".to_string(),
             version: "1.0.0".to_string(),
@@ -6110,7 +6107,7 @@ mod tests {
     }
 
     #[test]
-    fn unterprojekt_diagnose_liest_cache_und_fehlerlog() {
+    fn subproject_diagnosis_reads_cache_and_error_log() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-subproject-{}-{}",
             std::process::id(),
@@ -6147,7 +6144,7 @@ mod tests {
     }
 
     #[test]
-    fn git_refs_werden_validiert() {
+    fn git_refs_are_validated() {
         for valid in [
             "v1.2.3",
             "main",
@@ -6171,7 +6168,7 @@ mod tests {
     }
 
     #[test]
-    fn linkername_behaelt_die_schreibweise_der_bibliothek() {
+    fn linker_name_keeps_library_spelling() {
         assert_eq!(
             linker_library_file("OSMesa").as_deref(),
             Some("libOSMesa.so")
@@ -6190,7 +6187,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_version_zaehlt_commits_seit_dem_tag() {
+    fn snapshot_version_counts_commits_since_tag() {
         assert_eq!(
             snapshot_suffix("v1.2.3-1249-gabc1234").as_deref(),
             Some(".r1249.gabc1234")
@@ -6233,7 +6230,7 @@ mod tests {
     }
 
     #[test]
-    fn eigene_debian_rezeptur_behaelt_ihre_version() {
+    fn own_debian_recipe_keeps_its_version() {
         let dir = std::env::temp_dir().join(format!(
             "git2pkg-debian-version-{}-{}",
             std::process::id(),
@@ -6278,7 +6275,7 @@ mod tests {
     }
 
     #[test]
-    fn version_wird_fuer_alle_paketformate_saniert() {
+    fn version_is_sanitized_for_all_package_formats() {
         let cases = [
             ("v1.2.3", "1.2.3"),
             ("  V1.2.3  ", "1.2.3"),
@@ -6299,7 +6296,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_staging_findet_desktop_dateien_in_unterordnern() {
+    fn asset_staging_finds_desktop_files_in_subfolders() {
         let script = asset_staging_step("example-app", "1.2.3");
         assert!(script.contains("PKG_NAME='example-app'"));
         assert!(!script.contains(":-package"));
@@ -6327,11 +6324,11 @@ mod tests {
             .map(|status| status.success())
             .unwrap_or(false);
         let _ = std::fs::remove_file(&path);
-        assert!(ok, "ungueltiges Asset-Staging-Skript");
+        assert!(ok, "invalid asset staging script");
     }
 
     #[test]
-    fn bootstrap_pakete_haengen_von_der_familie_ab() {
+    fn bootstrap_packages_depend_on_family() {
         let arch = bootstrap_packages(&DistroFamily::Arch).join(" ");
         assert!(arch.contains("curl"));
         assert!(arch.contains("xz"));
@@ -6351,7 +6348,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_pakete_werden_nur_bei_x_py_installiert() {
+    fn bootstrap_packages_installed_only_for_x_py() {
         let identity = ProjectIdentity {
             name: "sample-tool".to_string(),
             version: "1.0.0".to_string(),
@@ -6372,7 +6369,7 @@ mod tests {
     }
 
     #[test]
-    fn spec_metadaten_werden_gelesen() {
+    fn spec_metadata_is_read() {
         use std::fs;
         let root = std::env::temp_dir().join(format!(
             "g2p-spec-{}-{}",
@@ -6396,7 +6393,7 @@ mod tests {
     }
 
     #[test]
-    fn debian_metadaten_werden_gelesen() {
+    fn debian_metadata_is_read() {
         assert_eq!(
             debian_package_name("Source: example-app\nPackage: example-app\n").as_deref(),
             Some("example-app")
@@ -6405,7 +6402,7 @@ mod tests {
             debian_package_name("Package: sample-tool\n").as_deref(),
             Some("sample-tool")
         );
-        assert_eq!(debian_package_name("kein control"), None);
+        assert_eq!(debian_package_name("no control"), None);
         assert_eq!(
             debian_changelog_version(
                 "example-app (1.4.2-1) unstable; urgency=medium\n\n  * test\n"
@@ -6417,7 +6414,7 @@ mod tests {
     }
 
     #[test]
-    fn lizenz_wird_aus_lizenzdateien_erkannt() {
+    fn license_detected_from_license_files() {
         use std::fs;
         let root = std::env::temp_dir().join(format!(
             "g2p-license-{}-{}",
@@ -6430,10 +6427,10 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
-        // Keine Lizenzdatei -> None
+        // No license file -> None
         assert_eq!(license_from_files(&root), None);
 
-        // Duale Lizenz: deterministisch in Dateinamen-Reihenfolge
+        // Dual license: deterministic in file-name order
         fs::write(
             root.join("LICENSE-APACHE"),
             "Apache License\nVersion 2.0, January 2004\n",
@@ -6453,7 +6450,7 @@ mod tests {
     }
 
     #[test]
-    fn spdx_erkennt_die_haeufigsten_lizenzen() {
+    fn spdx_recognizes_common_licenses() {
         assert_eq!(
             spdx_from_text("gnu general public license version 3"),
             Some("GPL-3.0-or-later")
@@ -6470,11 +6467,11 @@ mod tests {
             spdx_from_text("permission is hereby granted, free of charge"),
             Some("MIT")
         );
-        assert_eq!(spdx_from_text("voellig unbekannter text"), None);
+        assert_eq!(spdx_from_text("completely unknown text"), None);
     }
 
     #[test]
-    fn builder_image_namen_folgen_der_familie() {
+    fn builder_image_names_follow_family() {
         assert_eq!(
             builder_image_name(&DistroFamily::Arch),
             "git2pkg-builder:arch"
@@ -6495,7 +6492,7 @@ mod tests {
     }
 
     #[test]
-    fn neuer_compiler_wird_im_skript_gesetzt() {
+    fn new_compiler_is_set_in_script() {
         let identity = ProjectIdentity {
             name: "sample-tool".to_string(),
             version: "1.0.0".to_string(),
@@ -6517,7 +6514,7 @@ mod tests {
         assert!(script.contains("export CXX="));
         assert!(script.contains("apt-cache search"));
 
-        // Ein reines Rust-Projekt bekommt den Schritt nicht.
+        // A pure Rust project does not get the step.
         let plain = config(DistroFamily::Debian, TargetFormat::NativePackage);
         let rust = build_script_with(
             &plain,
@@ -6532,8 +6529,8 @@ mod tests {
     }
 
     #[test]
-    fn heil_runden_sind_konfigurierbar() {
-        // Standard ohne Umgebungsvariable
+    fn heal_rounds_are_configurable() {
+        // Default without environment variable
         std::env::remove_var("GIT2PKG_MAX_HEAL_ROUNDS");
         assert_eq!(max_heal_rounds(), 20);
         std::env::set_var("GIT2PKG_MAX_HEAL_ROUNDS", "40");
@@ -6542,13 +6539,13 @@ mod tests {
         assert_eq!(max_heal_rounds(), 1);
         std::env::set_var("GIT2PKG_MAX_HEAL_ROUNDS", "9999");
         assert_eq!(max_heal_rounds(), 200);
-        std::env::set_var("GIT2PKG_MAX_HEAL_ROUNDS", "unsinn");
+        std::env::set_var("GIT2PKG_MAX_HEAL_ROUNDS", "nonsense");
         assert_eq!(max_heal_rounds(), 20);
         std::env::remove_var("GIT2PKG_MAX_HEAL_ROUNDS");
     }
 
     #[test]
-    fn autotools_fuehrt_bootstrap_aus() {
+    fn autotools_runs_bootstrap() {
         let step = binary_build_step(&BuildSystem::Autotools);
         assert!(step.contains("[ -x ./bootstrap ]"));
         assert!(step.contains("./bootstrap || exit 1"));
@@ -6557,17 +6554,17 @@ mod tests {
     }
 
     #[test]
-    fn besitzerabfrage_kennt_alle_paketmanager() {
+    fn owner_query_knows_all_package_managers() {
         assert!(owner_command("pacman", "/usr/share/x").starts_with("pacman -Qoq"));
         assert!(owner_command("apt", "/usr/share/x").starts_with("dpkg -S"));
         assert!(owner_command("dnf", "/usr/share/x").starts_with("rpm -qf"));
         assert!(owner_command("zypper", "/usr/share/x").starts_with("rpm -qf"));
-        assert!(owner_command("unbekannt", "/usr/share/x").is_empty());
+        assert!(owner_command("unknown", "/usr/share/x").is_empty());
     }
 
     #[test]
-    fn installationspruefung_fragt_die_paketdatenbank() {
-        // Reine Kommandoerzeugung: die Funktion selbst braucht einen Container.
+    fn install_check_queries_package_database() {
+        // Pure command generation: the function itself needs a container.
         for (manager, expected) in [
             ("pacman", "pacman -Q"),
             ("apt", "dpkg -s"),
@@ -6585,28 +6582,28 @@ mod tests {
     }
 
     #[test]
-    fn arbeitsverzeichnis_wird_fuer_selinux_relabelt() {
+    fn working_directory_relabeled_for_selinux() {
         let mount = workspace_mount(std::path::Path::new("/home/user/.cache/git2pkg/builds/x"));
         assert!(mount.ends_with(":/work:z"), "{mount}");
     }
 
     #[test]
-    fn anwendungspakete_verlieren_entwicklungsdateien() {
+    fn application_packages_lose_development_files() {
         let step = project_install_step(&BuildSystem::CMake, "example-app", false, &[]);
         assert!(step.contains("rm -rf \"$pkgdir/usr/include\""));
         assert!(step.contains("-name '*.a' -type f -delete"));
         assert!(step.contains("-name '*.pc' -type f -delete"));
-        // Nur Pakete mit ausfuehrbaren Dateien werden bereinigt.
+        // Only packages with executable files are cleaned up.
         assert!(step.contains("-type f -perm -u+x"));
     }
 
     #[test]
-    fn submodule_werden_flach_und_parallel_geholt() {
+    fn submodules_fetched_shallow_and_in_parallel() {
         let args = submodule_update_args();
         for expected in ["--init", "--recursive", "--depth=1", "--jobs=4"] {
             assert!(
                 args.contains(&expected.to_string()),
-                "{} fehlt in {:?}",
+                "{} missing in {:?}",
                 expected,
                 args
             );
@@ -6614,7 +6611,7 @@ mod tests {
     }
 
     #[test]
-    fn versionen_bevorzugen_stabile_tags() {
+    fn versions_prefer_stable_tags() {
         assert_eq!(
             pick_version_tag("v2.0.0-alpha.2\nv2.0.0\nv1.10.0").as_deref(),
             Some("v2.0.0")
@@ -6626,7 +6623,7 @@ mod tests {
             pick_version_tag("v3.0.0-rc.1").as_deref(),
             Some("v3.0.0-rc.1")
         );
-        // Praefixe duerfen eine hoehere Version nicht verdraengen.
+        // Prefixes must not displace a higher version.
         assert_eq!(
             pick_version_tag("release-0.7\n1.102.0\n1.101.0").as_deref(),
             Some("1.102.0")
@@ -6638,7 +6635,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_baut_mit_install_prefix_usr() {
+    fn cmake_builds_with_install_prefix_usr() {
         let plain = binary_build_step(&BuildSystem::CMake);
         assert!(plain.contains("-DCMAKE_INSTALL_PREFIX=/usr"));
         let with_flags =
@@ -6647,7 +6644,7 @@ mod tests {
     }
 
     #[test]
-    fn rustup_healing_setzt_toolchain_vor_usr_bin() {
+    fn rustup_healing_puts_toolchain_before_usr_bin() {
         let identity = ProjectIdentity {
             name: "sample-tool".to_string(),
             version: "1.0.0".to_string(),
@@ -6679,7 +6676,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_staging_installt_icon_unter_erwartetem_namen() {
+    fn asset_staging_installs_icon_under_expected_name() {
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
@@ -6710,9 +6707,9 @@ mod tests {
             png
         };
         fs::write(repo.join("assets/app_icon.png"), png_bytes(16, 16)).unwrap();
-        // Nicht-quadratischer Kandidat mit exakt erwartetem Namen muss ignoriert werden.
+        // A non-square candidate with an exactly expected name must be ignored.
         fs::write(repo.join("assets/sample-tool.png"), png_bytes(300, 150)).unwrap();
-        // UI-Grafiken unter ui/ dürfen nie als Programm-Icon-Kandidaten.
+        // UI graphics under ui/ must never be program icon candidates.
         fs::create_dir_all(repo.join("assets/ui")).unwrap();
         fs::write(repo.join("assets/ui/icon.png"), png_bytes(64, 64)).unwrap();
 
@@ -6727,23 +6724,23 @@ mod tests {
             .arg(&command)
             .status()
             .unwrap();
-        assert!(status.success(), "Asset-Staging-Skript fehlgeschlagen");
+        assert!(status.success(), "asset staging script failed");
 
         let desktop = out.join("usr/share/applications/sample-tool.desktop");
-        assert!(desktop.is_file(), "Desktop-Datei nicht gestaged");
+        assert!(desktop.is_file(), "Desktop file not staged");
         let icon = out.join("usr/share/icons/hicolor/16x16/apps/sample-tool.png");
         assert!(
             icon.is_file(),
-            "Icon wurde nicht unter dem erwarteten Namen installiert"
+            "Icon was not installed under the expected name"
         );
         assert!(
             !out.join("usr/share/icons/hicolor/64x64/apps/sample-tool.png")
                 .exists(),
-            "UI-Icon aus ui/ wurde faelschlich als Programm-Icon installiert"
+            "UI icon from ui/ was incorrectly installed as a program icon"
         );
         assert!(
             out.join("usr/share/pixmaps/sample-tool.png").is_file(),
-            "Icon fehlt in /usr/share/pixmaps"
+            "Icon missing in /usr/share/pixmaps"
         );
         assert!(fs::read_to_string(&desktop)
             .unwrap()
@@ -6760,7 +6757,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_staging_legt_metainfo_und_mime_ab() {
+    fn asset_staging_stages_metainfo_and_mime() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-appstream-{}-{}",
             std::process::id(),
@@ -6816,7 +6813,7 @@ mod tests {
         );
 
         let metainfo = out.join("usr/share/metainfo/io.example.sample.metainfo.xml");
-        assert!(metainfo.is_file(), "Metainfo wurde nicht abgelegt");
+        assert!(metainfo.is_file(), "Metainfo was not staged");
         let content = fs::read_to_string(&metainfo).unwrap();
         assert!(content.contains("version=\"1.2.3\""), "{content}");
         assert!(!content.contains("@VERSION@"), "{content}");
@@ -6837,12 +6834,12 @@ mod tests {
         assert!(
             out.join("usr/share/icons/hicolor/1024x1024/apps/sample-tool.png")
                 .is_file(),
-            "gemessene 1024x1024 muss im passenden Ordner liegen"
+            "measured 1024x1024 must lie in the matching folder"
         );
         assert!(
             !out.join("usr/share/icons/hicolor/128x128/apps/sample-tool.png")
                 .exists(),
-            "ein 1024er-Bild darf nicht als 128x128 bezeichnet werden"
+            "a 1024 image must not be labeled 128x128"
         );
         assert!(!out
             .join("usr/share/icons/hicolor/256x256/apps/sample-tool.png")
@@ -6851,7 +6848,7 @@ mod tests {
     }
 
     #[test]
-    fn projekt_metadaten_werden_aus_manifesten_gelesen() {
+    fn project_metadata_read_from_manifests() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-metadata-{}-{}",
             std::process::id(),
@@ -6882,7 +6879,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_staging_legt_docs_und_lizenzen_ab() {
+    fn asset_staging_stages_docs_and_licenses() {
         let script = asset_staging_step("example-app", "1.2.3");
         assert!(script.contains("usr/share/licenses/$PKG_NAME"));
         assert!(script.contains("THIRD-PARTY*"));
@@ -6890,7 +6887,7 @@ mod tests {
     }
 
     #[test]
-    fn badges_werden_nicht_als_app_icon_installiert() {
+    fn badges_not_installed_as_app_icon() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-badge-{}-{}",
             std::process::id(),
@@ -6904,7 +6901,7 @@ mod tests {
         fs::create_dir_all(repo.join("assets/badges")).unwrap();
         fs::create_dir_all(repo.join("assets")).unwrap();
 
-        // App-Icon (PNG) und ein Badge (SVG), das frueher gewonnen hat.
+        // App icon (PNG) and a badge (SVG) that won earlier.
         let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         png.extend_from_slice(&13u32.to_be_bytes());
         png.extend_from_slice(b"IHDR");
@@ -6917,8 +6914,8 @@ mod tests {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\"></svg>",
         )
         .unwrap();
-        // Ohne eigenen Desktop-Eintrag wird bewusst kein Icon gestagt; hier
-        // bringt das Projekt einen mit.
+        // Without its own desktop entry, deliberately no icon is staged; here the
+        // project brings one.
         fs::write(
             repo.join("sample-tool.desktop"),
             "[Desktop Entry]\nType=Application\nName=sample-tool\nExec=sample-tool\nIcon=sample-tool\n",
@@ -6939,17 +6936,17 @@ mod tests {
         assert!(status.success());
 
         let icon = out.join("usr/share/icons/hicolor/48x48/apps/sample-tool.png");
-        assert!(icon.is_file(), "App-Icon wurde nicht installiert");
+        assert!(icon.is_file(), "App icon was not installed");
         assert!(
             !out.join("usr/share/icons/hicolor/scalable/apps/sample-tool.svg")
                 .exists(),
-            "Badge darf nicht als App-Icon landen"
+            "Badge must not end up as the app icon"
         );
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn asset_staging_erfindet_keinen_desktop_eintrag() {
+    fn asset_staging_invents_no_desktop_entry() {
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
@@ -6985,17 +6982,17 @@ mod tests {
             .unwrap();
         assert!(status.success());
 
-        // Ohne eigenes .desktop im Projekt entsteht keiner: ein geratenes
-        // `Exec=` hat schon Pakete als ungueltig abgelehnt (CLI-Werkzeuge
-        // haben in nativen Paketen ebenfalls keinen Desktop-Eintrag).
+        // Without its own .desktop in the project none is created: a guessed
+        // `Exec=` has already rejected packages as invalid (CLI tools have no desktop
+        // entry in native packages either).
         assert!(
             !out.join("usr/share/applications/sample-tool.desktop")
                 .exists(),
-            "Desktop-Eintrag darf nicht erfunden werden"
+            "Desktop entry must not be invented"
         );
         let script = asset_staging_step("sample-tool", "1.2.3");
         assert!(!script.contains("Exec=$PKG_NAME"));
-        // Mitgelieferte Dateien werden weiterhin gestagt.
+        // Bundled files are still staged.
         let _ = fs::metadata(repo.join("assets/app_icon.png"))
             .unwrap()
             .permissions()
@@ -7004,14 +7001,14 @@ mod tests {
     }
 
     #[test]
-    fn qmake_kette_bricht_bei_konfigurationsfehler_ab() {
+    fn qmake_chain_aborts_on_configure_error() {
         let step = binary_build_step(&BuildSystem::Qmake);
         assert!(step.contains("&& make"), "{step}");
         assert!(step.contains("&& find"), "{step}");
     }
 
     #[test]
-    fn go_projekt_baut_alle_main_pakete() {
+    fn go_project_builds_all_main_packages() {
         let step = binary_build_step(&BuildSystem::Go);
         assert!(step.contains("go list -f"), "{step}");
         assert!(step.contains("/work/dist/$name"), "{step}");
@@ -7020,7 +7017,7 @@ mod tests {
     }
 
     #[test]
-    fn make_und_autotools_haben_binary_fallback() {
+    fn make_and_autotools_have_binary_fallback() {
         for system in [BuildSystem::Make, BuildSystem::Autotools] {
             let install = project_install_step(&system, "example-app", false, &[]);
             assert!(install.contains("staging built binaries"), "{install}");
@@ -7028,26 +7025,26 @@ mod tests {
     }
 
     #[test]
-    fn cmake_und_meson_stagen_binaries_ohne_install_regeln() {
+    fn cmake_and_meson_stage_binaries_without_install_rules() {
         for system in [BuildSystem::CMake, BuildSystem::Meson] {
             let install = project_install_step(&system, "example-app", false, &[]);
             assert!(install.contains("no install rules"), "{install}");
             assert!(install.contains("pkgdir/usr/bin"), "{install}");
-            // Eine Bibliothek ohne Programm darf nicht als "keine Install-Regeln"
-            // gelten; sonst werden Header/lib als Dev-Artefakte entfernt.
+            // A library without a program must not count as "no install rules";
+            // otherwise headers/lib are removed as dev artifacts.
             assert!(
                 install.contains("find \"$pkgdir/usr\" -type f -print -quit"),
                 "{install}"
             );
         }
-        // Interne CMake-Testprogramme dürfen nicht als Programm gelten.
+        // Internal CMake test programs must not count as a program.
         let build = binary_build_step(&BuildSystem::CMake);
         assert!(build.contains("grep -E ELF >/dev/null"), "{build}");
         assert!(!build.contains("-exec cp"), "{build}");
     }
 
     #[test]
-    fn autotools_version_wird_gelesen() {
+    fn autotools_version_is_read() {
         assert_eq!(
             autotools_version("AC_INIT([example-app], [1.2.3], [bugs@example.invalid])"),
             Some("1.2.3".to_string())
@@ -7060,7 +7057,7 @@ mod tests {
     }
 
     #[test]
-    fn ziel_libdir_wird_gesetzt() {
+    fn target_libdir_is_set() {
         assert_eq!(target_libdir(&DistroFamily::Fedora), "/usr/lib64");
         assert_eq!(target_libdir(&DistroFamily::Suse), "/usr/lib64");
         assert_eq!(target_libdir(&DistroFamily::Arch), "/usr/lib");
@@ -7096,7 +7093,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_skripte_werden_generisch_erkannt() {
+    fn repo_scripts_recognized_generically() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-script-scan-{}-{}",
             std::process::id(),
@@ -7114,8 +7111,8 @@ mod tests {
         fs::write(root.join("build-ci.sh"), "").unwrap();
         fs::write(root.join("notes.txt"), "").unwrap();
 
-        // Wortgrenzen statt Teilstrings: `build-docker.sh`/`build-ci.sh` sind
-        // keine Bau-Skripte, CamelCase wird aber erkannt.
+        // Word boundaries instead of substrings: `build-docker.sh`/`build-ci.sh` are
+        // no build scripts, but CamelCase is recognized.
         assert_eq!(
             find_repo_script(&root, "arch").as_deref(),
             Some("BuildProject.sh")
@@ -7124,14 +7121,14 @@ mod tests {
     }
 
     #[test]
-    fn cmake_modul_verifikation_nutzt_find_package() {
+    fn cmake_module_verification_uses_find_package() {
         let probe = cmake_verification_probe("ExampleModule");
         assert!(probe.contains("find_package(ExampleModule"));
         assert!(!probe.contains("command -v"));
     }
 
     #[test]
-    fn nicht_existierender_prefix_pfad_wird_entfernt() {
+    fn nonexistent_prefix_path_is_removed() {
         let script = build_script(
             &config(DistroFamily::Arch, TargetFormat::NativePackage),
             &BuildSystem::CMake,
@@ -7139,17 +7136,17 @@ mod tests {
         );
         assert!(script.contains("g2p_cmake_prefix_flag"), "{script}");
         assert!(script.contains("[ -d \"$dir\" ]"), "{script}");
-        // Superbuilds installieren nach DESTDIR/usr/local; ohne diesen Pfad
-        // faellt das Hauptprojekt auf Systembibliotheken zurueck.
-        // Staging-Baeume werden gefunden statt aufgezaehlt.
+        // Superbuilds install to DESTDIR/usr/local; without this path the main
+        // project falls back to system libraries.
+        // Staging trees are found instead of enumerated.
         assert!(script.contains("find /work -maxdepth 5"), "{script}");
         assert!(script.contains("-name destdir"), "{script}");
         assert!(script.contains("g2p_cmake_prefix_add"), "{script}");
-        // Ein Verzeichnis ohne lib/include ist kein Prefix (destdir/usr).
+        // A directory without lib/include is no prefix (destdir/usr).
         assert!(script.contains("! -d \"$dir/lib\""), "{script}");
 
-        // Ein Superbuild mit DESTDIR meint damit die Container-Wurzel; nur so
-        // loesen die erzeugten CMake-Dateien ihre absoluten Pfade auf.
+        // A superbuild with DESTDIR means the container root; only then do the
+        // generated CMake files resolve their absolute paths.
         let deps = with_deps_prebuild(&script);
         assert!(deps.contains("overlaying staged dependencies"), "{deps}");
         assert!(
@@ -7167,7 +7164,7 @@ mod tests {
     }
 
     #[test]
-    fn vorhandener_workspace_wird_wiederverwendet() {
+    fn existing_workspace_is_reused() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-workspace-reuse-{}-{}",
             std::process::id(),
@@ -7191,7 +7188,7 @@ mod tests {
     }
 
     #[test]
-    fn artefaktpruefung_vermeidet_sigpipe() {
+    fn artifact_check_avoids_sigpipe() {
         let script = build_script(
             &config(DistroFamily::Arch, TargetFormat::NativePackage),
             &BuildSystem::Cargo,
@@ -7199,13 +7196,13 @@ mod tests {
         );
         assert!(
             !script.contains("grep -Eq"),
-            "grep -q bricht bei pipefail ab"
+            "grep -q aborts under pipefail"
         );
         assert!(script.contains("grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null"));
     }
 
     #[test]
-    fn include_pfade_landen_im_buildskript() {
+    fn include_paths_end_up_in_build_script() {
         let mut config = config(DistroFamily::Arch, TargetFormat::NativePackage);
         config.include_dirs = vec!["/usr/include/example".to_string()];
         let identity = project_identity("example-app", Path::new(""));
@@ -7223,7 +7220,7 @@ mod tests {
     }
 
     #[test]
-    fn alle_buildsysteme_und_strategien_erzeugen_gueltige_skripte() {
+    fn all_build_systems_and_strategies_produce_valid_scripts() {
         let config = config(DistroFamily::Arch, TargetFormat::NativePackage);
         let identity = project_identity("example-app", Path::new(""));
         let systems = [
@@ -7256,14 +7253,14 @@ mod tests {
                     .status()
                     .map(|status| status.success())
                     .unwrap_or(false);
-                assert!(ok, "ungueltiges Buildskript: {:?} / {:?}", system, strategy);
+                assert!(ok, "invalid build script: {:?} / {:?}", system, strategy);
             }
         }
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
-    fn nur_configure_stempel_werden_entfernt() {
+    fn only_configure_stamps_are_removed() {
         let root = std::env::temp_dir().join(format!(
             "g2p-stamps-{}-{}",
             std::process::id(),
@@ -7283,11 +7280,11 @@ mod tests {
     }
 
     #[test]
-    fn strategien_werden_nicht_wiederholt() {
+    fn strategies_are_not_repeated() {
         let mut visited: HashSet<&'static str> = HashSet::new();
         visited.insert(BuildStrategy::Default.key());
-        // Mit eigenem deps/-Superbuild ist "nur Systembibliotheken" die letzte
-        // Ausweichstufe, nicht die erste.
+        // With its own deps/ superbuild, "system libraries only" is the last
+        // fallback stage, not the first.
         assert_eq!(
             next_unvisited_strategy(BuildStrategy::Default, true, &visited),
             Some(BuildStrategy::RepoScript)
@@ -7316,7 +7313,7 @@ mod tests {
     }
 
     #[test]
-    fn projektidentitaet_aus_url_und_metadaten() {
+    fn project_identity_from_url_and_metadata() {
         let root = std::env::temp_dir().join(format!(
             "g2p-ident-{}-{}",
             std::process::id(),
@@ -7363,7 +7360,7 @@ mod tests {
     }
 
     #[test]
-    fn ausgabeordner_enthlt_nur_das_artefakt() {
+    fn output_folder_contains_only_artifact() {
         let base = std::env::temp_dir().join(format!(
             "g2p-out-{}-{}",
             std::process::id(),
@@ -7407,7 +7404,7 @@ mod tests {
     }
 
     #[test]
-    fn sanierte_version_und_debug_pakete_in_allen_formaten() {
+    fn sanitized_version_and_debug_packages_in_all_formats() {
         let root = std::env::temp_dir().join(format!(
             "g2p-version-out-{}-{}",
             std::process::id(),
@@ -7472,9 +7469,9 @@ mod tests {
     }
 
     #[test]
-    fn paket_inhalt_wird_generisch_geprueft() {
-        // Aufgezeichnete GNU-tar-Ausgabe: Rechte, Besitzer/Gruppe, Groesse,
-        // Datum, Uhrzeit, Pfad - ohne Gliedzahl-Spalte.
+    fn package_content_is_checked_generically() {
+        // Recorded GNU tar output: permissions, owner/group, size, date, time,
+        // path - without a link count column.
         let tar = "-rwxr-xr-x root/root      4096 2026-11-08 08:20 usr/bin/example-app\n-rw-r--r-- root/root       120 2026-11-08 08:20 .PKGINFO\n";
         let (files, bytes, has_size) = listing_payload(tar, "pkg");
         assert_eq!(files, 1);
@@ -7502,7 +7499,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_key_und_strategien_sind_stabil() {
+    fn cache_key_and_strategies_are_stable() {
         assert_eq!(
             source_cache_key("sample-tool/y.git"),
             source_cache_key("sample-tool/y.git")
@@ -7534,7 +7531,7 @@ mod tests {
     }
 
     #[test]
-    fn speicher_abbruch_wird_erkannt() {
+    fn memory_abort_is_detected() {
         assert!(is_out_of_memory_kill("[err] exit code 137"));
         assert!(is_out_of_memory_kill("log\n[err] exit code 137\nmore"));
         assert!(!is_out_of_memory_kill("[err] exit code 1"));
@@ -7542,7 +7539,7 @@ mod tests {
     }
 
     #[test]
-    fn abhaengigkeits_schluessel_haengt_von_stand_und_ziel_ab() {
+    fn dependency_key_depends_on_state_and_target() {
         let base = deps_cache_key(
             "https://example.invalid/app",
             "abc123",
@@ -7558,7 +7555,7 @@ mod tests {
                 "archlinux:latest"
             )
         );
-        // Neuer Commit, andere Familie oder anderes Image ergeben einen neuen Schluessel.
+        // New commit, other family or other image yield a new key.
         assert_ne!(
             base,
             deps_cache_key(
@@ -7589,7 +7586,7 @@ mod tests {
     }
 
     #[test]
-    fn paketsuche_waehlt_das_entwicklungspaket() {
+    fn package_search_picks_development_package() {
         // Debian: `libosmesa6-dev - Mesa Off-screen rendering ...`
         let apt = "libosmesa6-dev - Mesa Off-screen rendering extension -- development\nlibosmesa6 - Mesa Off-screen rendering extension\n";
         assert_eq!(
@@ -7613,7 +7610,7 @@ mod tests {
     }
 
     #[test]
-    fn paketnamen_varianten_je_distribution() {
+    fn package_name_variants_per_distribution() {
         let debian = package_variants("webkit2gtk-4.1", "apt");
         assert_eq!(
             debian.first().map(String::as_str),
@@ -7627,12 +7624,12 @@ mod tests {
         );
         let arch = package_variants("webkit2gtk-4.1", "pacman");
         assert_eq!(arch.first().map(String::as_str), Some("webkit2gtk-4.1"));
-        // Keine Duplikate, leerer Name ergibt nichts.
+        // No duplicates, empty name yields nothing.
         assert!(package_variants("", "apt").is_empty());
     }
 
     #[test]
-    fn erzeugtes_buildskript_ist_syntaktisch_gueltig() {
+    fn generated_build_script_is_syntactically_valid() {
         let config = config(DistroFamily::Arch, TargetFormat::NativePackage);
         let script = build_script(
             &config,
@@ -7649,13 +7646,13 @@ mod tests {
             .unwrap_or(true);
         let _ = std::fs::remove_file(&path);
         assert!(status, "generated build script is not valid bash");
-        // Die Hilfsfunktionen muessen enthalten sein, sonst bricht der Lauf ab.
+        // The helper functions must be included, otherwise the run aborts.
         assert!(script.contains("g2p_prune_cmake_configs()"), "{script}");
         assert!(script.contains("g2p_jobs()"), "{script}");
     }
 
     #[test]
-    fn alternative_build_schritte() {
+    fn alternative_build_steps() {
         let script = build_step_text(
             &BuildSystem::CMake,
             BuildStrategy::RepoScript,
@@ -7663,7 +7660,7 @@ mod tests {
         );
         assert!(script.contains("./compile-repo.sh"));
         assert!(script.contains("bash \"$script\""));
-        // Kein Probe-Lauf mit --help, der den Build schon starten koennte.
+        // No probe run with --help that could already start the build.
         assert!(!script.contains("--help 2>&1"), "{script}");
         assert!(script.contains("export DESTDIR=/work/out"), "{script}");
         let default_with_script = build_step_text(
@@ -7684,7 +7681,7 @@ mod tests {
     }
 
     #[test]
-    fn pacman_bekommt_doppelten_bindestrich() {
+    fn pacman_gets_double_dash() {
         let cmd = install_packages_command(
             &DistroFamily::Arch,
             &["libpng".to_string(), "eigen".to_string()],
@@ -7693,7 +7690,7 @@ mod tests {
     }
 
     #[test]
-    fn paketnamen_werden_von_sonderzeichen_befreit() {
+    fn package_names_stripped_of_special_characters() {
         assert_eq!(sanitize_package("foo (bar)"), "foo");
         assert_eq!(sanitize_package("--foundexpat:/usr/lib/libexpat.so"), "");
         assert_eq!(sanitize_package("-boom"), "");
@@ -7701,7 +7698,7 @@ mod tests {
     }
 
     #[test]
-    fn paketinstallation_vermeidet_sippipe_pipelinen() {
+    fn package_install_avoids_sigpipe_pipelines() {
         assert_eq!(
             install_packages_command(&DistroFamily::Arch, &["libpng".to_string()]),
             "pacman -S --noconfirm --needed -- libpng"
@@ -7722,14 +7719,14 @@ mod tests {
     }
 
     #[test]
-    fn paketnamen_mit_klammern_werden_bereinigt() {
+    fn package_names_with_parentheses_are_cleaned() {
         assert_eq!(sanitize_package("foo (bar)"), "foo");
         assert_eq!(sanitize_package("  extra/openssl-3.0  "), "openssl-3.0");
         assert_eq!(sanitize_package("libfoo-dev:amd64"), "libfoo-dev");
     }
 
     #[test]
-    fn defektes_projekt_config_wird_vor_dem_naechsten_versuch_entfernt() {
+    fn broken_project_config_removed_before_next_attempt() {
         let script = "#!/usr/bin/env bash\nmkdir -p /work/out /work/dist\necho ok\n";
         let dir = "/work/deps-build/destdir/usr/local/lib/cmake/openssl";
         let patched = with_deps_prebuild_flags(script, &[], Some(dir));
@@ -7741,7 +7738,7 @@ mod tests {
     }
 
     #[test]
-    fn datenbank_sync_und_deps_vorbau() {
+    fn database_sync_and_deps_prebuild() {
         assert_eq!(
             package_database_sync(&DistroFamily::Arch),
             Some("pacman -Sy --noconfirm && pacman -Fy --noconfirm")
@@ -7754,9 +7751,9 @@ mod tests {
         assert!(!patched.contains("export CMAKE_PREFIX_PATH=/work/deps-install"));
         assert!(patched.contains("-DCMAKE_INSTALL_PREFIX=/work/deps-install"));
         assert!(patched.contains("rm -f /work/deps-build/CMakeCache.txt"));
-        // Der Cache muss weg (sonst bleiben "nicht gefunden"-Ergebnisse
-        // stehen), die Objektdateien aber nicht: sonst kompiliert jede
-        // Heilungsrunde alle Abhaengigkeiten neu.
+        // The cache must go (otherwise "not found" results
+        // remain), but the object files must not: otherwise every
+        // healing round recompiles all dependencies.
         assert!(!patched.contains("rm -rf /work/deps-build/CMakeFiles"));
         assert!(!patched.contains("rm -rf /work/deps-build;"));
         assert!(patched.contains("downloaded sources are kept"));
@@ -7765,7 +7762,7 @@ mod tests {
     }
 
     #[test]
-    fn script_ist_strikt_und_prueft_artefakte() {
+    fn script_is_strict_and_checks_artifacts() {
         for family in [
             DistroFamily::Arch,
             DistroFamily::Debian,
@@ -7781,7 +7778,7 @@ mod tests {
             assert!(script.contains("set -o pipefail"), "{:?}", family);
             assert!(
                 script.contains("safe.directory"),
-                "{:?}: git-Ownership-Ausnahme fehlt",
+                "{:?}: git ownership exception is missing",
                 family
             );
             assert!(
@@ -7792,23 +7789,23 @@ mod tests {
             let check = script
                 .find("__GIT2PKG_NO_ARTIFACT__")
                 .expect("artefaktcheck");
-            // Der Marker kann mehrfach vorkommen (nativer Debian-Pfad); der
-            // generische Pfad endet mit dem letzten Vorkommen.
+            // The marker can appear multiple times (native Debian path); the
+            // generic path ends with the last occurrence.
             let ok = script.rfind(OK_MARKER).expect("ok-marker");
-            assert!(check < ok, "{:?}: check muss vor OK stehen", family);
+            assert!(check < ok, "{:?}: check must come before OK", family);
             let empty = script
                 .find("__GIT2PKG_EMPTY_PACKAGE__")
                 .expect("leerpaketcheck");
             assert!(
                 empty < ok,
-                "{:?}: leerpaketcheck muss vor OK stehen",
+                "{:?}: empty-package check must come before OK",
                 family
             );
         }
     }
 
     #[test]
-    fn cleanup_entfernt_schreibgeschuetzten_git_ordner() {
+    fn cleanup_removes_read_only_git_folder() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
             "g2p-cleanup-git-{}-{}",
@@ -7834,7 +7831,7 @@ mod tests {
     }
 
     #[test]
-    fn in_tree_pkgbuild_baut_als_unprivilegierter_benutzer() {
+    fn in_tree_pkgbuild_builds_as_unprivileged_user() {
         let cfg = config(DistroFamily::Arch, TargetFormat::NativePackage);
         let identity = project_identity("example-app", Path::new(""));
         let script = build_script_with(
@@ -7853,7 +7850,7 @@ mod tests {
     }
 
     #[test]
-    fn deb_und_rpm_bauen_mit_fakeroot_und_rpmbuild_verzeichnis() {
+    fn deb_and_rpm_build_with_fakeroot_and_rpmbuild_directory() {
         let deb = build_script(
             &config(DistroFamily::Debian, TargetFormat::NativePackage),
             &BuildSystem::Cargo,
@@ -7870,16 +7867,16 @@ mod tests {
     }
 
     #[test]
-    fn nur_echte_fehler_werden_als_err_markiert() {
-        assert!(!is_error_line("Klone nach /work/src ..."));
+    fn only_real_errors_marked_as_err() {
+        assert!(!is_error_line("Cloning to /work/src ..."));
         assert!(!is_error_line("Compiling git2pkg v0.1.0"));
         assert!(is_error_line("error: could not compile"));
         assert!(is_error_line("fatal: not a git repository"));
-        assert!(is_error_line("FEHLER: Paket fehlt"));
+        assert!(is_error_line("ERROR: package missing"));
     }
 
     #[test]
-    fn pkgbuild_wird_bei_deb_und_rpm_ignoriert() {
+    fn pkgbuild_ignored_for_deb_and_rpm() {
         let identity = ProjectIdentity {
             name: "repo".to_string(),
             version: "0.1.0".to_string(),
@@ -7917,7 +7914,7 @@ mod tests {
     }
 
     #[test]
-    fn vorhandene_pkgbuild_laeuft_im_repo_verzeichnis() {
+    fn existing_pkgbuild_runs_in_repo_directory() {
         let cfg = config(DistroFamily::Arch, TargetFormat::NativePackage);
         let identity = ProjectIdentity {
             name: "repo".to_string(),
@@ -7951,7 +7948,7 @@ mod tests {
     }
 
     #[test]
-    fn script_enthaelt_direkte_arch_paketierung() {
+    fn script_contains_direct_arch_packaging() {
         let script = build_script(
             &config(DistroFamily::Arch, TargetFormat::NativePackage),
             &BuildSystem::Cargo,
@@ -7966,7 +7963,7 @@ mod tests {
     }
 
     #[test]
-    fn script_enthaelt_dpkg_deb_fuer_debian() {
+    fn script_contains_dpkg_deb_for_debian() {
         let script = build_script(
             &config(DistroFamily::Debian, TargetFormat::NativePackage),
             &BuildSystem::Cargo,
@@ -7977,7 +7974,7 @@ mod tests {
     }
 
     #[test]
-    fn script_enthaelt_rpmbuild_fuer_fedora() {
+    fn script_contains_rpmbuild_for_fedora() {
         let script = build_script(
             &config(DistroFamily::Fedora, TargetFormat::NativePackage),
             &BuildSystem::Cargo,
@@ -7988,7 +7985,7 @@ mod tests {
     }
 
     #[test]
-    fn script_nachinstallation_wird_eingebettet() {
+    fn script_post_install_is_embedded() {
         let script = build_script(
             &config(DistroFamily::Arch, TargetFormat::StandaloneBinary),
             &BuildSystem::CMake,
@@ -8002,7 +7999,7 @@ mod tests {
     }
 
     #[test]
-    fn deps_fehler_erkennt_system_fallback() {
+    fn deps_failure_detects_system_fallback() {
         assert!(deps_fallback_needed(
             "[err] [deps] build failed - resolver takes over",
             false
@@ -8011,11 +8008,11 @@ mod tests {
             "[err] [deps] build failed - resolver takes over",
             true
         ));
-        assert!(!deps_fallback_needed("[out] normals Build-Log", false));
+        assert!(!deps_fallback_needed("[out] normal build log", false));
     }
 
     #[test]
-    fn alle_install_schritte_legen_zielverzeichnisse_an() {
+    fn all_install_steps_create_target_directories() {
         use crate::core::detector::BuildSystem;
         for system in [
             BuildSystem::Cargo,
@@ -8029,7 +8026,7 @@ mod tests {
             let step = project_install_step(&system, "app", false, &[]);
             assert!(
                 step.contains("mkdir -p \"$pkgdir/usr/bin\""),
-                "Install-Schritt für {system:?} legt usr/bin nicht an"
+                "install step for {system:?} does not create usr/bin"
             );
         }
         let assets = asset_staging_step("example-app", "1.2.3");
@@ -8037,7 +8034,7 @@ mod tests {
     }
 
     #[test]
-    fn build_reste_bereinigen_laesst_quellcode_stehen() {
+    fn build_leftover_cleanup_keeps_source_code() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-cleanup-{}-{}",
             std::process::id(),
@@ -8082,7 +8079,7 @@ mod tests {
     }
 
     #[test]
-    fn build_cache_loeschen_laesst_repo_cache_stehen() {
+    fn build_cache_delete_keeps_repo_cache() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-builds-{}-{}",
             std::process::id(),
@@ -8105,7 +8102,7 @@ mod tests {
     }
 
     #[test]
-    fn erfolgreicher_build_entfernt_hashordner_und_leeres_builds_verzeichnis() {
+    fn successful_build_removes_hash_folder_and_empty_builds_directory() {
         let builds = std::env::temp_dir().join(format!(
             "git2pkg-success-cleanup-{}-{}",
             std::process::id(),
@@ -8126,12 +8123,12 @@ mod tests {
 
         let (tx, _rx) = std::sync::mpsc::channel();
         cleanup_successful_build(&build_dir, &tx);
-        assert!(!build_dir.exists(), "Hash-Ordner wurde nicht entfernt");
-        assert!(!builds.exists(), "Leeres builds/ wurde nicht entfernt");
+        assert!(!build_dir.exists(), "Hash folder was not removed");
+        assert!(!builds.exists(), "Empty builds/ was not removed");
     }
 
     #[test]
-    fn source_group_datei_aus_external_project_hint_findet() {
+    fn source_group_file_found_from_external_project_hint() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-hint-{}-{}",
             std::process::id(),
@@ -8156,7 +8153,7 @@ mod tests {
     }
 
     #[test]
-    fn source_group_block_wird_kommentiert() {
+    fn source_group_block_is_commented_out() {
         let path = std::env::temp_dir().join(format!(
             "git2pkg-source-group-{}-{}.txt",
             std::process::id(),
@@ -8181,7 +8178,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_kompatibilitaets_flags_im_retry() {
+    fn cmake_compat_flags_in_retry() {
         let mut cfg = config(DistroFamily::Arch, TargetFormat::NativePackage);
         cfg.cmake_compat = true;
         let identity = ProjectIdentity {
@@ -8202,7 +8199,7 @@ mod tests {
     }
 
     #[test]
-    fn install_command_passt_zur_distro() {
+    fn install_command_matches_distro() {
         let artifact = vec![PathBuf::from(
             "/tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst",
         )];
@@ -8230,7 +8227,7 @@ mod tests {
     }
 
     #[test]
-    fn install_command_folgt_dem_ziel_bei_cross_builds() {
+    fn install_command_follows_target_in_cross_builds() {
         let artifact = vec![PathBuf::from("/tmp/dist/app_1.0.0_amd64.deb")];
         let mut cfg = config(DistroFamily::Arch, TargetFormat::NativePackage);
         cfg.target_distro = TargetDistro::Debian;
@@ -8253,7 +8250,7 @@ mod tests {
     }
 
     #[test]
-    fn target_format_schluessel() {
+    fn target_format_key() {
         assert_eq!(
             TargetFormat::from_key("binary"),
             TargetFormat::StandaloneBinary
@@ -8266,7 +8263,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_praefixe_sind_getrennt() {
+    fn cache_prefixes_are_separate() {
         let repo = repo_cache_dir_name("example-app");
         assert!(repo.starts_with("repo-"));
         assert_eq!(
@@ -8282,7 +8279,7 @@ mod tests {
     }
 
     #[test]
-    fn vollstaendiger_cache_wipe_laesst_lerndaten() {
+    fn full_cache_wipe_keeps_learning_data() {
         let root = std::env::temp_dir().join(format!(
             "g2p-full-cache-wipe-{}-{}",
             std::process::id(),
@@ -8310,7 +8307,7 @@ mod tests {
     }
 
     #[test]
-    fn direkter_fallback_wird_nicht_aus_rezept_erzwungen() {
+    fn direct_fallback_not_forced_by_recipe() {
         assert!(!recipe_strategy_usable(
             BuildStrategy::DirectStagingFallback,
             true,
@@ -8330,7 +8327,7 @@ mod tests {
     }
 
     #[test]
-    fn fehlermarker_ist_kein_dateitrefper() {
+    fn failure_marker_is_not_a_file_hit() {
         let output = CommandOutput {
             success: false,
             text: "[err] exit code 1\n".to_string(),
@@ -8347,7 +8344,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_treffer_zaehlt_nur_im_fehlerfall() {
+    fn cache_hit_counts_only_on_failure() {
         assert!(cached_module_is_relevant(
             "CMake Error at CMakeLists.txt:10 (find_package):\n  Could NOT find Boost",
             "Boost"
@@ -8359,7 +8356,7 @@ mod tests {
     }
 
     #[test]
-    fn sprachspezifische_pakete_werden_nicht_geraten() {
+    fn language_specific_packages_are_not_guessed() {
         assert!(language_specific_package("libghc-bzlib-dev"));
         assert!(language_specific_package(
             "librust-cargo-credential-libsecret-dev"
@@ -8369,7 +8366,7 @@ mod tests {
     }
 
     #[test]
-    fn build_script_setzt_chown_trap() {
+    fn build_script_sets_chown_trap() {
         let identity = ProjectIdentity {
             name: "example-app".to_string(),
             version: "1.0.0".to_string(),
@@ -8389,7 +8386,7 @@ mod tests {
     }
 
     #[test]
-    fn container_cleanup_kommando_baut_mount_und_rm() {
+    fn container_cleanup_command_builds_mount_and_rm() {
         let builds = Path::new("/tmp/example-builds");
         let (program, args) = container_cleanup_args(builds, "example-image:latest");
         assert_eq!(program, "docker");
@@ -8401,7 +8398,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_loescht_nur_builds_und_laesst_repos_und_lerndaten() {
+    fn cleanup_deletes_only_builds_and_keeps_repos_and_learning_data() {
         let root = std::env::temp_dir().join(format!(
             "g2p-cache-trennung-{}-{}",
             std::process::id(),
@@ -8429,7 +8426,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_retry_flags_aus_fehlertext_und_policy() {
+    fn cmake_retry_flags_from_error_text_and_policy() {
         let output = "CMake Error: Missing backend, or pass -DFOO_BAR=ON\nmirrors: set -DUSE_SYSTEM_FOO=ON\nCompatibility with CMake < 3.5 has been removed.\n";
         let flags = cmake_retry_flags(output, &[]);
         assert!(flags.contains(&"-DFOO_BAR=ON".to_string()));
@@ -8458,7 +8455,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_state_erkennt_leerlauf() {
+    fn retry_state_detects_no_progress() {
         let before = RetryState {
             packages: vec!["boost".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
@@ -8489,7 +8486,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_skript_installiert_in_das_staging() {
+    fn repo_script_installs_into_staging() {
         let step = build_step_text_with_flags(
             &BuildSystem::CMake,
             BuildStrategy::RepoScript,
@@ -8500,12 +8497,12 @@ mod tests {
         assert!(step.contains("export PREFIX=/usr"), "{step}");
         assert!(step.contains("adopting install tree"), "{step}");
         assert!(step.contains("-name destdir"), "{step}");
-        // Ohne Installationsbaum bleibt das Einsammeln von Programmen.
+        // Without an install tree, collecting programs remains.
         assert!(step.contains("/work/dist/"), "{step}");
     }
 
     #[test]
-    fn repo_skript_schritt_ist_syntaktisch_gueltig() {
+    fn repo_script_step_is_syntactically_valid() {
         let step = build_step_text_with_flags(
             &BuildSystem::CMake,
             BuildStrategy::RepoScript,
@@ -8525,7 +8522,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_retry_flags_landen_im_buildschritt() {
+    fn cmake_retry_flags_end_up_in_build_step() {
         let flags = vec!["-DENABLE_XYZ=OFF".to_string()];
         let step =
             build_step_text_with_flags(&BuildSystem::CMake, BuildStrategy::Default, None, &flags);

@@ -1,14 +1,14 @@
-//! Debian/Ubuntu/Mint: `.deb` mit echter `Depends`-Ermittlung.
+//! Debian/Ubuntu/Mint: `.deb` with real `Depends` resolution.
 
 use super::{line_echo, metadata_line, PackageContext};
 
-/// Haengt einen Abhaengigkeitseintrag ohne Duplikat an `$depends` an.
+/// Appends a dependency entry to `$depends` without a duplicate.
 ///
-/// Eintraege werden mit `", "` verbunden, also muss die Pruefung beide Formen
-/// kennen: `",x,"` (erster Eintrag) und `", x,"` (alle folgenden). Wer nur die
-/// erste prueft, verdoppelt jeden Eintrag ab dem zweiten - genau so kam
-/// `libgcc-s1` doppelt in das Feld `Depends` eines echten Pakets, weil
-/// `libc6` immer an erster Stelle steht und `libgcc-s1` an zweiter.
+/// Entries are joined with `", "`, so the check must know both forms:
+/// `",x,"` (first entry) and `", x,"` (all following). Checking only the
+/// first doubles every entry from the second on - exactly how `libgcc-s1`
+/// ended up twice in the `Depends` field of a real package, because `libc6`
+/// always comes first and `libgcc-s1` second.
 const ADD_DEP: &str = r#"add_dep() {
   case ",$depends," in
     *",$1,"*|*", $1,"*) ;;
@@ -19,11 +19,10 @@ const ADD_DEP: &str = r#"add_dep() {
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     let package_version = super::tilde_version(ctx.version);
     let mut lines = vec![line_echo("[pkg] building Debian package")];
-    // Bringt das Projekt seine eigene Debian-Paketierung mit, uebernimmt
-    // `dpkg-buildpackage` mit *seinem* Rezept: Dateilayout, Abhaengigkeiten und
-    // Doku-Regeln kommen dann von dh statt von unseren generierten Schritten.
-    // Schlaegt das fehl (z. B. fehlende Build-Depends), laeuft der generische
-    // Weg unveraendert weiter.
+    // If the project ships its own Debian packaging, `dpkg-buildpackage`
+    // takes over with *its* recipe: file layout, dependencies and documentation
+    // rules then come from dh instead of our generated steps. If that fails
+    // (e.g. missing build dependencies), the generic path continues unchanged.
     let ok_marker = crate::core::container::OK_MARKER;
     lines.push(format!(
         r#"if [ -f /work/src/debian/control ] && [ -f /work/src/debian/rules ]; then
@@ -62,17 +61,17 @@ fi"#
     lines.push(
         "mkdir -p /work/deb/DEBIAN /work/debian /work/deb/usr/bin /work/deb/usr/share".to_string(),
     );
-    // Erst stagen, dann Abhaengigkeiten ermitteln: `dpkg-shlibdeps` braucht
-    // das DEBIAN-Verzeichnis, sonst kann es `$ORIGIN` nicht aufloesen.
+    // Stage first, then resolve dependencies: `dpkg-shlibdeps` needs the
+    // DEBIAN directory, otherwise it cannot resolve `$ORIGIN`.
     lines.push("cp -a /work/out/. /work/deb/".to_string());
     lines.push(
         "pkgdir=/work/deb && strip --strip-unneeded \"$pkgdir\"/usr/bin/* 2>/dev/null || true"
             .to_string(),
     );
-    // Debian verlangt `/usr/share/doc/<paket>/copyright` (Policy 12.5) und ein
-    // `changelog.Debian.gz` (Policy 12.7). Beides entsteht aus dem, was das
-    // Projekt selbst mitbringt. Lizenzen gehoeren auf Debian dorthin und nicht
-    // zusaetzlich nach `/usr/share/licenses` (das ist die Arch-Konvention).
+    // Debian requires `/usr/share/doc/<package>/copyright` (Policy 12.5) and a
+    // `changelog.Debian.gz` (Policy 12.7). Both are created from what the
+    // project itself ships. On Debian licenses belong there and not
+    // additionally under `/usr/share/licenses` (that is the Arch convention).
     lines.push(format!(
         r#"docdir=/work/deb/usr/share/doc/{name}
 mkdir -p "$docdir"
@@ -134,17 +133,17 @@ rmdir /work/deb/usr/share/licenses 2>/dev/null || true"#,
         lines.push(format!("for entry in {list}; do add_dep \"$entry\"; done"));
     }
     lines.push(
-        r#"# Mehrere Binaries nennen oft dieselbe Abhaengigkeit; Duplikate fliegen raus,
-# die Reihenfolge bleibt erhalten (wie beim Arch-Pfad mit sort -u).
-# Bibliothekspfade einmal sammeln: libexec, lib64 und die Multiarch-Verzeichnisse
-# enthalten ebenfalls Programme und private Bibliotheken.
+        r#"# Several binaries often name the same dependency; duplicates are dropped,
+# the order stays (as with the Arch path using sort -u).
+# Collect library paths once: libexec, lib64 and the multiarch directories
+# also contain programs and private libraries.
 deps_libs=""
 for dir in /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/lib/* /work/deb/usr/libexec /work/deb/usr/games; do
   [ -d "$dir" ] && deps_libs="$deps_libs -l$dir"
 done
 while IFS= read -r -d '' binary; do
-  # Nur die echte Substvar-Zeile uebernehmen; Warnungen/Hinweise von
-  # dpkg-shlibdeps sind keine Paketnamen.
+  # Only take the real substvar line; warnings/hints from
+  # dpkg-shlibdeps are not package names.
   status=0
   deps_out=$(cd /work && dpkg-shlibdeps -O -e "$binary" $deps_libs 2>&1) || status=$?
   value=$(printf '%s\n' "$deps_out" | sed -n 's/^shlibs:Depends=//p')
@@ -165,36 +164,36 @@ while IFS= read -r -d '' binary; do
   done
   IFS=$old_ifs
 done < <(find /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/libexec /work/deb/usr/games -type f -perm -u+x -print0 2>/dev/null || true)
-# Icons unter hicolor/ brauchen das Icon-Theme-Paket.
+# Icons under hicolor/ need the icon theme package.
 if [ -d /work/deb/usr/share/icons/hicolor ]; then
   case ",$depends," in
     *",hicolor-icon-theme,"*|*", hicolor-icon-theme,"*|*",hicolor-icon-theme ("*) ;;
     *) depends="${depends:+$depends, }hicolor-icon-theme" ;;
   esac
 fi
-# Ein Python-CLI-Paket braucht den Interpreter.
+# A Python CLI package needs the interpreter.
 if [ -f /work/g2p_python ]; then
   case ",$depends," in
     *",python3,"*|*", python3,"*) ;;
     *) depends="${depends:+$depends, }python3" ;;
   esac
 fi
-# dlopen-Kandidaten sind Vorschlaege, keine harten Abhaengigkeiten.
+# dlopen candidates are suggestions, not hard dependencies.
 recommends=""
 if [ -s /work/g2p_optional_deps ]; then
   while IFS= read -r pkg; do
     [ -n "$pkg" ] || continue
-    # Versionierte Abhaengigkeiten wie `libc6 (>= 2.34)` ebenfalls erkennen.
-    # dpkg-shlibdeps trennt mit ", ", der erste Eintrag hat kein fuehrendes
-    # Leerzeichen. Beide Formen muessen als bereits vorhanden gelten.
+    # Also recognize versioned dependencies like `libc6 (>= 2.34)`.
+    # dpkg-shlibdeps separates with ", ", the first entry has no leading
+    # space. Both forms must count as already present.
     case ",$depends," in *",$pkg,"*|*", $pkg,"*|*",$pkg ("*|*", $pkg ("*) continue ;; esac
     case ",$recommends," in *",$pkg,"*|*", $pkg,"*) continue ;; esac
     recommends="${recommends:+$recommends, }$pkg"
   done < /work/g2p_optional_deps
 fi"#.to_string(),
     );
-    // `Installed-Size` erwartet dpkg in KiB; ohne das Feld meldet `apt show`
-    // eine Groesse von 0, lintian beanstandet es als fehlend.
+    // dpkg expects `Installed-Size` in KiB; without the field `apt show`
+    // reports a size of 0 and lintian complains that it is missing.
     lines.push(
         "installed_size=$(du -k -s --apparent-size /work/deb 2>/dev/null | cut -f1)".to_string(),
     );
@@ -206,8 +205,8 @@ fi"#.to_string(),
         url = metadata_line(ctx.url),
         description = metadata_line(ctx.description),
     ));
-    // Konfigurationsdateien unter /etc gehoeren in `conffiles`, damit dpkg sie
-    // bei einem Upgrade nicht ueberschreibt.
+    // Configuration files under /etc belong in `conffiles` so that dpkg does
+    // not overwrite them on an upgrade.
     lines.push(
         r#"if [ -d /work/deb/etc ]; then (cd /work/deb && find etc -type f | sed 's|^|/|') > /work/deb/DEBIAN/conffiles; fi"#.to_string(),
     );
@@ -229,9 +228,9 @@ mod tests {
     use crate::core::packaging::PackageArch;
 
     #[test]
-    fn vorabversionen_sortieren_unter_der_endversion() {
-        // `dpkg --compare-versions 0.2.0.alpha.39 gt 0.2.0` ist wahr - die
-        // Alpha wuerde die Endversion blockieren. Mit Tilde nicht.
+    fn prereleases_sort_below_the_final_release() {
+        // `dpkg --compare-versions 0.2.0.alpha.39 gt 0.2.0` is true - the
+        // alpha would block the final release. With the tilde it does not.
         let cases = [
             ("0.2.0.alpha.39", "0.2.0~alpha.39"),
             ("1.2.3.beta.4", "1.2.3~beta.4"),
@@ -251,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn paketname_und_control_tragen_die_tilde() {
+    fn package_name_and_control_carry_the_tilde() {
         let ctx = PackageContext {
             name: "example-app",
             version: "0.2.0.alpha.39",
@@ -279,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn eigenes_debian_verzeichnis_nutzt_dpkg_buildpackage() {
+    fn own_debian_directory_uses_dpkg_buildpackage() {
         let ctx = PackageContext {
             name: "example-app",
             version: "1.0.0",
@@ -305,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn control_enthaelt_dynamic_depends() {
+    fn control_contains_dynamic_depends() {
         let family = DistroFamily::Debian;
         let ctx = PackageContext {
             name: "repo",
@@ -337,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_install_step_beruecksichtigt_cargo_target_dir() {
+    fn cargo_install_step_respects_cargo_target_dir() {
         let family = DistroFamily::Debian;
         let install = crate::core::packaging::cargo_install_step("repo");
         let ctx = PackageContext {
@@ -361,12 +360,12 @@ mod tests {
         assert!(script.contains("[ -d \"$directory\" ] || continue"));
     }
 
-    /// Aufgezeichnete Ausgabe von `dpkg-shlibdeps -O` fuer die zwei Binaries
-    /// eines echten Pakets: beide linken gegen libc und libgcc, `libc6` steht
-    /// jeweils an erster Stelle. Ohne die Form `", x,"` in der Pruefung landete
-    /// `libgcc-s1` doppelt im Feld `Depends`.
+    /// Recorded output of `dpkg-shlibdeps -O` for the two binaries of a real
+    /// package: both link against libc and libgcc, `libc6` comes first each
+    /// time. Without the form `", x,"` in the check, `libgcc-s1` ended up
+    /// twice in the `Depends` field.
     #[test]
-    fn shlibdeps_duplikate_werden_nicht_verdoppelt() {
+    fn shlibdeps_duplicates_are_not_doubled() {
         let recorded = [
             "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
             "libc6 (>= 2.39), libgcc-s1 (>= 4.2)",
@@ -395,10 +394,10 @@ mod tests {
         );
     }
 
-    /// Die generierte Paketierung muss dieselbe Funktion verwenden, sonst
-    /// prueft der Test eine Kopie der Logik statt den Code.
+    /// The generated packaging must use the same function, otherwise the test
+    /// checks a copy of the logic instead of the code.
     #[test]
-    fn paketierung_nutzt_add_dep_fuer_shlibdeps_und_runtime_deps() {
+    fn packaging_uses_add_dep_for_shlibdeps_and_runtime_deps() {
         let family = DistroFamily::Debian;
         let ctx = PackageContext {
             name: "example-app",
@@ -422,12 +421,12 @@ mod tests {
         assert!(!script.contains("*\",$entry,\"*) ;;"), "{script}");
     }
 
-    /// Debian verlangt `copyright` und `changelog.Debian.gz` im Doku-Verzeichnis
-    /// (Policy 12.5/12.7) sowie `Installed-Size` im Control-Feld. Ein
-    /// `/usr/share/licenses/<paket>` ist Arch-Konvention und wird hier nicht
-    /// zusaetzlich gestagt.
+    /// Debian requires `copyright` and `changelog.Debian.gz` in the docs
+    /// directory (Policy 12.5/12.7) as well as `Installed-Size` in the control
+    /// field. A `/usr/share/licenses/<package>` is an Arch convention and is
+    /// not staged additionally here.
     #[test]
-    fn debian_paket_traegt_copyright_changelog_und_installed_size() {
+    fn debian_package_carries_copyright_changelog_and_installed_size() {
         let family = DistroFamily::Debian;
         let ctx = PackageContext {
             name: "example-app",
@@ -453,7 +452,7 @@ mod tests {
         assert!(script.contains("> \"$docdir/copyright\""), "{script}");
         assert!(script.contains("changelog.Debian.gz"), "{script}");
         assert!(script.contains("gzip -9n"), "{script}");
-        // Lizenztexte landen im copyright, nicht als Kopie im Archiv.
+        // License texts go into copyright, not as a copy into the archive.
         assert!(script.contains("LICENSE*") && script.contains("THIRD-PARTY*"));
         assert!(
             script.contains("Installed-Size: ${installed_size:-0}"),

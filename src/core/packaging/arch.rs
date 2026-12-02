@@ -1,4 +1,4 @@
-//! Arch/CachyOS: `.pkg.tar.zst` über `makepkg`.
+//! Arch/CachyOS: `.pkg.tar.zst` via `makepkg`.
 
 use super::{line_echo, metadata_line, PackageContext};
 
@@ -24,8 +24,8 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         return lines;
     }
 
-    // Generischer Weg: erst bauen und nach /work/out stagen, dann Laufzeit-
-    // abhängigkeiten aus den erzeugten Binaries ermitteln und makepkg aufrufen.
+    // Generic path: build and stage into /work/out first, then determine the
+    // runtime dependencies from the built binaries and call makepkg.
     lines.push(super::run_step(&format!(
         "cd /work/src && {}",
         ctx.build_step
@@ -56,26 +56,26 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         .join(" ");
     lines.push(format!("depends=({runtime})"));
     lines.push(
-        r#"# Nur direkte Abhaengigkeiten (DT_NEEDED) auffuehren: `ldd` liefert auch
-# transitive Bibliotheken, die native Pakete nicht als Abhaengigkeit nennen.
-# Der ldconfig-Cache wird einmal gelesen: eine Pipe, die frueh endet
-# (`awk ... exit`), wuerde unter `pipefail` als SIGPIPE (141) abbrechen.
+        r#"# List only direct dependencies (DT_NEEDED): `ldd` also reports
+# transitive libraries that native packages do not name as a dependency.
+# The ldconfig cache is read once: a pipe that ends early
+# (`awk ... exit`) would abort as SIGPIPE (141) under `pipefail`.
 ld_cache=$(ldconfig -p 2>/dev/null || true)
 for binary in $(find /work/out/usr/bin /work/out/usr/sbin /work/out/usr/games /work/out/usr/lib /work/out/usr/lib64 /work/out/usr/libexec -type f -perm -u+x 2>/dev/null); do
   for soname in $(readelf -d "$binary" 2>/dev/null | awk '/\(NEEDED\)/ {gsub(/[\[\]]/, "", $NF); print $NF}'); do
     lib=$(awk -v s="$soname" '$1 == s && $NF !~ /lib32/ && !found { print $NF; found = 1 }' <<< "$ld_cache")
     [ -n "$lib" ] || continue
-    # Nur ein gueltiger Paketname: `pacman -Qoq` kann mehrere Zeilen liefern.
+    # Only a valid package name: `pacman -Qoq` can report several lines.
     package=$(pacman -Qoq "$lib" 2>/dev/null | awk '!/^lib32-/ && /^[a-zA-Z0-9@._+-]+$/ && !found { print; found = 1 }' || true)
     [ -n "$package" ] && depends+=("$package")
   done
 done
-# Icons unter hicolor/ brauchen das Icon-Theme-Paket; ohne es fehlt die
-# Standardgroesse im Desktop-Menue.
+# Icons under hicolor/ need the icon theme package; without it the
+# default size is missing in the desktop menu.
 if [ -d /work/out/usr/share/icons/hicolor ]; then
   depends+=("hicolor-icon-theme")
 fi
-# Ein Python-CLI-Paket braucht den Interpreter.
+# A Python CLI package needs the interpreter.
 if [ -f /work/g2p_python ]; then
   depends+=("python")
 fi
@@ -84,7 +84,7 @@ dep_line=""
 for package in "${depends[@]}"; do
   dep_line="$dep_line $package"
 done
-# dlopen-Kandidaten nur vorschlagen, nie als harte Abhaengigkeit.
+# Only suggest dlopen candidates, never as a hard dependency.
 opt_line=""
 if [ -s /work/g2p_optional_deps ]; then
   while IFS= read -r pkg; do
@@ -94,15 +94,15 @@ if [ -s /work/g2p_optional_deps ]; then
   done < /work/g2p_optional_deps
 fi"#.to_string(),
     );
-    // Direkte Paketierung: Quellen sind bereits gebaut und nach /work/out
-    // gestagt. Ein .pkg.tar.zst mit .PKGINFO/.MTREE ist deterministisch und
-    // braucht weder makepkg noch fakeroot.
+    // Direct packaging: sources are already built and staged into /work/out.
+    // A .pkg.tar.zst with .PKGINFO/.MTREE is deterministic and needs
+    // neither makepkg nor fakeroot.
     let version = super::arch_version(ctx.version);
     lines.push("mkdir -p /work/pkg /work/dist".to_string());
     lines.push(format!(
         r#"installed_size=$(du -sb /work/out 2>/dev/null | cut -f1)
-# Alle gestagten Wurzelverzeichnisse einpacken, nicht nur usr/: Projekte legen
-# auch /etc, /opt oder /var ab, die sonst stillschweigend fehlen wuerden.
+# Pack all staged root directories, not only usr/: projects also place
+# /etc, /opt or /var, which would otherwise be silently missing.
 mapfile -t entries < <(cd /work/out && ls -A | grep -vxE '\.PKGINFO|\.MTREE') || true
 if [ ${{#entries[@]}} -eq 0 ]; then
   echo '[pkg] nothing staged in /work/out - the install step produced no files' >&2
@@ -121,13 +121,13 @@ arch = {arch}
 license = {license}
 PKGINFO_EOF
 for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
-# Das Feld im .PKGINFO heisst `optdepend` (Singular). Mit `optdepends` schreibt
-# man zwar den PKGBUILD-Namen, pacman ignoriert die Zeile aber stillschweigend:
-# die Empfehlung fehlt dann in der lokalen Datenbank und in `pacman -Qip`.
+# The field in .PKGINFO is `optdepend` (singular). With `optdepends` one writes
+# the PKGBUILD name, but pacman silently ignores the line:
+# the recommendation is then missing in the local database and in `pacman -Qip`.
 for opt in $opt_line; do echo "optdepend = $opt" >> /work/out/.PKGINFO; done
-# Konfigurationsdateien als `backup` markieren (Arch-Gegenstueck zu conffiles).
-# Gelesen wird zeilenweise: `for conf in $(find ...)` zerlegt Pfade mit
-# Leerzeichen in mehrere Eintraege und schreibt dann falsche `backup`-Zeilen.
+# Mark configuration files as `backup` (Arch counterpart to conffiles).
+# Read line by line: `for conf in $(find ...)` splits paths with
+# spaces into several entries and then writes wrong `backup` lines.
 if [ -d /work/out/etc ]; then
   while IFS= read -r conf; do
     echo "backup = $conf" >> /work/out/.PKGINFO
@@ -154,7 +154,7 @@ mod tests {
     use crate::core::packaging::PackageArch;
 
     #[test]
-    fn in_tree_pkgbuild_setzt_cargo_target_dir() {
+    fn in_tree_pkgbuild_sets_cargo_target_dir() {
         let family = DistroFamily::Arch;
         let ctx = PackageContext {
             name: "repo",
@@ -178,14 +178,14 @@ mod tests {
     }
 
     #[test]
-    fn eigenes_pkgbuild_nutzt_cargo_target_dir() {
+    fn own_pkgbuild_uses_cargo_target_dir() {
         let pkgbuild = include_str!("../../../packaging/PKGBUILD");
         assert!(pkgbuild.contains("${CARGO_TARGET_DIR:-target}/release"));
         assert!(!pkgbuild.contains("install -Dm755 \"target/release"));
     }
 
     #[test]
-    fn generiertes_paket_enthaelt_pkginfo_und_depends() {
+    fn generated_package_contains_pkginfo_and_depends() {
         let family = DistroFamily::Arch;
         let ctx = PackageContext {
             name: "repo",
@@ -209,19 +209,19 @@ mod tests {
         assert!(script.contains("pacman -Qoq"));
         assert!(script.contains(".PKGINFO"));
         assert!(script.contains("depend = $dep"));
-        // /etc-Dateien werden als Backup markiert.
+        // /etc files are marked as backup.
         assert!(script.contains("backup = $conf"), "{script}");
         assert!(script.contains("bsdtar --zstd"));
-        // /etc, /opt und /var duerfen nicht verloren gehen.
+        // /etc, /opt and /var must not get lost.
         assert!(script.contains("ls -A | grep -vxE"), "{script}");
         assert!(script.contains("${entries[@]}"), "{script}");
         assert!(script.contains("zstd:compression-level=20"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");
         assert!(script.contains("g2p_python"), "{script}");
-        // `.PKGINFO` schreibt das Feld im Singular: `optdepend`. Ein echtes
-        // Arch-Paket belegt es (aufgezeichnet aus ark-26.08.3:
-        // "optdepend = arj: ARJ format support"); `optdepends` ignoriert pacman
-        // stillschweigend, die Empfehlung fehlt dann in der lokalen Datenbank.
+        // `.PKGINFO` writes the field in singular: `optdepend`. A real
+        // Arch package proves it (recorded from ark-26.08.3:
+        // "optdepend = arj: ARJ format support"); `optdepends` is silently
+        // ignored by pacman, the recommendation then misses in the database.
         assert!(script.contains("optdepend = $opt"), "{script}");
         assert!(!script.contains("optdepends = $opt"), "{script}");
         assert!(script.contains("g2p_optional_deps"), "{script}");
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_buildschritt_ist_fail_fast() {
+    fn cmake_build_step_is_fail_fast() {
         let family = DistroFamily::Arch;
         let ctx = PackageContext {
             name: "repo",
@@ -254,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_package_schritt_installiert_binaries_aus_beiden_ordnern() {
+    fn cargo_package_step_installs_binaries_from_both_directories() {
         let family = DistroFamily::Arch;
         let install = crate::core::packaging::cargo_install_step("repo");
         let ctx = PackageContext {

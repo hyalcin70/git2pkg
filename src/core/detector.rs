@@ -1,4 +1,4 @@
-//! Deterministische Erkennung des Build-Systems anhand von Marker-Dateien.
+//! Deterministic detection of the build system from marker files.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -47,8 +47,8 @@ impl BuildSystem {
     }
 }
 
-/// Allgemeine, reproduzierbare Struktur-Signatur eines Repositories.
-/// Enthält niemals den Projekt- oder Repository-Namen.
+/// Generic, reproducible structure signature of a repository.
+/// Never contains the project or repository name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ProjectFingerprint {
     pub signature: String,
@@ -102,9 +102,9 @@ impl ProjectFingerprint {
 }
 
 fn fingerprint_build_system(root: &Path) -> &'static str {
-    // Muss dieselbe Rangfolge wie die echte Erkennung nutzen: viele Projekte
-    // liefern sowohl `configure.ac` als auch `CMakeLists.txt` mit, gebaut wird
-    // aber nach der Detektion (CMake vor Autotools).
+    // Must use the same ranking as the real detection: many projects ship both
+    // `configure.ac` and `CMakeLists.txt`, but are built according to the
+    // detection (CMake before Autotools).
     match detect_build_system(root) {
         BuildSystem::Cargo => "cargo",
         BuildSystem::CMake => "cmake",
@@ -118,8 +118,8 @@ fn fingerprint_build_system(root: &Path) -> &'static str {
     }
 }
 
-/// Zerlegt einen Dateinamen in Wörter: Trennzeichen und CamelCase-Grenzen
-/// gelten als Wortgrenzen (`BuildProject.sh` -> `build`, `project`).
+/// Splits a file name into words: separators and CamelCase boundaries count
+/// as word boundaries (`BuildProject.sh` -> `build`, `project`).
 fn script_tokens(stem: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -148,9 +148,9 @@ fn script_tokens(stem: &str) -> Vec<String> {
     tokens
 }
 
-/// Zerlegt einen Dateinamen in Wörter. Neben Trennzeichen zaehlt auch
-/// CamelCase: `BuildMac.sh` besteht aus `build` und `mac`. Ohne diese Trennung
-/// galt das Skript als ein Wort und der Plattformfilter griff nicht.
+/// Splits a file name into words. Besides separators, CamelCase counts too:
+/// `BuildMac.sh` consists of `build` and `mac`. Without this split the script
+/// counted as one word and the platform filter did not match.
 fn script_stem_tokens(stem: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -177,25 +177,25 @@ fn script_stem_tokens(stem: &str) -> Vec<String> {
     tokens
 }
 
-/// Sucht ein Shell-Skript im Wurzelverzeichnis, das nach Bauen oder
-/// Konfigurieren klingt. Bewusst ohne feste Projekt- oder Dateinamen.
+/// Looks for a shell script in the root directory whose name sounds like
+/// building or configuring. Deliberately without fixed project or file names.
 pub fn find_build_script(root: &Path) -> Option<String> {
     find_build_script_for(root, "")
 }
 
-/// Wie `find_build_script`, bevorzugt aber Skripte für die Ziel-
-/// Distributionsfamilie (`arch`, `debian`, `fedora`, `suse`) und ignoriert
-/// Skripte für fremde Betriebssysteme. Reine Namensheuristik.
-/// Liest die CMake-Flags aus den Bau-Skripten des Projekts.
+/// Like `find_build_script`, but prefers scripts for the target distribution
+/// family (`arch`, `debian`, `fedora`, `suse`) and ignores scripts for foreign
+/// operating systems. Pure name heuristic.
+/// Reads the CMake flags from the project's build scripts.
 ///
-/// Viele Projekte dokumentieren ihre Absicht nur dort (`-DUSE_GTK=3`,
-/// `-DSTATIC=1`). Diese Schalter sind Teil des Projekts, kein Sonderfall:
-/// Sie werden aus jedem plausiblen Bau-Skript gesammelt, nicht aus einer
-/// Liste im Code.
+/// Many projects document their intent only there (`-DUSE_GTK=3`,
+/// `-DSTATIC=1`). These switches are part of the project, not a special case:
+/// they are collected from every plausible build script, not from a list in
+/// the code.
 ///
-/// Ausgeschlossen bleiben Flags, die Ziele oder Pfade setzen - die bestimmt
-/// git2pkg selbst (Installationsprefix, Build-Typ, Paketverzeichnis) - sowie
-/// Werte mit Shell-Variablen, die hier nicht aufgeloest werden koennen.
+/// Flags that set targets or paths stay excluded - git2pkg determines those
+/// itself (install prefix, build type, package directory) - as do values with
+/// shell variables, which cannot be resolved here.
 pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     const BLOCKED_FLAGS: &[&str] = &[
         "CMAKE_INSTALL_PREFIX",
@@ -262,13 +262,13 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         .collect();
     scripts.sort();
 
-    // Ein Skript hat oft mehrere Zweige (Debug/Release, mit/ohne Testbau) und
-    // setzt denselben Schalter unterschiedlich. Widerspruechliche Namen werden
-    // deshalb komplett verworfen, statt einen Wert zu raten.
+    // A script often has several branches (debug/release, with/without tests)
+    // and sets the same switch differently. Conflicting names are therefore
+    // dropped entirely instead of guessing a value.
     let mut values: Vec<(String, Vec<String>)> = Vec::new();
     for script in scripts {
-        // Ein Skript, das eine andere Distribution nennt, beschreibt deren
-        // Paketierung - nicht unsere Konfiguration.
+        // A script that names another distribution describes its packaging -
+        // not our configuration.
         let stem_lc = script
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -292,8 +292,8 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         for token in text.split_whitespace() {
             let token = token
                 .trim_matches(|c: char| c == '"' || c == '\'' || c == '\\' || c == ';' || c == ')');
-            // Schalter stehen oft in Zuweisungen: BUILD_ARGS="-DUSE_GTK=3".
-            // Deshalb wird "-D" irgendwo im Token gesucht, nicht nur am Anfang.
+            // Switches often sit in assignments: BUILD_ARGS="-DUSE_GTK=3".
+            // So "-D" is searched anywhere in the token, not only at the start.
             let Some(position) = token.find("-D") else {
                 continue;
             };
@@ -351,11 +351,11 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     flags
 }
 
-/// Sammelt `-D`-Schalter aus der CI-Konfiguration des Projekts.
+/// Collects `-D` switches from the project's CI configuration.
 ///
-/// Workflows enthalten oft den kanonischen Linux-Build. Es werden nur Zeilen
-/// gelesen, die keine fremde Plattform nennen; damit fallen macOS- und
-/// Windows-Jobs heraus, ohne die YAML-Struktur zu interpretieren.
+/// Workflows often contain the canonical Linux build. Only lines that name no
+/// foreign platform are read; that removes macOS and Windows jobs without
+/// interpreting the YAML structure.
 pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
     const FOREIGN: &[&str] = &[
         "macos", "windows", "msvc", "mingw", "darwin", "osx", "android", "ios",
@@ -390,9 +390,9 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
-        // `runs-on` bestimmt die Plattform eines Jobs. Fremde Jobs werden bis
-        // zum naechsten `runs-on` uebersprungen, statt jede Zeile einzeln zu
-        // pruefen - sonst rutschen Flags aus dem macOS-Job durch.
+        // `runs-on` determines the platform of a job. Foreign jobs are skipped
+        // until the next `runs-on` instead of checking every line individually
+        // - otherwise flags from the macOS job slip through.
         let mut skip_job = false;
         for line in text.lines() {
             let lower = line.to_ascii_lowercase();
@@ -451,7 +451,7 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
     flags
 }
 
-/// Flags aus den Bau-Skripten und der CI zusammengefuehrt, ohne Doppelte.
+/// Flags from build scripts and CI merged, without duplicates.
 pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     let mut flags = build_script_cmake_flags(root, family);
     for flag in ci_workflow_cmake_flags(root) {
@@ -462,17 +462,17 @@ pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     flags
 }
 
-/// Liest die in `CMakeLists.txt` genannten Pakete und uebersetzt sie in
-/// Distributionspakete.
+/// Reads the packages named in `CMakeLists.txt` and translates them into
+/// distribution packages.
 ///
-/// Die Heilung reagiert sonst erst, wenn CMake abbricht - bei Projekten mit
-/// eigenem Superbuild liegen dazwischen viele Minuten. Was das Projekt selbst
-/// per `find_package` verlangt, ist dagegen sofort bekannt.
+/// Healing otherwise reacts only when CMake aborts - for projects with their
+/// own superbuild many minutes pass in between. What the project itself
+/// requires via `find_package`, by contrast, is known immediately.
 pub fn declared_cmake_packages(root: &Path, package_manager: &str) -> Vec<String> {
     const MAX_PACKAGES: usize = 20;
-    // Auch verschachtelte CMakeLists lesen: grosse Projekte deklarieren ihre
-    // Abhaengigkeiten oft erst in Unterverzeichnissen (src/<modul>/...).
-    // Bau- und Fremdverzeichnisse bleiben aussen vor.
+    // Read nested CMakeLists too: large projects often declare their
+    // dependencies only in subdirectories (src/<module>/...).
+    // Build and foreign directories stay excluded.
     let mut files: Vec<PathBuf> = Vec::new();
     collect_cmake_files(root, 0, &mut files);
     let mut packages: Vec<String> = Vec::new();
@@ -517,7 +517,7 @@ pub fn declared_cmake_packages(root: &Path, package_manager: &str) -> Vec<String
     packages
 }
 
-/// Sammelt CMakeLists.txt und *.cmake bis zu einer begrenzten Tiefe.
+/// Collects CMakeLists.txt and *.cmake up to a limited depth.
 fn collect_cmake_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) {
     const MAX_DEPTH: usize = 3;
     const MAX_FILES: usize = 120;
@@ -586,9 +586,9 @@ pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
         "container",
         "containers",
     ];
-    // Nur echte Bau-/Konfigurationsskripte; `install.sh`, `setup.sh` und
-    // `package.sh` installieren oder paketieren meist nur und würden den
-    // Build-Schritt nicht ersetzen.
+    // Only real build/configuration scripts; `install.sh`, `setup.sh` and
+    // `package.sh` usually only install or package and would not replace the
+    // build step.
     const BUILD: &[&str] = &["build", "compile", "make", "bootstrap", "configure"];
     const FOREIGN: &[&str] = &[
         "mac", "macos", "osx", "darwin", "windows", "mingw", "msvc", "android", "ios", "freebsd",
@@ -633,7 +633,7 @@ pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
                 if wanted.contains(&token) {
                     return true;
                 }
-                // Auch zusammengeschriebene Namen wie `buildfedora` erkennen.
+                // Also recognize concatenated names such as `buildfedora`.
                 for prefix in BUILD {
                     if let Some(rest) = token.strip_prefix(prefix) {
                         if wanted
@@ -721,13 +721,13 @@ fn uses_toolkit(text: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| text.contains(needle))
 }
 
-/// CMake-Projekte mit einem Unterverzeichnis `deps/` enthalten lokale Abhängigkeiten
-/// in `deps/CMakeLists.txt`, die vor dem Hauptprojekt gebaut werden müssen.
+/// CMake projects with a `deps/` subdirectory contain local dependencies in
+/// `deps/CMakeLists.txt` that must be built before the main project.
 pub fn has_local_deps(root: &Path) -> bool {
     root.join("deps/CMakeLists.txt").is_file() || root.join("third_party/CMakeLists.txt").is_file()
 }
 
-/// Generische Erkennung von qmake-Projekten über `.pro`-Dateien.
+/// Generic detection of qmake projects via `.pro` files.
 pub fn has_qmake_project(root: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(root) else {
         return false;
@@ -783,7 +783,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deklarierte_pakete_aus_unterverzeichnissen() {
+    fn declared_packages_from_subdirectories() {
         let root = std::env::temp_dir().join(format!("g2p-decl2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src/example-module")).unwrap();
@@ -799,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn deklarierte_cmake_pakete_werden_uebersetzt() {
+    fn declared_cmake_packages_are_translated() {
         let root = std::env::temp_dir().join(format!("g2p-decl-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -816,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_flags_aus_der_ci() {
+    fn cmake_flags_from_ci() {
         let root = std::env::temp_dir().join(format!("g2p-ci-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
@@ -838,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_flags_aus_bau_skripten() {
+    fn cmake_flags_from_build_scripts() {
         let root = std::env::temp_dir().join(format!("g2p-flags-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -851,14 +851,14 @@ mod tests {
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DSTATIC=ON".to_string()), "{flags:?}");
-        // Wie im echten Projekt: Schalter in einer Variablenzuweisung.
+        // As in the real project: a switch inside a variable assignment.
         std::fs::write(root.join("args.sh"), "BUILD_ARGS=\"-DUSE_TOOLKIT=3\"\n").unwrap();
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(flags.contains(&"-DUSE_TOOLKIT=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DCOUNT=2".to_string()), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("CMAKE_INSTALL_PREFIX")));
         assert!(!flags.iter().any(|f| f.contains("NOPE")));
-        // Widerspruechliche Zweige: der Schalter wird gar nicht uebernommen.
+        // Conflicting branches: the switch is not taken over at all.
         std::fs::write(
             root.join("other.sh"),
             "cmake -DTOGGLE=1\ncmake -DTOGGLE=0\n",
@@ -866,8 +866,8 @@ mod tests {
         .unwrap();
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(!flags.iter().any(|f| f.contains("TOGGLE")), "{flags:?}");
-        // CamelCase-Plattformnamen muessen wie getrennte Woerter wirken:
-        // `BuildMac.sh` beschreibt macOS und darf Linux-Flags nicht liefern.
+        // CamelCase platform names must act like separate words:
+        // `BuildMac.sh` describes macOS and must not yield Linux flags.
         std::fs::write(
             root.join("BuildMac.sh"),
             "cmake -S . -B build -DMAC_ONLY=1\n",
@@ -901,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerabdruck_ist_generisch_und_stabil() {
+    fn fingerprint_is_generic_and_stable() {
         let root = temp_root(
             "fingerprint",
             &[
@@ -924,7 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_folgt_der_echten_erkennung() {
+    fn fingerprint_follows_real_detection() {
         let root = temp_root("mixed", &["CMakeLists.txt", "configure.ac", "configure"]);
         assert_eq!(detect_build_system(&root), BuildSystem::CMake);
         let fingerprint = ProjectFingerprint::from_root(&root);
@@ -934,28 +934,28 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_cargo() {
+    fn detects_cargo() {
         let root = temp_root("cargo", &["Cargo.toml", "Makefile"]);
         assert_eq!(detect_build_system(&root), BuildSystem::Cargo);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn erkennt_python_setup_py() {
+    fn detects_python_setup_py() {
         let root = temp_root("py-setup", &["setup.py"]);
         assert_eq!(detect_build_system(&root), BuildSystem::Python);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn erkennt_autotools() {
+    fn detects_autotools() {
         let root = temp_root("autotools", &["configure.ac", "Makefile.am"]);
         assert_eq!(detect_build_system(&root), BuildSystem::Autotools);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn erkennt_cmake_und_meson() {
+    fn detects_cmake_and_meson() {
         let cmake = temp_root("cmake", &["CMakeLists.txt"]);
         assert_eq!(detect_build_system(&cmake), BuildSystem::CMake);
         fs::remove_dir_all(cmake).unwrap();
@@ -966,7 +966,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_go_python_make() {
+    fn detects_go_python_make() {
         let go = temp_root("go", &["go.mod"]);
         assert_eq!(detect_build_system(&go), BuildSystem::Go);
         fs::remove_dir_all(go).unwrap();
@@ -981,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_qmake_nur_ohne_cmake() {
+    fn detects_qmake_only_without_cmake() {
         let pro = temp_root("qmake", &["src.pro"]);
         assert_eq!(detect_build_system(&pro), BuildSystem::Qmake);
         fs::remove_dir_all(pro).unwrap();
@@ -992,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_deps_cmake() {
+    fn detects_deps_cmake() {
         let root = temp_root("deps", &["CMakeLists.txt", "deps/CMakeLists.txt"]);
         assert!(has_local_deps(&root));
         fs::remove_dir_all(root).unwrap();
@@ -1003,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn build_skripte_werden_nach_ziel_distro_gewaehlt() {
+    fn build_scripts_are_chosen_by_target_distro() {
         let root = temp_root(
             "script-family",
             &["BuildFedora.sh", "BuildLinux.sh", "BuildMac.sh"],
@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn unbekannt_ohne_marker() {
+    fn unknown_without_markers() {
         let root = temp_root("none", &["README.md"]);
         assert_eq!(detect_build_system(&root), BuildSystem::Unknown);
         fs::remove_dir_all(root).unwrap();

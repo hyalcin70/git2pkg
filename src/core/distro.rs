@@ -1,5 +1,5 @@
-//! Erkennung der Host-Distribution anhand von /etc/os-release.
-//! Reine, deterministische Logik ohne Netzwerk und externe Prozesse.
+//! Detection of the host distribution from /etc/os-release.
+//! Pure, deterministic logic without network and external processes.
 
 use std::fs;
 
@@ -12,7 +12,7 @@ pub enum DistroFamily {
     Unknown,
 }
 
-/// Vom Nutzer wählbares Paketziel. `Auto` bedeutet immer die Host-Distribution.
+/// Package target the user can choose. `Auto` always means the host distro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetDistro {
     Auto,
@@ -22,11 +22,11 @@ pub enum TargetDistro {
     Suse,
 }
 
-/// Ergebnis von `--target=...`: Familie plus optionales Container-Image.
+/// Result of `--target=...`: family plus optional container image.
 ///
-/// `debian:13` und `ubuntu:24.04` waehlen gezielt ein Release; ohne Tag bleibt
-/// es bei der Familienwahl (`latest`). Unbekannte Repositories werden
-/// abgelehnt, damit nie stillschweigend ein falsches Image gebaut wird.
+/// `debian:13` and `ubuntu:24.04` pin a release explicitly; without a tag the
+/// family default stays (`latest`). Unknown repositories are rejected so that
+/// a wrong image is never built silently.
 pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
     let value = value.trim();
     if value.is_empty() {
@@ -49,7 +49,7 @@ pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
     Some((distro, Some(format!("{}:{}", repo, tag))))
 }
 
-/// Erlaubte Zeichen eines Image-Repositorys bzw. Tags.
+/// Allowed characters of an image repository or tag.
 fn valid_image_part(value: &str, extra: &str) -> bool {
     !value.is_empty()
         && value.len() <= 120
@@ -90,7 +90,7 @@ impl TargetDistro {
         }
     }
 
-    /// Effektive Container-Distro inklusive Basis-Image und Paketmanager.
+    /// Effective container distro including base image and package manager.
     pub fn info(&self, host: &DistroInfo) -> DistroInfo {
         match self {
             Self::Auto => host.clone(),
@@ -115,16 +115,16 @@ impl DistroInfo {
             .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
             .unwrap_or_default();
         let mut info = Self::from_os_release(&content);
-        // Das Build-Image folgt der Host-Version: ein Paket, das gegen eine
-        // neuere glibc gebaut wurde, laesst sich auf dem Host nicht
-        // installieren (Mint 22.3 = Ubuntu 24.04, nicht ubuntu:latest).
+        // The build image follows the host version: a package built against a
+        // newer glibc cannot be installed on the host (Mint 22.3 = Ubuntu
+        // 24.04, not ubuntu:latest).
         if let Some(image) = pinned_image(&content, upstream_ubuntu_version().as_deref()) {
             info.base_image = image;
         }
         info
     }
 
-    /// Synthetische Distro-Info für ein explizites Ziel (Cross-Build).
+    /// Synthetic distro info for an explicit target (cross build).
     pub fn for_family(family: DistroFamily) -> Self {
         let os_release = match family {
             DistroFamily::Arch => "ID=arch\nNAME=\"Arch Linux\"\n",
@@ -184,7 +184,7 @@ impl DistroInfo {
     }
 }
 
-/// Kurzform für `DistroInfo::detect`.
+/// Short form for `DistroInfo::detect`.
 pub fn detect_distro() -> DistroInfo {
     DistroInfo::detect()
 }
@@ -230,7 +230,7 @@ fn classify(id: &str, id_like: &[String]) -> DistroFamily {
     }
 }
 
-/// Wert eines Schluessels aus einer `key=value`-Datei (os-release, lsb-release).
+/// Value of a key from a `key=value` file (os-release, lsb-release).
 fn release_value(content: &str, key: &str) -> Option<String> {
     content.lines().find_map(|line| {
         let line = line.trim();
@@ -245,17 +245,17 @@ fn release_value(content: &str, key: &str) -> Option<String> {
     })
 }
 
-/// Liest die Ubuntu-Basisversion von Mint (`/etc/upstream-release/lsb-release`).
+/// Reads the Ubuntu base version of Mint (`/etc/upstream-release/lsb-release`).
 fn upstream_ubuntu_version() -> Option<String> {
     let content = fs::read_to_string("/etc/upstream-release/lsb-release").ok()?;
     release_value(&content, "DISTRIB_RELEASE")
 }
 
-/// Bild-Tag, das zur Host-Distribution und -Version passt.
+/// Image tag matching the host distribution and version.
 ///
-/// Rolling-Release-Distributionen bleiben bei `latest`; feste Releases werden
-/// auf ihre eigene Version gepinnt, damit der Build dieselbe glibc und
-/// dieselben Bibliotheksversionen sieht wie der Host.
+/// Rolling-release distributions stay on `latest`; fixed releases are pinned
+/// to their own version so the build sees the same glibc and the same library
+/// versions as the host.
 fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<String> {
     let id = release_value(os_release, "ID")?.to_ascii_lowercase();
     let version = release_value(os_release, "VERSION_ID");
@@ -264,7 +264,7 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
             .filter(|value| value.chars().next().is_some_and(|c| c.is_ascii_digit()))
             .map(|value| format!("debian:{value}")),
         "ubuntu" => version.map(|value| format!("ubuntu:{value}")),
-        // Mint ist Ubuntu-basiert und hat keine eigenen Images.
+        // Mint is Ubuntu-based and has no images of its own.
         "linuxmint" | "lmde" => upstream_version.map(|value| format!("ubuntu:{value}")),
         "fedora" => version.map(|value| format!("fedora:{value}")),
         "opensuse-leap" | "opensuse" => version
@@ -280,37 +280,37 @@ mod target_tests {
     use super::{parse_target, TargetDistro};
 
     #[test]
-    fn ziel_mit_release_wird_erkannt() {
-        let (distro, image) = parse_target("ubuntu:24.04").expect("gueltig");
+    fn target_with_release_is_detected() {
+        let (distro, image) = parse_target("ubuntu:24.04").expect("valid");
         assert_eq!(distro, TargetDistro::Debian);
         assert_eq!(image.as_deref(), Some("ubuntu:24.04"));
 
-        let (distro, image) = parse_target("debian:13").expect("gueltig");
+        let (distro, image) = parse_target("debian:13").expect("valid");
         assert_eq!(distro, TargetDistro::Debian);
         assert_eq!(image.as_deref(), Some("debian:13"));
 
-        let (distro, image) = parse_target("fedora:45").expect("gueltig");
+        let (distro, image) = parse_target("fedora:45").expect("valid");
         assert_eq!(distro, TargetDistro::Fedora);
         assert_eq!(image.as_deref(), Some("fedora:45"));
 
-        let (distro, image) = parse_target("opensuse/leap:16.1").expect("gueltig");
+        let (distro, image) = parse_target("opensuse/leap:16.1").expect("valid");
         assert_eq!(distro, TargetDistro::Suse);
         assert_eq!(image.as_deref(), Some("opensuse/leap:16.1"));
     }
 
     #[test]
-    fn ziel_ohne_tag_bleibt_familienwahl() {
-        let (distro, image) = parse_target("debian").expect("gueltig");
+    fn target_without_tag_stays_family_choice() {
+        let (distro, image) = parse_target("debian").expect("valid");
         assert_eq!(distro, TargetDistro::Debian);
         assert_eq!(image, None);
 
-        let (distro, image) = parse_target("auto").expect("gueltig");
+        let (distro, image) = parse_target("auto").expect("valid");
         assert_eq!(distro, TargetDistro::Auto);
         assert_eq!(image, None);
     }
 
     #[test]
-    fn unsinnige_ziele_werden_abgelehnt() {
+    fn invalid_targets_are_rejected() {
         assert!(parse_target("unbekannt:1").is_none());
         assert!(parse_target("debian:1 3").is_none());
         assert!(parse_target("debian:").is_none());
@@ -323,20 +323,20 @@ mod image_tests {
     use super::pinned_image;
 
     #[test]
-    fn bild_folgt_der_host_version() {
+    fn image_follows_host_version() {
         let debian = "ID=debian\nVERSION_ID=\"13\"\n";
         assert_eq!(pinned_image(debian, None).as_deref(), Some("debian:13"));
 
         let ubuntu = "ID=ubuntu\nVERSION_ID=\"26.10\"\n";
         assert_eq!(pinned_image(ubuntu, None).as_deref(), Some("ubuntu:26.10"));
 
-        // Mint hat kein eigenes Image: die Ubuntu-Basis zaehlt.
+        // Mint has no image of its own: the Ubuntu base counts.
         let mint = "ID=linuxmint\nVERSION_ID=\"22.3\"\n";
         assert_eq!(
             pinned_image(mint, Some("24.04")).as_deref(),
             Some("ubuntu:24.04")
         );
-        // Ohne upstream-Angabe bleibt das Standard-Image.
+        // Without an upstream entry the standard image stays.
         assert_eq!(pinned_image(mint, None), None);
 
         let fedora = "ID=fedora\nVERSION_ID=45\n";
@@ -348,7 +348,7 @@ mod image_tests {
             Some("opensuse/leap:16.1")
         );
 
-        // Rolling-Release bleibt bei latest.
+        // Rolling release stays on latest.
         let arch = "ID=arch\n";
         assert_eq!(pinned_image(arch, None), None);
         let cachy = "ID=cachyos\nID_LIKE=arch\n";
@@ -362,7 +362,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arch_und_cachyos_werden_erkannt() {
+    fn arch_and_cachyos_are_detected() {
         let info = DistroInfo::from_os_release("ID=cachyos\nID_LIKE=\"arch\"\nNAME=\"CachyOS\"\n");
         assert_eq!(info.family, DistroFamily::Arch);
         assert_eq!(info.base_image, "archlinux:latest");
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn debian_und_ubuntu_werden_erkannt() {
+    fn debian_and_ubuntu_are_detected() {
         let info = DistroInfo::from_os_release("ID=ubuntu\nID_LIKE=debian\nNAME=\"Ubuntu\"\n");
         assert_eq!(info.family, DistroFamily::Debian);
         assert_eq!(info.base_image, "ubuntu:latest");
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn target_keys_werden_geparst() {
+    fn target_keys_are_parsed() {
         assert_eq!(TargetDistro::from_key("auto"), TargetDistro::Auto);
         assert_eq!(TargetDistro::from_key("arch"), TargetDistro::Arch);
         assert_eq!(TargetDistro::from_key("ubuntu"), TargetDistro::Debian);
@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn ziel_distro_waehlt_passendes_image() {
+    fn target_distro_chooses_matching_image() {
         let host = DistroInfo::for_family(DistroFamily::Arch);
         assert_eq!(TargetDistro::Auto.info(&host).family, DistroFamily::Arch);
         assert_eq!(
@@ -406,26 +406,26 @@ mod tests {
     }
 
     #[test]
-    fn debian_nutzt_debian_image() {
+    fn debian_uses_debian_image() {
         let info = DistroInfo::from_os_release("ID=debian\nID_LIKE=debian\nNAME=\"Debian\"\n");
         assert_eq!(info.base_image, "debian:stable-slim");
     }
 
     #[test]
-    fn ubuntu_nutzt_ubuntu_image() {
+    fn ubuntu_uses_ubuntu_image() {
         let info = DistroInfo::from_os_release("ID=ubuntu\nID_LIKE=debian\nNAME=\"Ubuntu\"\n");
         assert_eq!(info.base_image, "ubuntu:latest");
     }
 
     #[test]
-    fn fedora_wird_erkannt() {
+    fn fedora_is_detected() {
         let info = DistroInfo::from_os_release("ID=fedora\nNAME=\"Fedora Linux\"\n");
         assert_eq!(info.family, DistroFamily::Fedora);
         assert_eq!(info.search_command, "dnf provides");
     }
 
     #[test]
-    fn opensuse_wird_erkannt() {
+    fn opensuse_is_detected() {
         let info = DistroInfo::from_os_release(
             "ID=opensuse-leap\nID_LIKE=\"suse opensuse\"\nNAME=\"openSUSE Leap\"\n",
         );
@@ -435,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn unbekannte_distro_faellt_auf_arch_zurueck() {
+    fn unknown_distro_falls_back_to_arch() {
         let info = DistroInfo::from_os_release("ID=gensomething\nNAME=\"Gen\"\n");
         assert_eq!(info.family, DistroFamily::Unknown);
         assert_eq!(info.base_image, "archlinux:latest");
