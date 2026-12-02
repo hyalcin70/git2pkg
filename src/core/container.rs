@@ -1066,6 +1066,47 @@ fn workspace_mount(work: &Path) -> String {
 /// `.deb` and `apt`, even when the host is Arch. Without this derivation an
 /// impossible combination of guest family and image would arise
 /// (for example `pacman` in an Ubuntu container).
+/// Key that identifies the package source of a build: family, package manager
+/// and container image. Packages resolved for another key must not be reused.
+pub fn target_package_key(info: &DistroInfo) -> String {
+    format!(
+        "{}|{}|{}",
+        crate::core::resolver::family_key(&info.family),
+        info.package_manager,
+        info.base_image
+    )
+}
+
+/// Packages from an earlier attempt may be pre-installed when they were
+/// resolved for the same target. Everything else is ignored.
+fn carry_over_packages(
+    known: Vec<String>,
+    previous: &[String],
+    previous_target: Option<&str>,
+    target: &str,
+) -> Vec<String> {
+    let mut packages = known;
+    let Some(previous_target) = previous_target else {
+        return packages;
+    };
+    if previous_target != target {
+        return packages;
+    }
+    for package in previous {
+        if !packages.contains(package) {
+            packages.push(package.clone());
+        }
+    }
+    packages
+}
+
+fn send_resolved_packages(tx: &Sender<BuildEvent>, target: &str, packages: &[String]) {
+    let _ = tx.send(BuildEvent::ResolvedPackages {
+        target: target.to_string(),
+        packages: packages.to_vec(),
+    });
+}
+
 fn resolved_target_info(config: &BuildConfig) -> DistroInfo {
     let mut info = config.target_distro.info(&config.distro);
     if let Some(image) = config
@@ -1455,6 +1496,12 @@ pub struct BuildConfig {
     pub skip_deps: bool,
     /// Additional include paths derived from missing headers/pkg-config.
     pub include_dirs: Vec<String>,
+    /// Packages verified for the same target in an earlier attempt. They are
+    /// pre-installed instead of being rediscovered through build errors.
+    pub preinstall: Vec<String>,
+    /// Target key the packages above were resolved for. They are used only
+    /// while the key still matches (same family, package manager and image).
+    pub preinstall_target: Option<String>,
     /// Existing workspace of a failed GUI attempt.
     /// Reused for a strategy retry instead of cloning again.
     pub workspace: Option<PathBuf>,
@@ -1472,6 +1519,12 @@ pub enum BuildEvent {
     Failed(String),
     ContainerStarted(String),
     Workspace(PathBuf),
+    /// Verified packages of the running container and the target they belong
+    /// to. The GUI keeps them for the next attempt; one run keeps them itself.
+    ResolvedPackages {
+        target: String,
+        packages: Vec<String>,
+    },
     Cancelled,
 }
 
@@ -3270,7 +3323,32 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         });
     }
     let mut db_synced = false;
-    let mut extra_packages: Vec<String> = learned_packages;
+    // A package name means nothing on another distribution or package manager,
+    // so the target decides whether the earlier list may be reused.
+    let declared_target = resolved_target_info(config);
+    let target_key = target_package_key(&declared_target);
+    let learned_count = learned_packages.len();
+    let mut extra_packages = carry_over_packages(
+        learned_packages,
+        &config.preinstall,
+        config.preinstall_target.as_deref(),
+        &target_key,
+    );
+    if extra_packages.len() > learned_count
+        && config.preinstall_target.as_deref() == Some(target_key.as_str())
+    {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[pkg] keeping {} verified package(s) from the previous attempt: {}",
+            extra_packages.len() - learned_count,
+            extra_packages[learned_count..].join(" ")
+        )));
+    } else if !config.preinstall.is_empty() {
+        let _ = tx.send(BuildEvent::Log(
+            "[pkg] packages from the previous attempt belong to another target - resolving again"
+                .to_string(),
+        ));
+    }
+    send_resolved_packages(tx, &target_key, &extra_packages);
     let mut cmake_flags: Vec<String> = Vec::new();
     // The initial value is only a placeholder; every attempt sets it anew.
     #[allow(unused_assignments)]
@@ -3301,8 +3379,6 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // How often a dead container was replaced.
     let mut dead_container_retries: u8 = 0;
     // Target metadata for the pre-analysis (package manager name).
-    let declared_target = resolved_target_info(config);
-    let _ = &declared_target;
     'attempt: loop {
         if config.cancel_flag.load(Ordering::Relaxed) {
             return Err(abort_running_build(&container, config, tx));
@@ -3407,6 +3483,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     fresh.join(" ")
                 )));
                 extra_packages.extend(fresh);
+                send_resolved_packages(tx, &target_key, &extra_packages);
             }
             // The project declares what it looks for: `find_package(X)` in its
             // own CMakeLists. When the distribution ships a config for X, point
@@ -4233,6 +4310,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             resolved_now += 1;
             if !extra_packages.contains(&package) {
                 extra_packages.push(package.clone());
+                send_resolved_packages(tx, &target_key, &extra_packages);
             }
         }
         if resolved_now > 0 {
@@ -6942,10 +7020,59 @@ mod tests {
             jobs: None,
             skip_deps: false,
             include_dirs: Vec::new(),
+            preinstall: Vec::new(),
+            preinstall_target: None,
             workspace: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             container_id: Arc::new(Mutex::new(None)),
         }
+    }
+
+    #[test]
+    fn packages_are_only_carried_over_for_the_same_target() {
+        let known = vec!["pkg-a".to_string()];
+        let previous = vec![
+            "pkg-b".to_string(),
+            "pkg-c".to_string(),
+            // Already learned: must not appear twice.
+            "pkg-a".to_string(),
+        ];
+        let key = "arch|pacman|archlinux:latest";
+        let kept = carry_over_packages(known.clone(), &previous, Some(key), key);
+        assert_eq!(
+            kept,
+            vec![
+                "pkg-a".to_string(),
+                "pkg-b".to_string(),
+                "pkg-c".to_string()
+            ]
+        );
+
+        // Another distribution or image: the package names mean nothing there.
+        let other = carry_over_packages(
+            known.clone(),
+            &previous,
+            Some(key),
+            "suse|zypper|opensuse/tumbleweed:latest",
+        );
+        assert_eq!(other, known);
+
+        // No recorded target (first attempt): nothing to carry over.
+        let fresh = carry_over_packages(known.clone(), &previous, None, key);
+        assert_eq!(fresh, known);
+    }
+
+    #[test]
+    fn the_target_key_covers_family_manager_and_image() {
+        let arch = DistroInfo::from_os_release("ID=arch\n");
+        let leap = DistroInfo::from_os_release("ID=opensuse-leap\nVERSION_ID=\"16.1\"\n");
+        assert_eq!(target_package_key(&arch), target_package_key(&arch.clone()));
+        assert_ne!(target_package_key(&arch), target_package_key(&leap));
+
+        // Same family, same manager, different image: still another target.
+        let mut tumbleweed = leap.clone();
+        tumbleweed.base_image = "opensuse/tumbleweed:latest".to_string();
+        assert_ne!(target_package_key(&leap), target_package_key(&tumbleweed));
     }
 
     #[test]

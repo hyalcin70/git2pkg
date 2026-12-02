@@ -147,7 +147,14 @@ the repository structure or the workflow changes.
   actually resolved, up to `GIT2PKG_MAX_HEAL_ROUNDS` (default 20, clamped to
   1-200). A round without progress switches to the next strategy instead of
   looping. Each round with progress logs
-  `[retry] round X/Y - N new dependencies resolved`.
+  `[retry] round X/Y - N new dependencies resolved`. The verified packages stay
+  in the pre-install list of every later attempt, and a GUI retry with the next
+  strategy reuses them too as long as family, package manager and container
+  image are unchanged (`target_package_key`); the list is logged as
+  `[pkg] keeping N verified package(s) from the previous attempt`. The GUI stores
+  the list together with the selection (repository URL, target family, release)
+  and drops it as soon as either changes, so it never reaches another project or
+  another target.
 - Failures are classified (dependency, version/ABI, bundled dependency,
   source/compiler, packaging, no artifact, empty package, toolchain). If no
   dependency pattern remains and the failure is a source or packaging error, the

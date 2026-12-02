@@ -211,6 +211,8 @@ pub fn run_cli(url: &str) {
         newer_gxx: false,
         skip_deps: false,
         include_dirs: Vec::new(),
+        preinstall: Vec::new(),
+        preinstall_target: None,
         workspace: None,
         cancel_flag,
         container_id: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -263,6 +265,9 @@ pub fn run_cli(url: &str) {
             BuildEvent::Workspace(path) => {
                 build_log.attach(&path, url);
             }
+            // One CLI run keeps the verified packages itself; only a GUI retry
+            // starts a new run and needs the list.
+            BuildEvent::ResolvedPackages { .. } => {}
             BuildEvent::Cancelled => {
                 let line = "[warn] build cancelled by the user.";
                 say_err(line);

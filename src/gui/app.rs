@@ -97,6 +97,14 @@ pub struct Git2PkgApp {
     error: Option<String>,
     last_failed_url: Option<String>,
     last_workspace: Option<PathBuf>,
+    /// Packages the running attempt has verified and installed, and the target
+    /// they belong to. A retry of the same selection reuses them.
+    resolved_packages: Vec<String>,
+    resolved_target: Option<String>,
+    /// Selection (URL, target family and release) the packages belong to.
+    resolved_selection: Option<String>,
+    /// Selection of the build that is currently running.
+    build_selection: Option<String>,
     last_log_dir: Option<PathBuf>,
     next_strategy: BuildStrategy,
     confirm_install: bool,
@@ -123,6 +131,12 @@ fn dialog_scroll_height(ctx: &egui::Context) -> f32 {
 }
 
 /// Uniform, opaque dialog frame with calm inner padding.
+/// Selection a build belongs to: repository URL, target family and release.
+/// Packages may only be reused while this key stays identical.
+fn selection_key(url: &str, target: TargetDistro, image: &str) -> String {
+    format!("{}|{}|{}", url.trim(), target.key(), image.trim())
+}
+
 /// Suggested file name for the current build log.
 ///
 /// `git2pkg-build-<repo>-<attempt>.log`: the repository identifies the build,
@@ -386,6 +400,10 @@ impl Git2PkgApp {
             error: None,
             last_failed_url: None,
             last_workspace: None,
+            resolved_packages: Vec::new(),
+            resolved_target: None,
+            resolved_selection: None,
+            build_selection: None,
             last_log_dir: settings.last_log_dir.clone(),
             next_strategy: BuildStrategy::Default,
             confirm_install: false,
@@ -576,6 +594,21 @@ impl Git2PkgApp {
         Some(result)
     }
 
+    /// Drops the remembered packages as soon as the user changes the
+    /// repository or the target. They belong to exactly one selection.
+    fn drop_packages_if_selection_changed(&mut self) {
+        if self.resolved_selection.is_none() {
+            return;
+        }
+        let current = selection_key(&self.url, self.target_distro, &self.target_image);
+        if self.resolved_selection.as_deref() == Some(current.as_str()) {
+            return;
+        }
+        self.resolved_packages.clear();
+        self.resolved_target = None;
+        self.resolved_selection = None;
+    }
+
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
         if self.building || !self.engine_available {
             return;
@@ -620,6 +653,11 @@ impl Git2PkgApp {
         ));
 
         let (tx, rx) = mpsc::channel();
+        // Only the same selection may reuse the earlier packages: another URL
+        // is another project, another target another package source.
+        let selection = selection_key(&url, self.target_distro, &self.target_image);
+        let carry = self.resolved_selection.as_deref() == Some(selection.as_str());
+        self.build_selection = Some(selection);
         let config = BuildConfig {
             url,
             git_ref: None,
@@ -642,6 +680,16 @@ impl Git2PkgApp {
             newer_gxx: false,
             skip_deps: false,
             include_dirs: Vec::new(),
+            preinstall: if carry {
+                self.resolved_packages.clone()
+            } else {
+                Vec::new()
+            },
+            preinstall_target: if carry {
+                self.resolved_target.clone()
+            } else {
+                None
+            },
             workspace: self.last_workspace.clone(),
             cancel_flag: self.cancel_flag.clone(),
             container_id: self.container_id.clone(),
@@ -724,6 +772,13 @@ impl Git2PkgApp {
                         self.log.push_str(&text);
                         self.log.push('\n');
                         changed = true;
+                    }
+                    Ok(BuildEvent::ResolvedPackages { target, packages }) => {
+                        // Keep them for exactly the selection this build was
+                        // started with; a later target change drops them.
+                        self.resolved_selection = self.build_selection.clone();
+                        self.resolved_target = Some(target);
+                        self.resolved_packages = packages;
                     }
                     Ok(BuildEvent::Finished(outcome)) => {
                         self.step = self.texts().success_step().to_string();
@@ -941,6 +996,7 @@ impl eframe::App for Git2PkgApp {
         self.ensure_app_icon(ctx);
         self.ensure_linux_badge(ctx);
         self.poll(ctx);
+        self.drop_packages_if_selection_changed();
         let texts = self.texts();
 
         // Toolbar: top right theme, language and container engine.
@@ -2298,6 +2354,29 @@ mod tests {
         );
         // Without a usable URL the neutral fallback keeps the scheme intact.
         assert_eq!(suggested_log_filename(1, ""), "git2pkg-build-repo-1.log");
+    }
+
+    #[test]
+    fn the_selection_key_changes_with_url_target_and_release() {
+        let url = "https://example.invalid/sample-tool.git";
+        let base = selection_key(url, TargetDistro::Arch, "");
+        assert_eq!(base, selection_key(url, TargetDistro::Arch, ""));
+        // Another repository: another project with other dependencies.
+        assert_ne!(
+            base,
+            selection_key(
+                "https://example.invalid/other-tool.git",
+                TargetDistro::Arch,
+                ""
+            )
+        );
+        // Another target family: another package source.
+        assert_ne!(base, selection_key(url, TargetDistro::Debian, ""));
+        // Same family, another release: still another selection.
+        assert_ne!(
+            base,
+            selection_key(url, TargetDistro::Arch, "archlinux:latest")
+        );
     }
 
     #[test]
