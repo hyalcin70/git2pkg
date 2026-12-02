@@ -1557,10 +1557,12 @@ fn parse_search_output(package_manager: &str, text: &str, query: &str) -> Option
                 .split_whitespace()
                 .next()
                 .and_then(|token| token.rsplit('/').next()),
+            // zypper prints `S | Name | Summary | Type`. The first field is the
+            // status column, so the name is the second one; a status line
+            // ("Loading repository data...") has no separator at all.
             "zypper" => line
-                .split('|')
-                .next()
-                .map(str::trim)
+                .split_once('|')
+                .map(|(_, rest)| rest.split('|').next().unwrap_or_default().trim())
                 .filter(|value| !value.is_empty() && !value.contains(' ')),
             // dnf appends the architecture (`pkg.x86_64`); dots in the name
             // itself (webkit2gtk4.1) stay.
@@ -3717,6 +3719,41 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                         .to_string(),
                 ));
             }
+            // A static-variant failure also appears outside the system-libraries
+            // strategy: the project's own switch asks for static libraries the
+            // distribution does not ship. Relax it once, but only when a new
+            // value is really added - otherwise the retry would loop.
+            if matches!(kind, FailureKind::BuildVariant) {
+                let fresh: Vec<String> = relaxed_static_flags(&cmake_flags)
+                    .into_iter()
+                    .filter(|flag| !cmake_flags.contains(flag))
+                    .collect();
+                if !fresh.is_empty() {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[cmake] static library variant unavailable - relaxing switches: {}",
+                        fresh.join(" ")
+                    )));
+                    for flag in fresh {
+                        push_unique_string(&mut cmake_flags, flag);
+                    }
+                    heal_round += 1;
+                    if heal_round > allowed_rounds {
+                        let Some(next) = next_unvisited_strategy(
+                            effective_strategy,
+                            has_deps,
+                            &visited_strategies,
+                        ) else {
+                            break;
+                        };
+                        strategy_attempt += 1;
+                        heal_round = 1;
+                        allowed_rounds = INITIAL_HEAL_ROUNDS;
+                        config.skip_deps = next == BuildStrategy::SystemLibsOnly;
+                        forced_strategy = Some(next);
+                    }
+                    continue;
+                }
+            }
             if empty_result && repo_script.is_some() {
                 if let Some(next) =
                     next_unvisited_strategy(effective_strategy, has_deps, &visited_strategies)
@@ -5702,7 +5739,7 @@ rm -f /work/.g2p_repo_staged
 export DESTDIR=/work/out
 export PREFIX=/usr
 export CMAKE_INSTALL_PREFIX=/usr
-bash "$script"
+bash "$script" 2>&1 | tee /work/.g2p_script_out
 # If the script produced an install tree, that tree is the package content.
 for base in $(find . -maxdepth 4 -type d \( -name destdir -o -name staging -o -name install \) -not -path '*/CMakeFiles/*' 2>/dev/null | sort); do
   if [ -d "$base/usr" ]; then
@@ -5714,6 +5751,14 @@ done
 if [ -d /work/out/usr ] && [ -n "$(ls -A /work/out/usr 2>/dev/null)" ]; then
   touch /work/.g2p_repo_staged
 else
+  # A script that needs flags prints its usage and exits successfully. Packaging
+  # the leftovers of the source tree would produce an empty package, so the run
+  # ends here with the explicit marker.
+  if grep -qi 'usage:' /work/.g2p_script_out 2>/dev/null; then
+    echo "[build] the repository build script printed usage information and produced no files - it needs arguments" >&2
+    echo '__GIT2PKG_NO_ARTIFACT__' >&2
+    exit 1
+  fi
   find . -maxdepth 3 -type f -perm -u+x -exec cp {{}} /work/dist/ \;
 fi"#,
             name = script
@@ -6617,6 +6662,28 @@ mod tests {
             "/usr/local/cmake/wayland/FindWayland.cmake",
             "Wayland"
         ));
+    }
+
+    #[test]
+    fn zypper_search_reads_the_name_column() {
+        // Aufgezeichnete Ausgabe von `zypper search opengl`.
+        let text = "Refreshing service 'openSUSE'.\n\
+                    Loading repository data...\n\
+                    Reading installed packages...\n\
+                    \n\
+                    S  | Name               | Summary                     | Type\n\
+                    ---+--------------------+-----------------------------+--------\n\
+                       | libQt5OpenGL-devel | Development files for Qt5   | package\n\
+                    i  | Mesa-libGL-devel   | GL/GLX development files    | package\n";
+        assert_eq!(
+            parse_search_output("zypper", text, "opengl").as_deref(),
+            Some("libQt5OpenGL-devel")
+        );
+        // Nur Statuszeilen ergeben keinen Kandidaten.
+        assert_eq!(
+            parse_search_output("zypper", "Loading repository data...\n", "loading"),
+            None
+        );
     }
 
     #[test]
