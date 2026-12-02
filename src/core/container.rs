@@ -1645,7 +1645,7 @@ fn try_candidate(
         return None;
     }
     step(tx, texts.step_install(&package));
-    if !try_install(config, container, &package, tx, db_synced) {
+    let Some(installed) = try_install(config, container, &package, tx, db_synced) else {
         let _ = tx.send(BuildEvent::Log(format!(
             "[pkg] '{}' could not be installed - it may conflict with an installed package; see the package manager output above",
             package
@@ -1653,9 +1653,9 @@ fn try_candidate(
         failed_candidates.insert(package.clone());
         mappings.learn_negative(family, &package);
         return None;
-    }
+    };
     if let Some(evidence) = verify_dependency(container, dep, tx) {
-        return Some((package, evidence));
+        return Some((installed, evidence));
     }
     // A stopped container is no evidence against the package.
     let alive = container
@@ -1665,17 +1665,17 @@ fn try_candidate(
     if !alive {
         let _ = tx.send(BuildEvent::Log(format!(
             "[pkg] container stopped responding while verifying '{}' - not scoring the mapping down",
-            package
+            installed
         )));
         return None;
     }
     let _ = tx.send(BuildEvent::Log(format!(
         "[learn] package '{}' installed but does not provide {}",
-        package,
+        installed,
         dep.label()
     )));
-    mappings.penalize_dependency(family, dep, &package);
-    failed_candidates.insert(package);
+    mappings.penalize_dependency(family, dep, &installed);
+    failed_candidates.insert(installed);
     None
 }
 
@@ -1993,6 +1993,16 @@ fn finder_broken_flags(
     flags
 }
 
+/// Outcome of a dependency resolution.
+///
+/// "Nothing to install because the artifact is already there" and "no package
+/// could be installed" must not share one value: only the second one is an
+/// unresolved dependency, and only it may appear in the final diagnosis.
+enum ResolvedDep {
+    Installed { package: String, evidence: String },
+    Present { evidence: String },
+}
+
 /// Resolves a missing dependency: learned mapping, file database, name
 /// variants, tool database and finally a generic search.
 #[allow(clippy::too_many_arguments)]
@@ -2006,7 +2016,7 @@ fn resolve_dependency(
     failed_candidates: &mut HashSet<String>,
     db_synced: &mut bool,
     tx: &Sender<BuildEvent>,
-) -> Option<(String, String)> {
+) -> Option<ResolvedDep> {
     let texts = Texts::new(config.language);
     let term = dep.search_term();
     /// More candidates than that only cost failed installations.
@@ -2028,7 +2038,10 @@ fn resolve_dependency(
             tx,
             &texts,
         ) {
-            return Some(result);
+            return Some(ResolvedDep::Installed {
+                package: result.0,
+                evidence: result.1,
+            });
         }
     }
 
@@ -2046,7 +2059,10 @@ fn resolve_dependency(
             tx,
             &texts,
         ) {
-            return Some(result);
+            return Some(ResolvedDep::Installed {
+                package: result.0,
+                evidence: result.1,
+            });
         }
     }
 
@@ -2072,7 +2088,10 @@ fn resolve_dependency(
                 tx,
                 &texts,
             ) {
-                return Some(result);
+                return Some(ResolvedDep::Installed {
+                    package: result.0,
+                    evidence: result.1,
+                });
             }
         }
     }
@@ -2091,7 +2110,10 @@ fn resolve_dependency(
             tx,
             &texts,
         ) {
-            return Some(result);
+            return Some(ResolvedDep::Installed {
+                package: result.0,
+                evidence: result.1,
+            });
         }
     }
 
@@ -2117,7 +2139,10 @@ fn resolve_dependency(
                     tx,
                     &texts,
                 ) {
-                    return Some(result);
+                    return Some(ResolvedDep::Installed {
+                        package: result.0,
+                        evidence: result.1,
+                    });
                 }
             }
         }
@@ -2149,14 +2174,22 @@ fn resolve_dependency(
                     tx,
                     &texts,
                 ) {
-                    return Some(result);
+                    return Some(ResolvedDep::Installed {
+                        package: result.0,
+                        evidence: result.1,
+                    });
                 }
             }
         }
     }
+    // Nothing could be installed, but the artifact may exist already - shipped
+    // by a package whose name does not match the module. Then it is not an
+    // unresolved dependency. Only the real probe counts here, never a finder.
+    if let Some(evidence) = verify_dependency(container, dep, tx) {
+        return Some(ResolvedDep::Present { evidence });
+    }
     None
 }
-
 /// Finds the include path of a missing header in the system directories.
 fn header_include_dirs(
     container: &BuildContainer,
@@ -2221,25 +2254,31 @@ fn include_dirs_from_command(
 }
 
 /// Package probe in the running container. Success = exit code 0.
+/// Installs a package and returns the name that really got installed.
+///
+/// Distributions spell package names in their own case (`Imath-devel`), while a
+/// CMake module is often lowercase (`imath`). When the manager rejects the name
+/// and suggests another one, that suggestion is used for one retry - the name
+/// comes from the package manager, not from a table.
 fn try_install(
     config: &BuildConfig,
     container: &BuildContainer,
     package: &str,
     tx: &Sender<BuildEvent>,
     synced: &mut bool,
-) -> bool {
+) -> Option<String> {
     let target = resolved_target_info(config);
     let command = install_packages_command(&target.family, &[package.to_string()]);
     if command.is_empty() {
-        return false;
+        return None;
     }
     if ensure_package_database(config, container, tx, synced).is_err() {
-        return false;
+        return None;
     }
     let first = container.exec(&command, tx);
     if let Ok(output) = &first {
         if output.success {
-            return true;
+            return Some(package.to_string());
         }
         // An outdated package index returns 404 for a file that was long
         // replaced in the repository. A full refresh (`-Syy`) fetches the current
@@ -2254,7 +2293,31 @@ fn try_install(
             let _ = container.exec("pacman -Syy --noconfirm", tx);
             if let Ok(retry) = container.exec(&command, tx) {
                 if retry.success {
-                    return true;
+                    return Some(package.to_string());
+                }
+            }
+        }
+        if let Some(suggested) = suggested_package_name(&output.text) {
+            if suggested != package {
+                let retry_command =
+                    install_packages_command(&target.family, std::slice::from_ref(&suggested));
+                if !retry_command.is_empty() {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[pkg] '{}' is spelled differently here - the package manager suggests '{}'",
+                        package, suggested
+                    )));
+                    if let Ok(retry) = container.exec(&retry_command, tx) {
+                        if retry.success
+                            || package_is_installed(
+                                container,
+                                &target.package_manager,
+                                &suggested,
+                                tx,
+                            )
+                        {
+                            return Some(suggested);
+                        }
+                    }
                 }
             }
         }
@@ -2262,7 +2325,38 @@ fn try_install(
     // Package manager hooks (e.g. `ConditionNeedsUpdate` on Arch or ldconfig
     // on Debian) can falsify the exit code. If the package is installed
     // afterwards, the installation counts as success.
-    package_is_installed(container, &target.package_manager, package, tx)
+    if package_is_installed(container, &target.package_manager, package, tx) {
+        Some(package.to_string())
+    } else {
+        None
+    }
+}
+
+/// Reads the name a package manager proposes for an unknown package.
+///
+/// zypper prints `- Did you mean Imath-devel?`, apt prints
+/// `Did you mean: libfoo-dev`. A suggestion that is not a valid package name is
+/// ignored.
+fn suggested_package_name(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(position) = lower.find("did you mean") else {
+            continue;
+        };
+        let rest = line[position + "did you mean".len()..].trim();
+        let candidate = rest
+            .trim_start_matches(':')
+            .trim()
+            .trim_end_matches(['.', '?', ':'])
+            .trim_matches(|c: char| c == '\'' || c == '"' || c == '`')
+            .split_whitespace()
+            .last()
+            .unwrap_or_default();
+        if !candidate.is_empty() && valid_package_name(candidate) {
+            return Some(candidate.to_string());
+        }
+    }
+    None
 }
 
 /// Detects the package manager in the container (the image follows the target family).
@@ -3342,7 +3436,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 failed_candidates.insert(previous);
             }
 
-            let Some((package, evidence)) = resolve_dependency(
+            let outcome = resolve_dependency(
                 config,
                 &container,
                 dep,
@@ -3352,29 +3446,44 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 &mut failed_candidates,
                 &mut db_synced,
                 tx,
-            ) else {
-                // Data-driven stub: the distribution no longer offers the library. An
-                // empty static archive in the container satisfies the linker but creates
-                // no runtime dependency and is never staged
-                // into the package.
-                if let Some(stub) =
-                    try_stub_library(&container, dep, family, &mut stubbed_libraries, tx)
-                {
+            );
+            let (package, evidence) = match outcome {
+                Some(ResolvedDep::Installed { package, evidence }) => (package, evidence),
+                Some(ResolvedDep::Present { evidence }) => {
+                    // Nothing to install: the artifact is already there. It must
+                    // not count as unresolved, otherwise the final diagnosis
+                    // names a dependency that is present.
                     let _ = tx.send(BuildEvent::Log(format!(
-                        "[stub] {} -> {} (build-only, not packaged)",
-                        dep.raw_name(),
-                        stub
+                        "[pkg] {} is already present ({})",
+                        dep.label(),
+                        evidence
                     )));
-                    round_progress = true;
-                    resolved_now += 1;
                     continue;
                 }
-                // An unresolvable dependency must not block the later, possibly solvable
-                // ones.
-                if unresolved.is_none() {
-                    unresolved = Some(dep.clone());
+                None => {
+                    // Data-driven stub: the distribution no longer offers the library. An
+                    // empty static archive in the container satisfies the linker but creates
+                    // no runtime dependency and is never staged
+                    // into the package.
+                    if let Some(stub) =
+                        try_stub_library(&container, dep, family, &mut stubbed_libraries, tx)
+                    {
+                        let _ = tx.send(BuildEvent::Log(format!(
+                            "[stub] {} -> {} (build-only, not packaged)",
+                            dep.raw_name(),
+                            stub
+                        )));
+                        round_progress = true;
+                        resolved_now += 1;
+                        continue;
+                    }
+                    // An unresolvable dependency must not block the later, possibly solvable
+                    // ones.
+                    if unresolved.is_none() {
+                        unresolved = Some(dep.clone());
+                    }
+                    continue;
                 }
-                continue;
             };
             allowed_rounds = max_heal_rounds();
             let verified = !evidence.is_empty();
@@ -5932,6 +6041,23 @@ mod tests {
             Some("right".to_string())
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn package_names_from_the_manager_suggestion_are_used() {
+        // Aufgezeichnet aus zypper: der Name unterscheidet sich nur in der
+        // Gross-/Kleinschreibung, die Distribution kennt nur "Imath-devel".
+        assert_eq!(
+            suggested_package_name("- Did you mean Imath-devel?").as_deref(),
+            Some("Imath-devel")
+        );
+        assert_eq!(
+            suggested_package_name("No provider of 'imath-devel' found. Did you mean: Imath-devel")
+                .as_deref(),
+            Some("Imath-devel")
+        );
+        assert_eq!(suggested_package_name("nothing to report"), None);
+        assert_eq!(suggested_package_name("Did you mean '??'?"), None);
     }
 
     #[test]
