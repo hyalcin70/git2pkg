@@ -1814,6 +1814,16 @@ fn first_line(output: CommandOutput) -> Option<String> {
 /// also meaningful for built-in find modules (ZLIB, OpenSSL, Threads),
 /// which have no config file of their own and where a pure file hit would
 /// only find the bundled CMake module itself.
+/// Lowercase, alphanumerics only - the shape both a CMake module name and a
+/// pkg-config name reduce to (`GTK3` and `gtk+-3.0` both become a `gtk3...`
+/// form, which is what the comparison needs).
+fn normalize_module_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 fn verify_cmake_module(
     container: &BuildContainer,
     module: &str,
@@ -1823,6 +1833,19 @@ fn verify_cmake_module(
     let probe = cmake_verification_probe(&safe);
     if let Some(evidence) = first_line(container.exec(&probe, tx).ok()?) {
         return Some(evidence);
+    }
+    // Some libraries have no CMake module at all: a project ships its own
+    // `FindGTK3.cmake` and the distribution only installs `gtk+-3.0.pc`. The
+    // probe can never succeed there, so pkg-config decides - it is the file the
+    // project's own finder reads.
+    let normalized = normalize_module_name(&safe);
+    if !normalized.is_empty() {
+        let command = format!(
+            "pkg-config --list-all 2>/dev/null | awk '{{print $1}}' | while IFS= read -r module; do name=$(printf %s \"$module\" | tr -cd '[:alnum:]' | tr 'A-Z' 'a-z'); case \"$name\" in *{normalized}*) printf '%s\\n' \"$module\"; break;; esac; done"
+        );
+        if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
+            return Some(format!("pkg-config {found}"));
+        }
     }
     // A module in the CMake module folder can come from CMake itself - then
     // the failure is unambiguous. But it can also be shipped by a package
