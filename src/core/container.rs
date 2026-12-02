@@ -4389,7 +4389,11 @@ g2p_cmake_prefix_flag() {
   # shared build breaks (get_prerequisites on a .a file). The value is passed
   # explicitly, because CMake keeps a cached CMAKE_PREFIX_PATH when the option
   # is simply omitted.
-  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then printf '%s' "-DCMAKE_PREFIX_PATH=/usr"; return 0; fi
+  # /usr/local belongs in the list: a bundled superbuild is overlaid into the
+  # container root, and finders that use NO_DEFAULT_PATH only look at
+  # CMAKE_PREFIX_PATH. Without it such a finder fails although the file is
+  # installed.
+  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then printf '%s' "'-DCMAKE_PREFIX_PATH=/usr;/usr/local'"; return 0; fi
   local out=""
   local base
   local sub
@@ -6846,6 +6850,8 @@ mod tests {
         cfg.skip_deps = true;
         let script = build_script(&cfg, &BuildSystem::CMake, &[]);
         assert!(script.contains("export G2P_USE_DEPS_PREFIX=0"), "{script}");
+        // /usr/local muss mit, sonst scheitern Finder mit NO_DEFAULT_PATH.
+        assert!(script.contains("/usr;/usr/local"), "{script}");
         assert!(script.contains("G2P_USE_DEPS_PREFIX:-1"), "{script}");
 
         let normal = build_script(
