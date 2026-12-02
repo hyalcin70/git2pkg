@@ -666,9 +666,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.4`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.5`)
 
-Current release: `v0.2.0-beta.4`.
+Current release: `v0.2.0-beta.5`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -701,10 +701,13 @@ Current release: `v0.2.0-beta.4`.
   prefix and `PATH`, and a failed build overrides a probe that wrongly found a
   dependency. Package verification fails closed, a damaged `learned_mappings.json`
   is preserved, and CLI build logs are English.
-- **Deferred UX:** name saved build logs after the project (name, version,
-  target, timestamp; for example `example-app-1.2.3-debian13-2026-12-01_20-45.log`)
-  instead of `git2pkg-build-<attempt>.log`, and copy the CLI log into the output
-  directory before the workspace is removed.
+- **`v0.2.0-beta.5`:** build log names carry the repository and keep the attempt
+  number: `git2pkg-build-<repo>-<n>.log` for the manual save, the automatic save
+  before a strategy retry and the CLI run log. The collision suffix stays, so no
+  log is ever overwritten. The slug is derived from the Git URL and reduced to
+  `[a-zA-Z0-9._-]`, with `repo` as fallback.
+- **Deferred UX:** copy the CLI log into the output directory before the
+  workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
   release. `0.2.0` means "the first release that is usable"; the whole
   `alpha.N` → `beta.N` → `rc.N` chain belongs to it.
