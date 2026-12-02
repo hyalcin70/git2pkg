@@ -284,13 +284,19 @@ the repository structure or the workflow changes.
   packages compute `Depends` via `dpkg-shlibdeps` (the temporary
   `debian/control` needs a `Source:` stanza or the parser refuses to run); RPM
   packages use `AutoReqProv`, ignore standard RPATHs (`QA_RPATHS=0x0001`) and
-  compress man pages before the `%files` list is generated. The target libdir
+  compress man pages before the `%files` list is generated. The generated spec
+  also strips the staged programs and libraries itself: Fedora's
+  `__os_install_post` runs `brp-strip`, openSUSE's chains only `brp-compress` and
+  `brp-suse`. The target libdir
   and `CMAKE_INSTALL_PREFIX=/usr` are passed explicitly (`/usr/lib64` on
   Fedora/openSUSE) so installed files land where packages expect them and
   binaries can find their libraries. Packages that contain executables under
   `usr/bin` drop development-only artifacts afterwards (`usr/include`, `*.a`,
-  `*.pc`); such files almost always come from vendored libraries (for example an
-  embedded test framework) and belong in a separate -dev package. Projects that
+  `*.la`, `*.pc`); such files almost always come from vendored libraries (for
+  example an embedded test framework) and belong in a separate -dev package. An
+  unversioned `libfoo.so` linker symlink is removed only when the package keeps
+  a versioned `libfoo.so.*` and none of its own ELF files lists the bare name as
+  `NEEDED`, so a program that loads the library at runtime keeps it. Projects that
   ship their own `debian/` directory are packaged with `dpkg-buildpackage` using
   that recipe - package name and version come from `debian/control` and
   `debian/changelog`, and `dh` handles layout, `Depends` and documentation. If
