@@ -4120,6 +4120,10 @@ fn cmake_prefix_flag_function() -> String {
 }
 
 g2p_cmake_prefix_flag() {
+  # A system-libraries build must not use the bundled superbuild: that prefix
+  # contains the static libraries of the deps/ build, and mixing them into a
+  # shared build breaks (get_prerequisites on a .a file).
+  if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then return 0; fi
   local out=""
   local base
   local sub
@@ -5778,6 +5782,12 @@ fn build_script_full(
             "if [ -f /work/src/deps/CMakeLists.txt ] || [ -f /work/src/third_party/CMakeLists.txt ]; then\n  {autotools} || true\nfi"
         ));
     }
+    // A system-libraries build must not see the bundled superbuild prefix:
+    // the deps/ tree ships static libraries, and the project then mixes them
+    // into a shared build (CMake's get_prerequisites fails on a .a file).
+    if config.skip_deps {
+        lines.push("export G2P_USE_DEPS_PREFIX=0".to_string());
+    }
     // Upstream bootstrap projects (`x.py`, e.g. the Rust compiler) download their
     // stage0 toolchain and LLVM themselves. The files are checked only at runtime
     // so that normal Cargo projects install nothing extra.
@@ -6485,6 +6495,24 @@ mod tests {
             "/usr/local/cmake/wayland/FindWayland.cmake",
             "Wayland"
         ));
+    }
+
+    #[test]
+    fn system_libraries_do_not_use_the_bundled_prefix() {
+        // Der deps/-Baum enthaelt statische Bibliotheken; im Modus
+        // "System libraries only" darf er nicht im CMAKE_PREFIX_PATH landen.
+        let mut cfg = config(DistroFamily::Suse, TargetFormat::NativePackage);
+        cfg.skip_deps = true;
+        let script = build_script(&cfg, &BuildSystem::CMake, &[]);
+        assert!(script.contains("export G2P_USE_DEPS_PREFIX=0"), "{script}");
+        assert!(script.contains("G2P_USE_DEPS_PREFIX:-1"), "{script}");
+
+        let normal = build_script(
+            &config(DistroFamily::Suse, TargetFormat::NativePackage),
+            &BuildSystem::CMake,
+            &[],
+        );
+        assert!(!normal.contains("export G2P_USE_DEPS_PREFIX=0"), "{normal}");
     }
 
     #[test]
