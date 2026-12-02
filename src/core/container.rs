@@ -323,24 +323,55 @@ fn cmake_retry_flags(output: &str, current: &[String], relax_static: bool) -> Ve
 
 /// Turns `-D<X>_STATIC=1` into `-D<X>_STATIC=0` for switches the project set to
 /// request static libraries.
+/// Is this `-D` flag a switch that asks for static libraries?
+fn static_switch_is_on(flag: &str) -> bool {
+    let Some((name, value)) = flag
+        .strip_prefix("-D")
+        .and_then(|rest| rest.split_once('='))
+    else {
+        return false;
+    };
+    name.to_ascii_uppercase().contains("STATIC")
+        && matches!(
+            value.to_ascii_uppercase().as_str(),
+            "1" | "ON" | "TRUE" | "YES"
+        )
+}
+
+/// Does a CMake config offer a static variant?
+///
+/// A config that only knows shared libraries cannot satisfy a static build: the
+/// project then trips over a missing `*::*_s` or `*::*-static` target.
+fn config_has_static_variant(
+    container: &BuildContainer,
+    config: &str,
+    tx: &Sender<BuildEvent>,
+) -> bool {
+    let Some(dir) = std::path::Path::new(config).parent() else {
+        return false;
+    };
+    let command = format!(
+        "grep -rlE 'STATIC IMPORTED|\\.a(\"|$)' {} 2>/dev/null",
+        shell_quote(&dir.display().to_string())
+    );
+    container
+        .exec(&command, tx)
+        .map(|output| first_output_line(&output).is_some())
+        .unwrap_or(false)
+}
+
 fn relaxed_static_flags(current: &[String]) -> Vec<String> {
     let mut flags: Vec<String> = Vec::new();
     for flag in current {
-        let Some(rest) = flag.strip_prefix("-D") else {
-            continue;
-        };
-        let Some((name, value)) = rest.split_once('=') else {
-            continue;
-        };
-        if !name.to_ascii_uppercase().contains("STATIC") {
+        if !static_switch_is_on(flag) {
             continue;
         }
-        if !matches!(
-            value.to_ascii_uppercase().as_str(),
-            "1" | "ON" | "TRUE" | "YES"
-        ) {
+        let Some((name, _)) = flag
+            .strip_prefix("-D")
+            .and_then(|rest| rest.split_once('='))
+        else {
             continue;
-        }
+        };
         push_unique_string(&mut flags, format!("-D{name}=0"));
     }
     flags
@@ -3316,6 +3347,22 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 let Some(dir) = std::path::Path::new(&config).parent() else {
                     continue;
                 };
+                // A static build must not be pointed at a config that only knows
+                // shared libraries: the project would look for a static target that
+                // does not exist. Leaving the config out lets CMake fall back to the
+                // static overlay.
+                let static_build = cmake_flags.iter().any(|flag| static_switch_is_on(flag));
+                let system_config = config.starts_with("/usr") && !config.starts_with("/usr/local");
+                if static_build
+                    && system_config
+                    && !config_has_static_variant(&container, &config, tx)
+                {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[cmake] {} config {} offers no static variant in a static build - not using it",
+                        safe, config
+                    )));
+                    continue;
+                }
                 let flag = shell_quote(&format!("-D{}_DIR={}", safe, dir.display()));
                 if cmake_flags.iter().any(|seen| seen == &flag) {
                     continue;
@@ -6691,6 +6738,16 @@ mod tests {
             flags.contains(&"-DEXAMPLE_STATIC=0".to_string()),
             "{flags:?}"
         );
+    }
+
+    #[test]
+    fn static_switches_are_recognised() {
+        assert!(static_switch_is_on("-DEXAMPLE_STATIC=1"));
+        assert!(static_switch_is_on("-DFOO_STATIC=ON"));
+        assert!(static_switch_is_on("-DBAR_USE_STATIC_LIBS=YES"));
+        assert!(!static_switch_is_on("-DEXAMPLE_STATIC=0"));
+        assert!(!static_switch_is_on("-DEXAMPLE_GTK=3"));
+        assert!(!static_switch_is_on("--static"));
     }
 
     #[test]
