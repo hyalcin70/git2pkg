@@ -53,7 +53,10 @@ the repository structure or the workflow changes.
   `~/.config/git2pkg/learned_mappings.json`.
 - The learning store is safe against concurrent writers (GUI + CLI): every save
   merges the on-disk state under a short-lived lock file and replaces the file
-  atomically. All sections are bounded by deterministic LRU eviction
+  atomically. A file that exists but cannot be parsed is copied next to itself
+  (`learned_mappings.json.corrupt`, a second one `.corrupt.1`), reported on
+  stderr and left untouched - that run writes no learnings instead of replacing
+  them with an empty store. All sections are bounded by deterministic LRU eviction
   (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
   `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
 - Dependency learnings are stored per kind and distro family
@@ -235,7 +238,9 @@ the repository structure or the workflow changes.
   (`[learn]`, `[warn]`, `[strategy]`, `[retry]`, `[cmake]`, ...). Do not add new
   German log strings; the strategy display names in the GUI come from
   `Texts::strategy_label`, while `BuildStrategy::label()` is the English
-  canonical name used in logs and stored profiles.
+  canonical name used in logs and stored profiles. The headless CLI always
+  builds its texts with `Language::En`, so a log sent in a bug report is English
+  on every desktop; the GUI keeps `Language::detect()`.
 - Generated CMake PKGBUILDs use `set -eo pipefail` in `build()` so
   configure/compile errors abort immediately.
 
@@ -319,7 +324,9 @@ the repository structure or the workflow changes.
   built on any host matches that release's ABI. The GUI offers the same choice
   as "Target release" next to the format dropdown and stores it in the
   settings. Without a tag the family default stays (`debian` = Debian stable).
-  Unknown repositories are rejected instead of silently guessing an image.
+  Unknown repositories are rejected instead of silently guessing an image. An
+  unsupported host distribution is never mapped to a foreign family: the build
+  aborts with a diagnostic, and only an explicit target lets it run.
 - A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it
   the default branch is used. The GUI builds the default branch and keeps no ref
   field. The ref is fetched shallow and checked out in the build workspace after
