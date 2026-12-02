@@ -1817,6 +1817,22 @@ fn first_line(output: CommandOutput) -> Option<String> {
 /// Lowercase, alphanumerics only - the shape both a CMake module name and a
 /// pkg-config name reduce to (`GTK3` and `gtk+-3.0` both become a `gtk3...`
 /// form, which is what the comparison needs).
+fn pkg_config_matches(pc_name: &str, module: &str) -> bool {
+    let pc = normalize_module_name(pc_name);
+    let module = normalize_module_name(module);
+    if module.is_empty() || pc.is_empty() {
+        return false;
+    }
+    pc.starts_with(&module) || pc.starts_with(&format!("lib{module}"))
+}
+
+/// Lowercase, alphanumerics only - the shape both a CMake module name and a
+/// pkg-config name reduce to (`GTK3` and `gtk+-3.0` both become a `gtk3...`
+/// form, which is what the comparison needs).
+///
+/// The comparison itself is a prefix test (`pkg_config_matches`): a substring
+/// match accepted `xwaylandproto` as proof for the Wayland libraries, so
+/// `wayland-devel` was never installed.
 fn normalize_module_name(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -1838,13 +1854,16 @@ fn verify_cmake_module(
     // `FindGTK3.cmake` and the distribution only installs `gtk+-3.0.pc`. The
     // probe can never succeed there, so pkg-config decides - it is the file the
     // project's own finder reads.
-    let normalized = normalize_module_name(&safe);
-    if !normalized.is_empty() {
-        let command = format!(
-            "pkg-config --list-all 2>/dev/null | awk '{{print $1}}' | while IFS= read -r module; do name=$(printf %s \"$module\" | tr -cd '[:alnum:]' | tr 'A-Z' 'a-z'); case \"$name\" in *{normalized}*) printf '%s\\n' \"$module\"; break;; esac; done"
-        );
-        if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
-            return Some(format!("pkg-config {found}"));
+    if !normalize_module_name(&safe).is_empty() {
+        // The matching rule lives in Rust (`pkg_config_matches`), so it is the
+        // same code the tests exercise.
+        let command = "pkg-config --list-all 2>/dev/null | awk '{print $1}'";
+        if let Ok(output) = container.exec(command, tx) {
+            for name in output.text.lines().map(str::trim).filter(|n| !n.is_empty()) {
+                if pkg_config_matches(name, &safe) {
+                    return Some(format!("pkg-config {name}"));
+                }
+            }
         }
     }
     // A module in the CMake module folder can come from CMake itself - then
@@ -6066,6 +6085,18 @@ mod tests {
             Some("right".to_string())
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pkg_config_evidence_needs_a_prefix_match() {
+        // Aufgezeichnet: xwaylandproto enthaelt "wayland" und galt dadurch als
+        // Beweis, obwohl die Wayland-Entwicklungspakete fehlten.
+        assert!(!pkg_config_matches("xwaylandproto", "Wayland"));
+        assert!(pkg_config_matches("wayland-client", "Wayland"));
+        // Die Faelle, fuer die der Vergleich gedacht ist.
+        assert!(pkg_config_matches("gtk+-3.0", "GTK3"));
+        assert!(pkg_config_matches("libxml-2.0", "XML2"));
+        assert!(!pkg_config_matches("", "Wayland"));
     }
 
     #[test]
