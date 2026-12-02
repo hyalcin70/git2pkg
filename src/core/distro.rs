@@ -33,7 +33,14 @@ pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
         return Some((TargetDistro::Auto, None));
     }
     let Some((repo, tag)) = value.rsplit_once(':') else {
-        return Some((TargetDistro::from_key(value), None));
+        // A bare value is a family key. Anything else must not fall back to the
+        // host silently: an unknown string used to become `Auto`, so
+        // `--target=opensuse/tumbleweed` built for the host distribution.
+        let distro = TargetDistro::from_key(value);
+        if matches!(distro, TargetDistro::Auto) && !value.eq_ignore_ascii_case("auto") {
+            return None;
+        }
+        return Some((distro, None));
     };
     if !valid_image_part(repo, "/") || !valid_image_part(tag, "") {
         return None;
@@ -439,5 +446,22 @@ mod tests {
         let info = DistroInfo::from_os_release("ID=gensomething\nNAME=\"Gen\"\n");
         assert_eq!(info.family, DistroFamily::Unknown);
         assert_eq!(info.base_image, "archlinux:latest");
+    }
+    #[test]
+    fn unknown_target_is_not_the_host() {
+        use super::*;
+        // Ein Bild ohne Tag wurde frueher stillschweigend zur Host-Familie.
+        assert_eq!(parse_target("opensuse/tumbleweed"), None);
+        assert_eq!(parse_target("example.invalid/whatever"), None);
+        // Gueltige Formen bleiben.
+        assert_eq!(parse_target("auto"), Some((TargetDistro::Auto, None)));
+        assert_eq!(parse_target("opensuse"), Some((TargetDistro::Suse, None)));
+        assert_eq!(
+            parse_target("opensuse/tumbleweed:latest"),
+            Some((
+                TargetDistro::Suse,
+                Some("opensuse/tumbleweed:latest".to_string())
+            ))
+        );
     }
 }
