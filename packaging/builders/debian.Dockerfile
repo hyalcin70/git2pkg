@@ -1,4 +1,4 @@
-# Builder-Image fuer Debian/Ubuntu/Mint-Ziele.
+# Builder image for Debian/Ubuntu/Mint targets.
 FROM debian:stable
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -8,7 +8,8 @@ RUN apt-get update \
       curl ca-certificates xz-utils zlib1g-dev libssl-dev \
       cargo rustc golang \
  && rm -rf /var/lib/apt/lists/*
-# Aktuelle stabile Toolchain zusaetzlich bereithalten: Projekte oberhalb der
-# Distro-MSRV bauen damit ohne Download im Build (git2pkg nutzt sie nur dann).
+# Keep a current stable toolchain around as well: projects above the distro
+# MSRV build with it without a download during the build (git2pkg only uses it
+# in that case).
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --default-toolchain stable --profile minimal

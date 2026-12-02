@@ -7,10 +7,9 @@ BOLD=$'\033[1m'
 RESET=$'\033[0m'
 SOURCE="target/release/git2pkg"
 DESKTOP_DIR="$HOME/.local/share/applications"
-# Eigener Dateiname: ein Benutzereintrag namens `git2pkg.desktop` wuerde den
-# Eintrag aus einem installierten Paket dauerhaft verdecken (XDG bevorzugt
-# ~/.local/share/applications), und der Starter wuerde fuer immer die alte
-# Kopie starten.
+# A distinct file name: a user entry called `git2pkg.desktop` would permanently
+# shadow the entry of an installed package (XDG prefers ~/.local/share/
+# applications), and the launcher would start the stale copy forever.
 DESKTOP_FILE="$DESKTOP_DIR/git2pkg-local.desktop"
 LEGACY_DESKTOP_FILE="$DESKTOP_DIR/git2pkg.desktop"
 ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
@@ -96,9 +95,8 @@ cp -f -- "$SOURCE" "$TARGET"
 chmod +x -- "$TARGET"
 
 MENU_CREATED="no"
-# Ein installiertes Paket bringt seinen eigenen Eintrag mit. Ein zusaetzlicher
-# Benutzereintrag wuerde ihn verdecken (gleicher Dateiname, XDG-Reihenfolge),
-# deshalb wird dann keiner angelegt.
+# An installed package brings its own entry. An additional user entry would
+# shadow it (same file name, XDG order), so none is created in that case.
 SYSTEM_BINARY=""
 for candidate in /usr/bin/git2pkg /usr/local/bin/git2pkg "$(command -v git2pkg 2>/dev/null || true)"; do
   if [[ -n "$candidate" && -x "$candidate" && "$candidate" != "$TARGET" ]]; then
@@ -126,8 +124,8 @@ else
   read -r menu_answer
   menu_answer=${menu_answer:-Y}
   if is_yes "$menu_answer"; then
-    # Das Icon gehoert zum Benutzereintrag: ohne Eintrag braucht es niemand,
-    # und als Benutzerdatei wuerde es das Icon eines Pakets verdecken.
+    # The icon belongs to the user entry: without an entry nobody needs it,
+    # and as a user file it would shadow the icon of a package.
     if [[ -f "$ASSET_ICON" ]]; then
       mkdir -p -- "$ICON_DIR"
       cp -f -- "$ASSET_ICON" "$ICON_FILE"
@@ -150,8 +148,8 @@ Terminal=false
 Categories=Development;
 EOF
     chmod 644 -- "$DESKTOP_FILE"
-    # Alten Eintrag mit dem Paketnamen entfernen - er wuerde ein spaeter
-    # installiertes Paket verdecken.
+    # Drop the old entry named after the package - it would shadow a package
+    # that is installed later.
     if [[ -f "$LEGACY_DESKTOP_FILE" ]]; then
       rm -f -- "$LEGACY_DESKTOP_FILE"
       say "Replaced the previous menu entry: $LEGACY_DESKTOP_FILE"

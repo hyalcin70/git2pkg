@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Baut die optionalen Builder-Images fuer git2pkg.
+# Builds the optional builder images for git2pkg.
 #
-#   ./build.sh            # alle Images
-#   ./build.sh arch        # nur eines
+#   ./build.sh             # all images
+#   ./build.sh arch        # a single one
 #
-# git2pkg erkennt vorhandene Images automatisch (`git2pkg-builder:<familie>`)
-# und laesst dann die Paketinstallation im Build entfallen.
+# git2pkg detects existing images automatically (`git2pkg-builder:<family>`)
+# and then skips the package installation inside the build.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

@@ -6,8 +6,8 @@ set -euo pipefail
 BOLD=$'\033[1m'
 RESET=$'\033[0m'
 DESKTOP_DIR="$HOME/.local/share/applications"
-# Seit der Trennung vom Paket heisst der Benutzereintrag `git2pkg-local.desktop`;
-# der alte Name wird weiterhin aufgeraeumt.
+# Since the split from the package the user entry is `git2pkg-local.desktop`;
+# the old name is still cleaned up.
 DESKTOP_FILE="$DESKTOP_DIR/git2pkg-local.desktop"
 LEGACY_DESKTOP_FILE="$DESKTOP_DIR/git2pkg.desktop"
 ICON_FILE="$HOME/.local/share/icons/hicolor/256x256/apps/git2pkg.png"
