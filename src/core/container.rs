@@ -3180,6 +3180,36 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
                 extra_packages.extend(fresh);
             }
+            // The project declares what it looks for: `find_package(X)` in its
+            // own CMakeLists. When the distribution ships a config for X, point
+            // the project at it right away. A project-owned finder otherwise
+            // fails on "(missing: X_DIR)" although everything is installed.
+            for name in crate::core::detector::declared_cmake_packages(
+                &src,
+                &declared_target.package_manager,
+            ) {
+                let Some(safe) = sanitized_cmake_name(&name) else {
+                    continue;
+                };
+                if !safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let Some(config) = find_cmake_config(&container, &safe, tx) else {
+                    continue;
+                };
+                let Some(dir) = std::path::Path::new(&config).parent() else {
+                    continue;
+                };
+                let flag = shell_quote(&format!("-D{}_DIR={}", safe, dir.display()));
+                if cmake_flags.iter().any(|seen| seen == &flag) {
+                    continue;
+                }
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[cmake] the project declares find_package({}) - using config {}",
+                    safe, config
+                )));
+                push_unique_string(&mut cmake_flags, flag);
+            }
             let flags = project_flags
                 .get_or_insert_with(|| crate::core::detector::project_cmake_flags(&src, family));
             if !flags.is_empty() {
