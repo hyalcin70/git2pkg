@@ -780,11 +780,11 @@ impl Texts {
     }
     pub fn about_description(&self) -> &'static str {
         self.get(
-            "Builds Git repositories inside an isolated disposable container to keep your host system clean.",
-            "Baut Git-Repositories isoliert in einem Wegwerf-Container, damit das Host-System sauber bleibt.",
-            "Ana sisteminizi temiz tutmak için Git depolarını izole ve tek kullanımlık bir konteyner içinde derler.",
-            "Compila repositorios Git dentro de un contenedor desechable aislado para mantener limpio tu sistema anfitrión.",
-            "Compile des dépôts Git dans un conteneur jetable isolé afin de garder votre système hôte propre.",
+            "Builds Linux programs from a Git repository in a temporary container. Your own system is not changed.",
+            "Baut Linux-Programme aus einem Git-Repository in einem temporären Container. Dein eigenes System wird nicht verändert.",
+            "Bir Git deposundan Linux programlarını geçici bir konteynerde derler. Kendi sisteminiz değişmez.",
+            "Compila programas de Linux desde un repositorio Git en un contenedor temporal. Tu sistema no se modifica.",
+            "Compile des programmes Linux depuis un dépôt Git dans un conteneur temporaire. Votre système n’est pas modifié.",
         )
     }
     pub fn link_repository(&self) -> &'static str {
