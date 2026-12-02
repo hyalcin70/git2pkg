@@ -459,6 +459,9 @@ pub enum FailureKind {
     EmptyPackage,
     /// The distribution toolchain is older than the project's MSRV.
     Toolchain,
+    /// The project asks for a library build variant (static) that the target
+    /// distribution does not ship.
+    BuildVariant,
     Unknown,
 }
 
@@ -472,6 +475,9 @@ impl FailureKind {
             FailureKind::NoArtifact => "the build finished without producing a package file",
             FailureKind::Toolchain => {
                 "the distribution toolchain is older than the project requires"
+            }
+            FailureKind::BuildVariant => {
+                "the project requires a library build variant the distribution does not ship"
             }
             FailureKind::Packaging => "the packaging step itself failed",
             FailureKind::SourceCode => "the source code rejected the compiler settings",
@@ -493,6 +499,7 @@ impl FailureKind {
             FailureKind::NoArtifact => "build produced no package",
             FailureKind::EmptyPackage => "package contains no binaries",
             FailureKind::Toolchain => "rustc toolchain too old for the project",
+            FailureKind::BuildVariant => "static library variant unavailable",
             FailureKind::Unknown => "unknown error",
         }
     }
@@ -538,6 +545,17 @@ pub fn first_cmake_error(output: &str) -> Option<String> {
     None
 }
 
+/// A CMake library config rejected every library because the project asks for
+/// the static variant. Boost's config mode reports this as "No suitable build
+/// variant has been found" and lists the shared library it tried. Distributions
+/// such as openSUSE ship no static Boost at all, so more packages cannot help.
+fn is_static_variant_conflict(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    lower.contains("no suitable build variant has been found")
+        || (lower.contains("boost_use_static_libs")
+            && lower.contains("has been tried and rejected"))
+}
+
 pub fn classify_failure(output: &str) -> FailureKind {
     // Markers from the generated package script take precedence: they describe
     // the state exactly, while text patterns are only circumstantial evidence.
@@ -549,6 +567,9 @@ pub fn classify_failure(output: &str) -> FailureKind {
     }
     if is_toolchain_too_old(output) {
         return FailureKind::Toolchain;
+    }
+    if is_static_variant_conflict(output) {
+        return FailureKind::BuildVariant;
     }
     if detect_abi_mismatch(output).is_some() {
         return FailureKind::VersionMismatch;
@@ -4208,6 +4229,18 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert_eq!(
             classify_failure("error: implicit declaration of function 'mvaddwstr'"),
             FailureKind::SourceCode
+        );
+        // Aufgezeichnet aus dem Log eines CMake-Builds auf openSUSE: das
+        // Projekt verlangt statisches Boost, die Distribution liefert nur die
+        // gemeinsame Variante.
+        assert_eq!(
+            classify_failure(
+                "CMake Error at /usr/lib64/cmake/Boost-1.92.0/BoostConfig.cmake:126 \
+                 (find_package):\n  No suitable build variant has been found.\n  The \
+                 following variants have been tried and rejected:\n  * \
+                 libboost_filesystem.so.1.92.0 (shared, Boost_USE_STATIC_LIBS=ON)"
+            ),
+            FailureKind::BuildVariant
         );
         assert_eq!(classify_failure("something odd"), FailureKind::Unknown);
     }

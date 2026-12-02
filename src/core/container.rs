@@ -239,9 +239,12 @@ fn cached_module_is_relevant(output: &str, name: &str) -> bool {
 
 /// Language-specific packages are almost always a false hit of the
 /// generic name search for a C/C++ module (`zlib` -> `libghc-bzlib-dev`).
+/// The versioned Python prefixes matter because distributions insert the
+/// version: `python313-opengl` was installed for the `OpenGL` module.
 fn language_specific_package(name: &str) -> bool {
     [
-        "golang-", "librust-", "libghc-", "elpa-", "r-bioc-", "node-",
+        "golang-", "librust-", "libghc-", "elpa-", "r-bioc-", "node-", "python-", "python2",
+        "python3", "perl-", "ruby-", "php-", "qemu-",
     ]
     .iter()
     .any(|prefix| name.starts_with(prefix))
@@ -8361,8 +8364,13 @@ mod tests {
         assert!(language_specific_package(
             "librust-cargo-credential-libsecret-dev"
         ));
+        // Aufgezeichnet aus einer openSUSE-Suche nach dem CMake-Modul `OpenGL`.
+        assert!(language_specific_package("python313-opengl"));
+        assert!(language_specific_package("python314-opengl"));
+        assert!(language_specific_package("qemu-ui-opengl"));
         assert!(!language_specific_package("libsecret-1-dev"));
         assert!(!language_specific_package("zlib1g-dev"));
+        assert!(!language_specific_package("Mesa-libGL-devel"));
     }
 
     #[test]
