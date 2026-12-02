@@ -680,9 +680,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.6`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.7`)
 
-Current release: `v0.2.0-beta.6`.
+Current release: `v0.2.0-beta.7`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -726,6 +726,10 @@ Current release: `v0.2.0-beta.6`.
   floor; runtime packages drop libtool archives and unused linker symlinks; and
   programs and libraries are stripped for every format, so the Arch and Debian
   packages are no longer three times the size of the RPM.
+- **`v0.2.0-beta.7`:** verified dependencies survive a manual strategy retry. The
+  run reports its packages with a target key, the GUI keeps them with the
+  selection (repository URL, target family, release) and hands them back as a
+  pre-install list for the next attempt; a change of URL or target drops them.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
