@@ -149,7 +149,10 @@ fn listing_program_paths(text: &str, kind: &str) -> Vec<String> {
             continue;
         };
         let path = raw.trim_start_matches("./").trim_start_matches('/');
-        if prefixes.iter().any(|prefix| path.starts_with(prefix)) && !path.ends_with('/') {
+        if prefixes.iter().any(|prefix| path.starts_with(prefix))
+            && !path.ends_with('/')
+            && !is_shared_library(path)
+        {
             paths.push(path.to_string());
         }
     }
@@ -162,6 +165,19 @@ pub fn listing_program_files(text: &str, kind: &str) -> usize {
 }
 
 /// Returns the base names of the program files in lowercase.
+/// A shared library is not a program, even when a project drops it into
+/// `usr/bin`. A build script that only copied its own libraries there must not
+/// count as "the package contains a program" - the empty-package check would
+/// otherwise pass and stage build leftovers as a package.
+fn is_shared_library(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some((stem, tail)) = name.rsplit_once(".so") else {
+        return false;
+    };
+    let _ = stem;
+    tail.is_empty() || tail.chars().all(|c| c == '.' || c.is_ascii_digit())
+}
+
 fn listing_program_names(text: &str, kind: &str) -> Vec<String> {
     listing_program_paths(text, kind)
         .iter()
@@ -516,6 +532,22 @@ drwxr-xr-x root/root         0 2026-11-29 13:38 ./usr/bin/
 -rwxr-xr-x root/root        10 2026-11-29 13:38 ./usr/bin/example-app
 lrwxrwxrwx root/root         0 2026-11-29 13:38 ./usr/bin/example-link -> example-app
 ";
+
+    #[test]
+    fn shared_libraries_in_usr_bin_are_not_programs() {
+        // Aufgezeichnet: ein Buildskript kopierte seine ffmpeg-Bibliotheken nach
+        // usr/bin, das Paket enthielt aber kein Programm.
+        let listing = "\
+-rwxr-xr-x root/root  100 2026-12-02 09:20 usr/bin/libavcodec.so.61.3.100
+-rwxr-xr-x root/root  100 2026-12-02 09:20 usr/bin/libavutil.so.59
+-rw-r--r-- root/root  100 2026-12-02 09:20 usr/bin/buildscript.sh
+";
+        assert_eq!(listing_program_files(listing, "pkg"), 1);
+        assert!(is_shared_library("usr/bin/libavcodec.so.61.3.100"));
+        assert!(is_shared_library("usr/bin/libfoo.so"));
+        assert!(!is_shared_library("usr/bin/bambu-studio"));
+        assert!(!is_shared_library("usr/bin/foo.so.backup"));
+    }
 
     #[test]
     fn program_files_are_detected_in_all_formats() {

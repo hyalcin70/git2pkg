@@ -3056,6 +3056,22 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                         push_unique_string(&mut cmake_flags, flag);
                     }
                 }
+                // A system-libraries build must not keep the project's static
+                // switches: the distribution ships shared libraries only, and a
+                // switch such as `-D<X>_STATIC=1` from the project's script
+                // makes CMake reject every shared Boost, GLEW or TBB.
+                if effective_strategy == BuildStrategy::SystemLibsOnly {
+                    let relaxed = relaxed_static_flags(&cmake_flags);
+                    if !relaxed.is_empty() {
+                        let _ = tx.send(BuildEvent::Log(format!(
+                            "[cmake] system libraries - relaxing static switches: {}",
+                            relaxed.join(" ")
+                        )));
+                        for flag in relaxed {
+                            push_unique_string(&mut cmake_flags, flag);
+                        }
+                    }
+                }
             }
         }
         for flag in cmake_option_flags(&src, effective_strategy) {
