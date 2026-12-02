@@ -3592,6 +3592,15 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             // all on the generic path. Then the project's script is the next sensible
             // stage - not the end.
             let empty_result = matches!(kind, FailureKind::EmptyPackage | FailureKind::NoArtifact);
+            if empty_result
+                && effective_strategy == BuildStrategy::RepoScript
+                && crate::core::resolver::printed_usage(&last_output)
+            {
+                let _ = tx.send(BuildEvent::Log(
+                    "[build] the repository build script printed usage information and produced no files - it needs arguments; moving on instead of packaging leftovers"
+                        .to_string(),
+                ));
+            }
             if empty_result && repo_script.is_some() {
                 if let Some(next) =
                     next_unvisited_strategy(effective_strategy, has_deps, &visited_strategies)

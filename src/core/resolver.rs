@@ -556,6 +556,18 @@ fn is_static_variant_conflict(output: &str) -> bool {
             && lower.contains("has been tried and rejected"))
 }
 
+/// Did a project build script only print its usage and stop?
+///
+/// Some scripts do nothing without flags and exit successfully, which looks like
+/// a finished build that simply produced no files. The caller uses this to say
+/// why it moves on instead of packaging leftovers.
+pub fn printed_usage(output: &str) -> bool {
+    output.lines().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("usage:") || lower.trim_start().starts_with("usage ")
+    })
+}
+
 pub fn classify_failure(output: &str) -> FailureKind {
     // Markers from the generated package script take precedence: they describe
     // the state exactly, while text patterns are only circumstantial evidence.
@@ -4331,6 +4343,11 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert!(!is_package_manager_noise(
             "fatal error: GL/gl.h: No such file or directory"
         ));
+
+        // Aufgezeichnet aus einem Buildskript, das ohne Flags nur die Hilfe zeigt.
+        assert!(printed_usage("Usage: ./BuildLinux.sh [-1][-b][-c]"));
+        assert!(printed_usage("usage: script.py [-h]"));
+        assert!(!printed_usage("Building target all"));
 
         // Aufgezeichnet: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found."
         // Beide Namen sind pkg-config-Module und muessen einzeln aufgeloest
