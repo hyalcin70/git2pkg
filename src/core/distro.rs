@@ -177,7 +177,10 @@ impl DistroInfo {
             ),
             DistroFamily::Fedora => ("fedora:latest", "dnf", "dnf provides"),
             DistroFamily::Suse => ("opensuse/leap:latest", "zypper", "zypper se --provides"),
-            DistroFamily::Unknown => ("archlinux:latest", "pacman", "pacman -Fq"),
+            // An unsupported host must not be mapped to a foreign family
+            // silently: the build aborts with `err_unsupported_distro` instead
+            // of running in a container of a different distribution.
+            DistroFamily::Unknown => ("", "", ""),
         };
 
         Self {
@@ -187,6 +190,17 @@ impl DistroInfo {
             base_image: base_image.to_string(),
             package_manager: package_manager.to_string(),
             search_command: search_command.to_string(),
+        }
+    }
+
+    /// Human readable name for messages; never empty.
+    pub fn label(&self) -> &str {
+        if !self.name.is_empty() {
+            &self.name
+        } else if !self.id.is_empty() {
+            &self.id
+        } else {
+            "unknown"
         }
     }
 }
@@ -277,7 +291,10 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
         "opensuse-leap" | "opensuse" => version
             .filter(|value| value.chars().next().is_some_and(|c| c.is_ascii_digit()))
             .map(|value| format!("opensuse/leap:{value}")),
-        // Rolling: arch, cachyos, tumbleweed, endeavouros, ...
+        // Rolling release with its own image: the family default (Leap) would
+        // build against older libraries than the host runs.
+        "opensuse-tumbleweed" => Some("opensuse/tumbleweed:latest".to_string()),
+        // Rolling: arch, cachyos, endeavouros, ...
         _ => None,
     }
 }
@@ -353,6 +370,15 @@ mod image_tests {
         assert_eq!(
             pinned_image(leap, None).as_deref(),
             Some("opensuse/leap:16.1")
+        );
+
+        // Tumbleweed is rolling but has its own image; the family default
+        // would be Leap.
+        let tumbleweed =
+            "ID=\"opensuse-tumbleweed\"\nNAME=\"openSUSE Tumbleweed\"\nVERSION_ID=\"20251201\"\n";
+        assert_eq!(
+            pinned_image(tumbleweed, None).as_deref(),
+            Some("opensuse/tumbleweed:latest")
         );
 
         // Rolling release stays on latest.
@@ -442,15 +468,27 @@ mod tests {
     }
 
     #[test]
-    fn unknown_distro_falls_back_to_arch() {
+    fn unknown_distro_is_not_mapped_to_a_foreign_family() {
         let info = DistroInfo::from_os_release("ID=gensomething\nNAME=\"Gen\"\n");
         assert_eq!(info.family, DistroFamily::Unknown);
-        assert_eq!(info.base_image, "archlinux:latest");
+        // No image and no package manager: the build aborts with a diagnosis
+        // instead of running in a container of another distribution.
+        assert!(info.base_image.is_empty());
+        assert!(info.package_manager.is_empty());
+        assert!(info.search_command.is_empty());
+        assert_eq!(info.label(), "Gen");
+    }
+
+    #[test]
+    fn a_host_without_os_release_still_has_a_label() {
+        let info = DistroInfo::from_os_release("");
+        assert_eq!(info.family, DistroFamily::Unknown);
+        assert_eq!(info.label(), "unknown");
     }
     #[test]
     fn unknown_target_is_not_the_host() {
         use super::*;
-        // Ein Bild ohne Tag wurde frueher stillschweigend zur Host-Familie.
+        // An image without a tag used to become the host family silently.
         assert_eq!(parse_target("opensuse/tumbleweed"), None);
         assert_eq!(parse_target("example.invalid/whatever"), None);
         // Gueltige Formen bleiben.

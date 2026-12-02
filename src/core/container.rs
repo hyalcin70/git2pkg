@@ -3088,6 +3088,13 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     if !arch.is_supported() {
         return Err(texts.err_unsupported_arch(&arch.unsupported_label()));
     }
+    // An unsupported host has neither an image nor a package manager. Abort
+    // with a diagnosis instead of building in a container of a foreign
+    // distribution.
+    let host = resolved_target_info(config);
+    if host.family == DistroFamily::Unknown {
+        return Err(texts.err_unsupported_distro(host.label()));
+    }
     let mut mappings = MappingStore::load();
     let mut failed_candidates: HashSet<String> = HashSet::new();
     // Dependencies of this build that were already installed successfully. If

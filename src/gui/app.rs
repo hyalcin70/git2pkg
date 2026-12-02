@@ -1648,17 +1648,24 @@ impl eframe::App for Git2PkgApp {
                                         ui.label(texts.target_format());
                                     },
                                 );
-                                let extension = match effective_target_family(
+                                let effective_family = effective_target_family(
                                     self.target_distro,
                                     &self.target_image,
                                     &self.distro.family,
-                                ) {
+                                );
+                                let extension = match effective_family {
                                     DistroFamily::Arch => ".pkg.tar.zst",
                                     DistroFamily::Debian => ".deb",
                                     DistroFamily::Fedora | DistroFamily::Suse => ".rpm",
-                                    DistroFamily::Unknown => ".pkg.tar.zst",
+                                    // No package format is known; the label
+                                    // below says so instead of promising Arch.
+                                    DistroFamily::Unknown => "",
                                 };
-                                let auto_label = texts.target_auto(extension, &self.distro.name);
+                                let auto_label = if effective_family == DistroFamily::Unknown {
+                                    texts.target_auto_unsupported(self.distro.label())
+                                } else {
+                                    texts.target_auto(extension, &self.distro.name)
+                                };
                                 let selected = match self.target_distro {
                                     TargetDistro::Auto => auto_label.clone(),
                                     TargetDistro::Arch => texts.target_arch().to_string(),
@@ -1898,14 +1905,22 @@ impl eframe::App for Git2PkgApp {
                     self.engine.binary()
                 };
                 let mut install_command = match self.distro.family {
-                    DistroFamily::Arch | DistroFamily::Unknown => {
-                        format!("sudo pacman -S {}", package)
-                    }
+                    DistroFamily::Arch => format!("sudo pacman -S {}", package),
                     DistroFamily::Debian => format!("sudo apt install {}", package),
                     DistroFamily::Fedora => format!("sudo dnf install {}", package),
                     DistroFamily::Suse => format!("sudo zypper install {}", package),
+                    // No package manager is known for this host: a command
+                    // guessed from another distribution would be wrong.
+                    DistroFamily::Unknown => match self.engine {
+                        ContainerEngine::Podman => "https://podman.io/docs/installation",
+                        ContainerEngine::Docker => "https://docs.docker.com/engine/install/",
+                    }
+                    .to_string(),
                 };
-                if !auto && self.engine == ContainerEngine::Docker {
+                if !auto
+                    && self.engine == ContainerEngine::Docker
+                    && self.distro.family != DistroFamily::Unknown
+                {
                     install_command.push_str(" && sudo systemctl enable --now docker");
                 }
                 let ubuntu_like =

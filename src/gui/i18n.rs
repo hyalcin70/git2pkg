@@ -287,6 +287,19 @@ impl Texts {
         }
     }
 
+    /// Auto entry for a host whose distribution is not supported. The build
+    /// aborts for such a host, so no package format may be promised.
+    pub fn target_auto_unsupported(&self, distro: &str) -> String {
+        self.get(
+            "Auto — unsupported host ({distro}); choose a target",
+            "Auto — nicht unterstützter Host ({distro}); Ziel wählen",
+            "Otomatik — desteklenmeyen sistem ({distro}); hedef seçin",
+            "Auto — equipo no compatible ({distro}); elige un objetivo",
+            "Auto — hôte non pris en charge ({distro}) ; choisissez une cible",
+        )
+        .replace("{distro}", distro)
+    }
+
     pub fn target_arch(&self) -> &'static str {
         self.get(
             "Arch Linux / CachyOS (.pkg.tar.zst)",
@@ -935,6 +948,17 @@ impl Texts {
         template.replace("{}", arch)
     }
 
+    pub fn err_unsupported_distro(&self, name: &str) -> String {
+        let template = self.get(
+            "git2pkg does not support this host distribution ('{}'). Pass an explicit target, for example --target=debian:13 or --target=ubuntu:24.04.",
+            "git2pkg unterstützt diese Host-Distribution ('{}') nicht. Gib ein Ziel explizit an, zum Beispiel --target=debian:13 oder --target=ubuntu:24.04.",
+            "git2pkg bu ana makine dağıtımını ('{}') desteklemiyor. Hedefi açıkça belirtin, örneğin --target=debian:13 veya --target=ubuntu:24.04.",
+            "git2pkg no admite esta distribución del equipo ('{}'). Indica un objetivo explícito, por ejemplo --target=debian:13 o --target=ubuntu:24.04.",
+            "git2pkg ne prend pas en charge cette distribution hôte (« {} »). Indiquez une cible explicite, par exemple --target=debian:13 ou --target=ubuntu:24.04.",
+        );
+        template.replace("{}", name)
+    }
+
     pub fn err_module_rejected(&self, module: &str) -> String {
         let template = self.get(
             "The CMake module '{}' is installed, but the project's own finder rejects it. That is usually a version or component requirement, not a missing package.",
@@ -1251,6 +1275,14 @@ mod tests {
         let en = Texts::new(Language::En);
         assert!(en.err_module_rejected("libnoise").contains("libnoise"));
         assert!(en.err_module_rejected("libnoise").contains("finder"));
+    }
+
+    #[test]
+    fn unsupported_host_is_named_in_the_message() {
+        let en = Texts::new(Language::En);
+        let text = en.err_unsupported_distro("Example Linux");
+        assert!(text.contains("Example Linux"), "{text}");
+        assert!(text.contains("--target="), "{text}");
     }
 
     #[test]
