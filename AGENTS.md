@@ -658,9 +658,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.3`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.4`)
 
-Current release: `v0.2.0-beta.3`.
+Current release: `v0.2.0-beta.4`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -686,6 +686,13 @@ Current release: `v0.2.0-beta.3`.
   only versioned sonames the binary does not already link. The desktop check
   accepts start scripts below `/usr/share`; the native changelogs list
   published milestones only.
+- **`v0.2.0-beta.4`:** dependency and target hardening. An unknown `--target`
+  is rejected instead of building for the host, an unsupported host distribution
+  aborts with a diagnosis, and openSUSE Tumbleweed uses its own image. CMake
+  configs must match the linkage of the build, a bundled superbuild provides its
+  prefix and `PATH`, and a failed build overrides a probe that wrongly found a
+  dependency. Package verification fails closed, a damaged `learned_mappings.json`
+  is preserved, and CLI build logs are English.
 - **Deferred UX:** name saved build logs after the project (name, version,
   target, timestamp; for example `example-app-1.2.3-debian13-2026-12-01_20-45.log`)
   instead of `git2pkg-build-<attempt>.log`, and copy the CLI log into the output

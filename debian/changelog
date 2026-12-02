@@ -1,3 +1,16 @@
+git2pkg (0.2.0~beta.4) unstable; urgency=medium
+
+  * Reject an unknown --target instead of building for the host distribution.
+  * Abort on an unsupported host distribution; openSUSE Tumbleweed uses its own image.
+  * Match CMake config files to the linkage of the build (static versus shared).
+  * Keep the bundled superbuild prefix and /usr/local/bin reachable.
+  * Let a failed build override a dependency probe that wrongly found the artifact.
+  * Fail package verification closed; preserve a damaged learned_mappings.json.
+  * Write English build logs in the CLI and report log write failures.
+  * Report a missing container engine instead of naming Docker.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Wed, 02 Dec 2026 21:05:00 +0100
+
 git2pkg (0.2.0~beta.3) unstable; urgency=medium
 
   * Fix duplicate entries in the Depends field.
