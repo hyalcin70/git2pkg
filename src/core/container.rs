@@ -2123,6 +2123,39 @@ fn finder_broken_flags(
     flags
 }
 
+/// Modules whose `<Name>_DIR` a finder reported as missing.
+///
+/// The shape comes from CMake's own message: `Could NOT find TBB (missing:
+/// TBB_DIR)`. Only names ending in `_DIR` count; they point at a config
+/// directory, which is what `finder_broken_flags` supplies.
+fn missing_dir_modules(output: &str) -> Vec<String> {
+    let mut modules: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(start) = lower.find("(missing:") else {
+            continue;
+        };
+        let rest = &line[start + "(missing:".len()..];
+        let Some(end) = rest.find(')') else { continue };
+        for token in rest[..end].split_whitespace() {
+            let Some(name) = token.strip_suffix("_DIR") else {
+                continue;
+            };
+            if name.is_empty()
+                || name.len() > 24
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                continue;
+            }
+            let module = name.to_string();
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+        }
+    }
+    modules
+}
+
 /// Basename of a header without its extension (`GL/glu.h` -> `glu`).
 fn dep_search_stem(header: &str) -> String {
     let base = header.rsplit('/').next().unwrap_or(header);
@@ -3474,6 +3507,39 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     "[strategy] {} (self-healing rounds exhausted)",
                     next.label()
                 )));
+            }
+            continue;
+        }
+
+        // A finder that insists on <Name>_DIR although the library ships a
+        // config: point it at that directory. Generic shape, no library names:
+        // "Could NOT find TBB (missing: TBB_DIR)" with /usr/lib64/cmake/TBB.
+        let mut dir_flags: Vec<String> = Vec::new();
+        for module in missing_dir_modules(&last_output) {
+            for flag in finder_broken_flags(&container, &module, tx) {
+                push_unique_string(&mut dir_flags, flag);
+            }
+        }
+        if !dir_flags.is_empty() {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] finder asks for a config directory: {}",
+                dir_flags.join(" ")
+            )));
+            for flag in dir_flags {
+                push_unique_string(&mut cmake_flags, flag);
+            }
+            heal_round += 1;
+            if heal_round > allowed_rounds {
+                let Some(next) =
+                    next_unvisited_strategy(effective_strategy, has_deps, &visited_strategies)
+                else {
+                    break;
+                };
+                strategy_attempt += 1;
+                heal_round = 1;
+                allowed_rounds = INITIAL_HEAL_ROUNDS;
+                config.skip_deps = next == BuildStrategy::SystemLibsOnly;
+                forced_strategy = Some(next);
             }
             continue;
         }
@@ -6512,6 +6578,18 @@ mod tests {
             "/usr/local/cmake/wayland/FindWayland.cmake",
             "Wayland"
         ));
+    }
+
+    #[test]
+    fn missing_dir_variables_name_a_module() {
+        // Aufgezeichnet: "Could NOT find TBB (missing: TBB_DIR)".
+        assert_eq!(
+            missing_dir_modules("-- Could NOT find TBB (missing: TBB_DIR)\n"),
+            vec!["TBB".to_string()]
+        );
+        // Nur _DIR zaehlt, Bibliotheken und Header nicht.
+        assert!(missing_dir_modules("-- Could NOT find PNG (missing: PNG_LIBRARY)").is_empty());
+        assert!(missing_dir_modules("no missing marker here").is_empty());
     }
 
     #[test]
