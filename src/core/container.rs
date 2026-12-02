@@ -1898,6 +1898,8 @@ fn cmake_verification_probe(safe: &str) -> String {
         r#"d=$(mktemp -d) && printf '%s\n' \
 'cmake_minimum_required(VERSION 3.5)' \
 'project(g2pkg_verify C)' \
+'file(GLOB g2p_find_module_dirs "/usr/share/*/find-modules")' \
+'list(APPEND CMAKE_MODULE_PATH ${{g2p_find_module_dirs}})' \
 'find_package({safe} QUIET)' \
 'if(NOT {safe}_FOUND)' \
 '  message(FATAL_ERROR "g2pkg-missing")' \
