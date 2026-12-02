@@ -5642,10 +5642,35 @@ touch /work/g2p_python"#
 /// co-built third-party libraries (e.g. an embedded test framework) and
 /// belong in a separate -dev package.
 fn dev_artifacts_cleanup_step() -> &'static str {
-    r#"if [ -n "$(find "$pkgdir/usr/bin" -maxdepth 1 -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
+    r#"needs_bare_soname() {
+  # Without readelf nothing can be verified, so the link has to stay.
+  command -v readelf >/dev/null 2>&1 || return 0
+  while IFS= read -r -d '' elf; do
+    readelf -h "$elf" >/dev/null 2>&1 || continue
+    if readelf -d "$elf" 2>/dev/null | grep -F "[$1]" >/dev/null; then
+      return 0
+    fi
+  done < <(find "$pkgdir" -type f \( -name '*.so*' -o -perm -u+x \) -print0 2>/dev/null)
+  return 1
+}
+if [ -n "$(find "$pkgdir/usr/bin" -maxdepth 1 -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
   rm -rf "$pkgdir/usr/include"
   find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.a' -type f -delete 2>/dev/null || true
+  find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.la' -type f -delete 2>/dev/null || true
   find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.pc' -type f -delete 2>/dev/null || true
+  # An unversioned `libfoo.so` is the link a compiler uses. Drop it only when
+  # the package keeps a versioned `libfoo.so.*` and none of its own ELF files
+  # asks for the bare name - a program that loads the library at runtime keeps
+  # the link.
+  for link in "$pkgdir"/usr/lib/lib*.so "$pkgdir"/usr/lib64/lib*.so; do
+    [ -L "$link" ] || continue
+    base=$(basename "$link")
+    dir=$(dirname "$link")
+    [ -n "$(find "$dir" -maxdepth 1 -name "$base.*" -print -quit 2>/dev/null)" ] || continue
+    if ! needs_bare_soname "$base"; then
+      rm -f "$link"
+    fi
+  done
 fi"#
 }
 
@@ -6776,6 +6801,105 @@ mod tests {
         assert_eq!(repository_slug("   "), "repo");
         assert_eq!(repository_slug("///"), "repo");
         assert_eq!(repository_slug("!!!"), "repo");
+    }
+
+    #[cfg(unix)]
+    fn run_dev_cleanup(dir: &std::path::Path, path: Option<&str>) -> std::process::Output {
+        let program = format!(
+            "pkgdir='{}'\n{}",
+            dir.display(),
+            dev_artifacts_cleanup_step()
+        );
+        let mut command = std::process::Command::new("bash");
+        command.arg("-c").arg(program);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        command.output().expect("bash")
+    }
+
+    #[cfg(unix)]
+    fn dev_tree(dir: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(dir.join("usr/bin")).unwrap();
+        fs::create_dir_all(dir.join("usr/lib")).unwrap();
+        fs::create_dir_all(dir.join("usr/include")).unwrap();
+        let app = dir.join("usr/bin/example-app");
+        fs::write(&app, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(dir.join("usr/include/example.h"), "x").unwrap();
+        for name in ["libexample.a", "libexample.la", "libexample.pc"] {
+            fs::write(dir.join("usr/lib").join(name), "x").unwrap();
+        }
+        fs::write(dir.join("usr/lib/libexample.so.1.0"), "x").unwrap();
+        std::os::unix::fs::symlink("libexample.so.1.0", dir.join("usr/lib/libexample.so")).unwrap();
+    }
+
+    /// A runtime package keeps no compiler inputs: headers, static and libtool
+    /// archives, pkg-config files and the unversioned `.so` linker link go.
+    #[cfg(unix)]
+    #[test]
+    fn dev_artifacts_cleanup_removes_compiler_inputs() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-dev-artifacts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dev_tree(&dir);
+
+        let out = run_dev_cleanup(&dir, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        assert!(!dir.join("usr/include").exists());
+        for name in [
+            "libexample.a",
+            "libexample.la",
+            "libexample.pc",
+            "libexample.so",
+        ] {
+            assert!(!dir.join("usr/lib").join(name).exists(), "{name}");
+        }
+        assert!(dir.join("usr/lib/libexample.so.1.0").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A program that asks the loader for the bare name keeps the link. The
+    /// check uses readelf, so a stub readelf is enough to prove the branch.
+    #[cfg(unix)]
+    #[test]
+    fn dev_artifacts_cleanup_keeps_a_soname_a_program_needs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("git2pkg-dev-soname-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dev_tree(&dir);
+
+        let bin = dir.join("fakebin");
+        fs::create_dir_all(&bin).unwrap();
+        let readelf = bin.join("readelf");
+        fs::write(
+            &readelf,
+            "#!/bin/sh\ncase \"$1\" in\n  -h) exit 0 ;;\n  -d) echo ' 0x1 (NEEDED) Shared library: [libexample.so]' ;;\nesac\nexit 0\n",
+        )
+        .unwrap();
+        fs::set_permissions(&readelf, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = run_dev_cleanup(&dir, Some(&path));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        assert!(dir.join("usr/lib/libexample.so").exists());
+        assert!(!dir.join("usr/lib/libexample.la").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
