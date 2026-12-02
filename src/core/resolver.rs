@@ -2606,6 +2606,11 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let meson_program_re = compiled_regex(r"(?i)program\s+'([^']+)'\s+found:\s*NO");
     // Bundled find modules: "Neither Imath (OpenEXR v3) nor IlmBase ... can be found!"
     let neither_re = compiled_regex(r"(?i)neither\s+([A-Za-z0-9_+\-]+)\s+.*can be found");
+    // CMake wording of the same check: "Neither webkit2gtk-4.1 nor
+    // webkit2gtk-4.0 was found." Both names are pkg-config modules.
+    let neither_nor_re = compiled_regex(
+        r"(?i)neither\s+([A-Za-z0-9_+.\-]+)\s+nor\s+([A-Za-z0-9_+.\-]+)\s+(?:was|can be|is)",
+    );
 
     let mut deps: Vec<MissingDep> = Vec::new();
     let mut in_cmake_error = false;
@@ -2677,6 +2682,13 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
             let name = &caps[1];
             if !is_generic_tool_word(name) {
                 push_unique(&mut deps, MissingDep::Tool(name.to_string()));
+            }
+        }
+        for caps in neither_nor_re.captures_iter(trimmed) {
+            for name in [&caps[1], &caps[2]] {
+                if !is_generic_tool_word(name) {
+                    push_unique(&mut deps, MissingDep::PkgConfig(name.to_string()));
+                }
             }
         }
         for caps in neither_re.captures_iter(trimmed) {
@@ -4249,6 +4261,21 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             ),
             FailureKind::BuildVariant
         );
+        // Aufgezeichnet: "Neither webkit2gtk-4.1 nor webkit2gtk-4.0 was found."
+        // Beide Namen sind pkg-config-Module und muessen einzeln aufgeloest
+        // werden - der Paketname ist in keiner Distribution abzuleiten.
+        let deps = analyze_output(
+            "CMake Error at src/example/CMakeLists.txt:992 (message):\n  Neither \
+             webkit2gtk-4.1 nor webkit2gtk-4.0 was found.\n",
+        );
+        for module in ["webkit2gtk-4.1", "webkit2gtk-4.0"] {
+            assert!(
+                deps.iter()
+                    .any(|dep| matches!(dep, MissingDep::PkgConfig(name) if name == module)),
+                "{module} fehlt in {deps:?}"
+            );
+        }
+
         // Aufgezeichnet: CMake nennt hier ein Ziel, keine Abhaengigkeit.
         let deps = analyze_output(
             "CMake Error at CMakeLists.txt:352 (get_property):\n  \

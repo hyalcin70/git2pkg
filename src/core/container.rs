@@ -2110,7 +2110,33 @@ fn resolve_dependency(
         }
     }
 
-    // 2. File database: returns the package that contains the file/module.
+    // 2. The package manager knows which package ships a pkg-config module.
+    //    Distributions name packages arbitrarily (the openSUSE package with
+    //    `webkit2gtk-4.1.pc` is `webkitgtk3-devel`), so asking beats guessing.
+    if let MissingDep::PkgConfig(name) = dep {
+        let provider = provider_for_pkgconfig(container, manager, name, tx);
+        if !provider.is_empty() {
+            if let Some(result) = try_candidate(
+                config,
+                container,
+                dep,
+                family,
+                &provider,
+                mappings,
+                failed_candidates,
+                db_synced,
+                tx,
+                &texts,
+            ) {
+                return Some(ResolvedDep::Installed {
+                    package: result.0,
+                    evidence: result.1,
+                });
+            }
+        }
+    }
+
+    // 3. File database: returns the package that contains the file/module.
     for command in probe_commands(manager, dep) {
         if ensure_package_database(config, container, tx, db_synced).is_err() {
             continue;
@@ -2298,6 +2324,52 @@ fn include_dirs_from_command(
 }
 
 /// Package probe in the running container. Success = exit code 0.
+/// Asks the package manager which package ships a pkg-config module.
+///
+/// Distributions name packages arbitrarily: the openSUSE package that provides
+/// `webkit2gtk-4.1.pc` is called `webkitgtk3-devel`. Guessing `webkit2gtk-4.1`
+/// variants fails, but every manager knows the answer:
+/// - zypper/dnf advertise `pkgconfig(<name>)` as a capability,
+/// - pacman and apt-file resolve the `.pc` file itself.
+///
+/// Returns an empty string when nothing matches.
+fn provider_for_pkgconfig(
+    container: &BuildContainer,
+    manager: &str,
+    module: &str,
+    tx: &Sender<BuildEvent>,
+) -> String {
+    if !valid_package_name(module) {
+        return String::new();
+    }
+    let command = match manager {
+        "zypper" => format!(
+            "zypper --non-interactive search --provides {} 2>/dev/null | awk -F'|' '$4 ~ /package/ {{gsub(/ /, \"\", $2); print $2}}' | awk '!/cmake/ && NR == 1'",
+            shell_quote(&format!("pkgconfig({module})"))
+        ),
+        "dnf" => format!(
+            "dnf -q repoquery --whatprovides {} --qf '%{{name}}\\n' 2>/dev/null | awk 'NR == 1'",
+            shell_quote(&format!("pkgconfig({module})"))
+        ),
+        "pacman" => format!(
+            "pacman -Fq {} 2>/dev/null | awk -F/ '!/^lib32-/ {{print $NF; exit}}'",
+            shell_quote(&format!("*/pkgconfig/{module}.pc"))
+        ),
+        "apt" => format!(
+            "for tool in apt-file; do command -v $tool >/dev/null 2>&1 || continue; $tool search {} 2>/dev/null | awk -F: 'NR == 1 {{print $1}}'; break; done",
+            shell_quote(&format!("/pkgconfig/{module}.pc"))
+        ),
+        _ => String::new(),
+    };
+    if command.is_empty() {
+        return String::new();
+    }
+    let Ok(output) = container.exec(&command, tx) else {
+        return String::new();
+    };
+    first_line(output).unwrap_or_default()
+}
+
 /// Installs a package and returns the name that really got installed.
 ///
 /// Distributions spell package names in their own case (`Imath-devel`), while a
