@@ -1732,6 +1732,7 @@ fn try_candidate(
     db_synced: &mut bool,
     tx: &Sender<BuildEvent>,
     texts: &Texts,
+    force_install: bool,
 ) -> Option<(String, String)> {
     let mut package = sanitize_package(candidate);
     if package.is_empty()
@@ -1770,15 +1771,18 @@ fn try_candidate(
     // Check before installing: if the artifact already exists, no package can
     // repair it. This prevents false learnings when a file already comes from
     // another package (e.g. from a documentation package instead of the actual
-    // development package).
-    if let Some(evidence) = verify_dependency(container, dep, tx) {
-        let _ = tx.send(BuildEvent::Log(format!(
-            "[learn] {} is already present ({}) - not installing '{}'",
-            dep.label(),
-            evidence,
-            package
-        )));
-        return None;
+    // development package). A probe is evidence, not proof: when the build
+    // reported the same dependency as missing again, the install is forced.
+    if !force_install {
+        if let Some(evidence) = verify_dependency(container, dep, tx) {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[learn] {} is already present ({}) - not installing '{}'",
+                dep.label(),
+                evidence,
+                package
+            )));
+            return None;
+        }
     }
     step(tx, texts.step_install(&package));
     let Some(installed) = try_install(config, container, &package, tx, db_synced) else {
@@ -2371,6 +2375,37 @@ enum ResolvedDep {
     Present { evidence: String },
 }
 
+/// Tracks what a probe claimed and what the real build later contradicted.
+///
+/// A probe that finds a module is evidence, not proof: projects often use their
+/// own finder afterwards, which needs more than a successful `find_package`.
+#[derive(Default)]
+struct ProbeMemory {
+    /// Dependencies a probe declared present.
+    present: HashSet<String>,
+    /// Dependencies whose package is installed although a probe found them.
+    forced: HashSet<String>,
+}
+
+impl ProbeMemory {
+    /// Whether the package must be installed although the probe found it.
+    ///
+    /// The first report of a dependency lets the probe decide. If the build
+    /// reports the same dependency again, the probe was wrong.
+    fn must_install(&mut self, dep_id: &str) -> bool {
+        if self.present.contains(dep_id) {
+            self.forced.insert(dep_id.to_string());
+            return true;
+        }
+        self.forced.contains(dep_id)
+    }
+
+    /// Records that a probe found this dependency present.
+    fn record_present(&mut self, dep_id: &str) {
+        self.present.insert(dep_id.to_string());
+    }
+}
+
 /// Resolves a missing dependency: learned mapping, file database, name
 /// variants, tool database and finally a generic search.
 #[allow(clippy::too_many_arguments)]
@@ -2384,6 +2419,7 @@ fn resolve_dependency(
     failed_candidates: &mut HashSet<String>,
     db_synced: &mut bool,
     tx: &Sender<BuildEvent>,
+    force_install: bool,
 ) -> Option<ResolvedDep> {
     let texts = Texts::new(config.language);
     let term = dep.search_term();
@@ -2405,6 +2441,7 @@ fn resolve_dependency(
             db_synced,
             tx,
             &texts,
+            force_install,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -2426,6 +2463,7 @@ fn resolve_dependency(
             db_synced,
             tx,
             &texts,
+            force_install,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -2452,6 +2490,7 @@ fn resolve_dependency(
                 db_synced,
                 tx,
                 &texts,
+                force_install,
             ) {
                 return Some(ResolvedDep::Installed {
                     package: result.0,
@@ -2481,6 +2520,7 @@ fn resolve_dependency(
             db_synced,
             tx,
             &texts,
+            force_install,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -2510,6 +2550,7 @@ fn resolve_dependency(
                 db_synced,
                 tx,
                 &texts,
+                force_install,
             ) {
                 return Some(ResolvedDep::Installed {
                     package: result.0,
@@ -2532,6 +2573,7 @@ fn resolve_dependency(
             db_synced,
             tx,
             &texts,
+            force_install,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -2561,6 +2603,7 @@ fn resolve_dependency(
                     db_synced,
                     tx,
                     &texts,
+                    force_install,
                 ) {
                     return Some(ResolvedDep::Installed {
                         package: result.0,
@@ -2596,6 +2639,7 @@ fn resolve_dependency(
                     db_synced,
                     tx,
                     &texts,
+                    force_install,
                 ) {
                     return Some(ResolvedDep::Installed {
                         package: result.0,
@@ -3049,6 +3093,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Dependencies of this build that were already installed successfully. If
     // one of them is missing again later, the package did not solve the problem.
     let mut resolved_deps: HashMap<String, String> = HashMap::new();
+    let mut probe_memory = ProbeMemory::default();
     // Build-only stub archives that this run already created. Prevents a loop
     // when the project really needs the symbols.
     let mut stubbed_libraries: Vec<String> = Vec::new();
@@ -4100,6 +4145,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 failed_candidates.insert(previous);
             }
 
+            let force = probe_memory.must_install(&dep_id);
             let outcome = resolve_dependency(
                 config,
                 &container,
@@ -4110,6 +4156,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 &mut failed_candidates,
                 &mut db_synced,
                 tx,
+                force,
             );
             let (package, evidence) = match outcome {
                 Some(ResolvedDep::Installed { package, evidence }) => (package, evidence),
@@ -4122,6 +4169,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                         dep.label(),
                         evidence
                     )));
+                    probe_memory.record_present(&dep_id);
                     continue;
                 }
                 None => {
@@ -6772,6 +6820,25 @@ mod tests {
             flags.contains(&"-DEXAMPLE_STATIC=0".to_string()),
             "{flags:?}"
         );
+    }
+
+    #[test]
+    fn a_failed_build_overrides_a_present_probe() {
+        // Round 1: the probe finds the module, nothing is installed.
+        let mut memory = ProbeMemory::default();
+        assert!(!memory.must_install("cmake_module|example"), "no force yet");
+        memory.record_present("cmake_module|example");
+
+        // Round 2: the build reports the same module again - the probe was wrong.
+        assert!(
+            memory.must_install("cmake_module|example"),
+            "force the install"
+        );
+        // The decision stays for later rounds.
+        assert!(memory.must_install("cmake_module|example"));
+
+        // Another dependency is unaffected.
+        assert!(!memory.must_install("cmake_module|other"));
     }
 
     #[test]
