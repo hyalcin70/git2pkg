@@ -860,6 +860,7 @@ impl Git2PkgApp {
                 .and_then(|(_, image)| image),
             drop_cmake_config: None,
             jobs: None,
+            cargo_features: String::new(),
             distro: self.distro.clone(),
             engine: self.engine.clone(),
             output_dir: self.output_dir.clone(),

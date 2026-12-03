@@ -244,6 +244,7 @@ pub fn run_cli(url: &str) {
         target_image,
         drop_cmake_config: None,
         jobs: None,
+        cargo_features: String::new(),
         distro: detect_distro(),
         engine: match detect_engine() {
             Some(engine) => engine,

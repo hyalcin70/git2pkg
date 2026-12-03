@@ -1943,6 +1943,8 @@ pub struct BuildConfig {
     pub drop_cmake_config: Option<String>,
     /// Reduced parallelism after a memory abort (OOM).
     pub jobs: Option<u8>,
+    /// Cargo feature flags the compiler asked for in a failed build.
+    pub cargo_features: String,
     /// Package version without the Git snapshot suffix and without a trailing
     /// development marker (`2.1.5devel.gccf6f06` -> `2.1.5`).
     pub clean_version: bool,
@@ -3830,6 +3832,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         family,
         &profile.recipe_keys(),
     ) {
+        if !recipe.cargo_features.is_empty() {
+            config.cargo_features = recipe.cargo_features.clone();
+        }
         if let Some(strategy) = BuildStrategy::from_key(&recipe.strategy) {
             if recipe_strategy_usable(strategy, has_deps, deps_available) {
                 config.strategy = strategy;
@@ -4045,6 +4050,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut rejected_modules: HashSet<String> = HashSet::new();
     // The MSRV healing is applied at most once per run.
     let mut toolchain_healed = false;
+    // Cargo feature recovery is applied at most once per run.
+    let mut cargo_feature_healed = false;
     // Same for the C++ compiler healing.
     let mut gxx_healed = false;
     let mut allowed_rounds: u8 = INITIAL_HEAL_ROUNDS;
@@ -4380,6 +4387,20 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
         }
 
+        // A failed Cargo build may name the feature flags it needs. Only an
+        // explicit example in an error line counts, and only once.
+        if system == BuildSystem::Cargo && !cargo_feature_healed && config.cargo_features.is_empty()
+        {
+            if let Some(flags) = crate::core::resolver::cargo_feature_hint(&last_output) {
+                cargo_feature_healed = true;
+                config.cargo_features = flags.clone();
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[heal] cargo build asks for features - retrying with {flags}"
+                )));
+                continue 'attempt;
+            }
+        }
+
         // A transient network error (HTTP 5xx, timeout) is no reason to switch
         // strategies. The dependency source is retained.
         if deps_failed
@@ -4494,6 +4515,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     signature: fingerprint.signature.clone(),
                     family: family.to_string(),
                     tracks: profile.key(),
+                    cargo_features: config.cargo_features.clone(),
                     strategy: effective_strategy.key().to_string(),
                     skip_deps: config.skip_deps,
                     cmake_compat: config.cmake_compat,
@@ -7700,7 +7722,14 @@ fn build_script_full(
     }
 
     lines.push(cmake_prefix_flag_function());
-    let build_step = build_step_text_with_flags(system, strategy, repo_script, &cmake_flags);
+    let mut build_step = build_step_text_with_flags(system, strategy, repo_script, &cmake_flags);
+    if *system == BuildSystem::Cargo && !config.cargo_features.is_empty() {
+        // Only a recovery sets these flags; a normal build stays unchanged.
+        build_step = build_step.replace(
+            "cargo build --release",
+            &format!("cargo build --release {}", config.cargo_features),
+        );
+    }
     let install_step = project_install_step(
         system,
         &identity.name,
@@ -8352,6 +8381,7 @@ mod tests {
             target_image: None,
             drop_cmake_config: None,
             jobs: None,
+            cargo_features: String::new(),
             skip_deps: false,
             include_dirs: Vec::new(),
             extra_env: Vec::new(),
@@ -9682,6 +9712,14 @@ mod tests {
         let seen = std::fs::read_to_string(root.join("home.txt")).unwrap_or_default();
         assert_eq!(seen.trim(), "/tmp", "npm did not run with HOME=/tmp");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_normal_cargo_build_has_no_feature_flags() {
+        let step = binary_build_step(&BuildSystem::Cargo);
+        assert!(!step.contains("--features"), "{step}");
+        assert!(!step.contains("--all-features"), "{step}");
+        assert!(step.contains("cargo build --release"), "{step}");
     }
 
     #[test]

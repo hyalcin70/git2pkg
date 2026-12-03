@@ -849,7 +849,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 7;
+pub const RECIPE_SCHEMA_VERSION: u32 = 8;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -871,6 +871,10 @@ pub struct BuildRecipe {
     pub submodule_fix: bool,
     #[serde(default)]
     pub packages: Vec<String>,
+    /// Cargo feature flags the compiler asked for (for example
+    /// `--features sqlite`), so the next build starts with them.
+    #[serde(default)]
+    pub cargo_features: String,
     /// Combined primary and side tracks (`python+web-frontend:pnpm`), used as
     /// a second reusable key next to the structure signature.
     #[serde(default)]
@@ -1137,6 +1141,35 @@ fn abstract_error_line(line: &str) -> String {
         .replace('\u{4}', "\u{2018}[^\u{2019}]+\u{2019}")
         .replace('\u{2}', "[A-Za-z0-9_./+-]+")
         .replace('\u{3}', "[0-9]+")
+}
+
+/// Feature flags a failed `cargo build` asks for in its own error message.
+///
+/// Only an explicit example command inside an error line counts: guessing
+/// features is dangerous because many crates have mutually exclusive ones.
+pub fn cargo_feature_hint(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !lower.contains("error") || !lower.contains("cargo") {
+            continue;
+        }
+        if lower.contains("--all-features") {
+            return Some("--all-features".to_string());
+        }
+        let Some(index) = lower.find("--features") else {
+            continue;
+        };
+        let rest = line[index + "--features".len()..].trim_start_matches([' ', '=']);
+        let features: String = rest
+            .chars()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | ',' | '-'))
+            .collect();
+        if features.is_empty() {
+            continue;
+        }
+        return Some(format!("--features {features}"));
+    }
+    None
 }
 
 /// One verified flag that healed an error pattern. The pattern is a normalized
@@ -4191,6 +4224,63 @@ mod tests {
         assert!(store.take_migration_note().is_none());
         assert!(store.build_recipes.contains_key("sig:sample:arch"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cargo_recipe_keeps_the_recovered_features() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-cargo-feat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        store.record_build_recipe(
+            "https://example.invalid/a",
+            BuildRecipe {
+                signature: "arch|cargo||".to_string(),
+                family: "arch".to_string(),
+                tracks: "cargo".to_string(),
+                cargo_features: "--features sqlite".to_string(),
+                strategy: "Default".to_string(),
+                ..BuildRecipe::default()
+            },
+        );
+        let (recipe, _) = store
+            .apply_learned_recipe("https://example.invalid/a", "other-signature", "arch", &[])
+            .expect("recipe");
+        assert_eq!(recipe.cargo_features, "--features sqlite");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cargo_feature_hint_is_read_from_error_lines() {
+        // `compile_error!` from build.rs or src, on the error line itself.
+        let output = "error: You need to enable one DB backend. To build with previous defaults do: cargo build --features sqlite\n";
+        assert_eq!(
+            cargo_feature_hint(output).as_deref(),
+            Some("--features sqlite")
+        );
+        // A list of features and the `=` form.
+        assert_eq!(
+            cargo_feature_hint("error: use cargo build --features=sqlite,postgres\n").as_deref(),
+            Some("--features sqlite,postgres")
+        );
+        // An explicit all-features hint is honored.
+        assert_eq!(
+            cargo_feature_hint("error: run `cargo build --all-features`\n").as_deref(),
+            Some("--all-features")
+        );
+        // No guessing without an explicit hint in an error line.
+        assert_eq!(
+            cargo_feature_hint("src/main.rs:3:5: error[E0425]: cannot find value `x`\n"),
+            None
+        );
+        assert_eq!(
+            cargo_feature_hint("note: you can also run cargo build --features extra\n"),
+            None
+        );
+        assert_eq!(
+            cargo_feature_hint("error: missing feature flag documentation\n"),
+            None
+        );
     }
 
     #[test]

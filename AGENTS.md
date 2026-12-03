@@ -220,6 +220,13 @@ the repository structure or the workflow changes.
 
 ### Build Orchestration & Healing
 
+- Cargo feature recovery: when a Cargo build fails and an `error:` line itself
+  names a command such as `cargo build --features sqlite` (or
+  `--all-features`), the run retries once with exactly those flags and stores
+  them in the build recipe (`BuildRecipe::cargo_features`). A normal
+  `cargo build --release` stays byte-identical - the flags only appear after a
+  failure with an explicit hint, never guessed, because many crates have
+  mutually exclusive features.
 - Healing rounds start at 5 per strategy and extend while dependencies are
   actually resolved, up to `GIT2PKG_MAX_HEAL_ROUNDS` (default 20, clamped to
   1-200). A round without progress switches to the next strategy instead of
