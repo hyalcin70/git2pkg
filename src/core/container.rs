@@ -5580,6 +5580,22 @@ fn bootstrap_packages(family: &DistroFamily) -> Vec<String> {
     names.iter().map(|name| (*name).to_string()).collect()
 }
 
+/// Node.js is installed only when the project really ships a web frontend.
+/// The check runs inside the container, so a Python project without one never
+/// pays for the download.
+fn frontend_setup_step(family: &DistroFamily, system: &BuildSystem) -> Option<String> {
+    if *system != BuildSystem::Python {
+        return None;
+    }
+    let install = install_packages_command(family, &["nodejs".to_string(), "npm".to_string()]);
+    if install.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "if [ -f src-ui/package.json ] || [ -f frontend/package.json ]; then command -v npm >/dev/null 2>&1 || {{ {install} || exit 1; }}; fi"
+    ))
+}
+
 fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
     let base = match family {
         DistroFamily::Arch => {
@@ -6471,6 +6487,20 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
     }
 }
 
+/// Removes top-level pytest configuration from the staged Python tree.
+///
+/// Several projects install their own `conftest.py` directly into
+/// `site-packages`; a second package would collide with it at install time.
+/// Only the entry in the package directory itself is removed, never a test
+/// tree inside a package. The pattern also covers the bytecode cache.
+fn python_staging_cleanup_step() -> &'static str {
+    r#"for python_dir in "$pkgdir"/usr/lib/python3*/site-packages "$pkgdir"/usr/lib/python3*/dist-packages "$pkgdir"/usr/local/lib/python3*/site-packages "$pkgdir"/usr/local/lib/python3*/dist-packages; do
+  [ -d "$python_dir" ] || continue
+  rm -f "$python_dir/conftest.py"
+  rm -f "$python_dir"/__pycache__/conftest.*.pyc
+done"#
+}
+
 /// Package installation step with the real project name.
 fn project_install_step(
     system: &BuildSystem,
@@ -6524,7 +6554,14 @@ fi"#
             "for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done".to_string()
         }
         BuildSystem::Python => {
-            let mut step = r#"python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
+            let mut step = r#"# Install the wheel the build step already produced: a second
+# source install would rebuild the whole project.
+wheel=$(find /work/dist -maxdepth 1 -name '*.whl' -print -quit)
+if [ -n "$wheel" ]; then
+  python3 -m pip install --no-deps --no-index --find-links=/work/dist --prefix="$pkgdir/usr" "$wheel"
+else
+  python3 -m pip install --no-deps --prefix="$pkgdir/usr" .
+fi
 # __GIT2PKG_VENDOR__
 # Debian/Ubuntu: pip --prefix=/usr installs under usr/local. That is neither
 # on sys.path nor in the package layout; move it to the distribution paths.
@@ -6558,12 +6595,17 @@ if [ -d "$pkgdir/usr/local" ]; then
   fi
   find "$pkgdir/usr/local" -depth -type d -empty -delete 2>/dev/null || true
 fi
+# __GIT2PKG_PYTHON_CLEANUP__
 # pip writes the shebang of the build Python into it (e.g. /usr/sbin/python3).
 # The package path is /usr/bin/python3; env is portable for both families.
 find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
 touch /work/g2p_python"#
                 .to_string();
             step = step.replace("# __GIT2PKG_VENDOR__\n", &vendor_step);
+            step = step.replace(
+                "# __GIT2PKG_PYTHON_CLEANUP__\n",
+                &format!("{}\n", python_staging_cleanup_step()),
+            );
             step
         }
         BuildSystem::Autotools => {
@@ -6645,7 +6687,20 @@ fn binary_build_step(system: &BuildSystem) -> String {
             r#"export GOCACHE=/work/go-cache; mkdir -p /work/dist /work/go-cache; found=0; for pkg in $(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... 2>/dev/null); do name=$(basename "$pkg"); go build -o "/work/dist/$name" "$pkg" && found=1; done; if [ "$found" = 0 ]; then go build -o /work/dist/app .; fi"#
                 .to_string()
         }
-        BuildSystem::Python => "python3 -m pip wheel --no-deps -w /work/dist .".to_string(),
+        BuildSystem::Python => r#"ui_dir=""
+for candidate in src-ui frontend; do
+  if [ -f "$candidate/package.json" ]; then ui_dir="$candidate"; break; fi
+done
+if [ -n "$ui_dir" ]; then
+  echo "[python] building the web frontend in $ui_dir" >&2
+  if [ -f "$ui_dir/package-lock.json" ]; then
+    ( cd "$ui_dir" && npm ci && npm run build )
+  else
+    ( cd "$ui_dir" && npm install && npm run build )
+  fi
+fi
+python3 -m pip wheel --no-deps -w /work/dist ."#
+            .to_string(),
         BuildSystem::Autotools => {
             r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; if [ ! -x ./configure ]; then if [ -x ./bootstrap ]; then ./bootstrap || exit 1; elif [ -x ./autogen.sh ]; then ./autogen.sh || exit 1; fi; fi; if [ -x ./configure ]; then ./configure --prefix=/usr --libdir="$libdir"; else autoreconf -fi && ./configure --prefix=/usr --libdir="$libdir"; fi && make -j"$(g2p_jobs)" && find . -maxdepth 3 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/; else cp "$1" /work/dist/; fi' _ {} \;"#
                 .to_string()
@@ -7241,6 +7296,9 @@ fn build_script_full(
         ));
     } else {
         lines.push(base_dependencies(&target.family, system));
+    }
+    if let Some(frontend) = frontend_setup_step(&target.family, system) {
+        lines.push(frontend);
     }
     // A bundled superbuild installs its tools into /usr/local (the overlay),
     // and finders such as FindwxWidgets look for `wx-config` in PATH.
@@ -8587,6 +8645,121 @@ mod tests {
         assert_eq!(first("note"), "# python note");
         assert_eq!(first("shell"), "#!/bin/sh");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn python_install_reuses_the_wheel_from_the_build_step() {
+        let step = project_install_step(&BuildSystem::Python, "example", false, &[]);
+        assert!(
+            step.contains("find /work/dist -maxdepth 1 -name '*.whl' -print -quit"),
+            "{step}"
+        );
+        assert!(
+            step.contains("python3 -m pip install --no-deps --no-index --find-links=/work/dist"),
+            "{step}"
+        );
+        // A source install only remains as the fallback when no wheel exists.
+        assert!(step.contains("if [ -n \"$wheel\" ]; then"), "{step}");
+        let source_installs = step
+            .lines()
+            .filter(|line| {
+                line.trim_start().starts_with("python3 -m pip install")
+                    && line.trim_end().ends_with(" .")
+                    && !line.contains("--find-links")
+            })
+            .count();
+        assert_eq!(source_installs, 1, "{step}");
+        let syntax = std::env::temp_dir().join(format!("g2p-py-wheel-{}.sh", std::process::id()));
+        std::fs::write(&syntax, format!("pkgdir=/tmp\n{step}\n")).unwrap();
+        let output = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&syntax)
+            .output()
+            .expect("bash");
+        let _ = std::fs::remove_file(&syntax);
+        assert!(
+            output.status.success(),
+            "Python install step is not valid Bash: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn python_staging_drops_only_top_level_test_configuration() {
+        let root = std::env::temp_dir().join(format!("g2p-py-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let site = root.join("usr/lib/python3.12/site-packages");
+        std::fs::create_dir_all(site.join("__pycache__")).unwrap();
+        std::fs::create_dir_all(site.join("sample_pkg")).unwrap();
+        std::fs::write(site.join("conftest.py"), "collect_ignore = []\n").unwrap();
+        std::fs::write(
+            site.join("__pycache__/conftest.cpython-312.pyc"),
+            b"bytecode",
+        )
+        .unwrap();
+        std::fs::write(site.join("sample_pkg/conftest.py"), "def test(): pass\n").unwrap();
+        std::fs::write(site.join("sample_pkg/__init__.py"), "").unwrap();
+
+        let script = format!(
+            "pkgdir={}\n{}\n",
+            root.display(),
+            python_staging_cleanup_step()
+        );
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .status()
+            .expect("bash");
+        assert!(status.success());
+        assert!(!site.join("conftest.py").exists());
+        assert!(!site.join("__pycache__/conftest.cpython-312.pyc").exists());
+        assert!(site.join("sample_pkg/conftest.py").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn python_projects_build_a_web_frontend_before_the_wheel() {
+        let step = binary_build_step(&BuildSystem::Python);
+        for needle in [
+            "src-ui",
+            "frontend",
+            "npm ci",
+            "npm install",
+            "npm run build",
+            "python3 -m pip wheel --no-deps -w /work/dist .",
+        ] {
+            assert!(step.contains(needle), "missing {needle} in {step}");
+        }
+        assert!(
+            step.rfind("npm run build").unwrap() < step.rfind("pip wheel").unwrap(),
+            "{step}"
+        );
+
+        let setup = frontend_setup_step(&DistroFamily::Arch, &BuildSystem::Python)
+            .expect("frontend setup for Python");
+        assert!(setup.contains("src-ui/package.json"), "{setup}");
+        assert!(setup.contains("frontend/package.json"), "{setup}");
+        assert!(setup.contains("nodejs") && setup.contains("npm"), "{setup}");
+        assert!(setup.contains("pacman"), "{setup}");
+        let debian = frontend_setup_step(&DistroFamily::Debian, &BuildSystem::Python)
+            .expect("frontend setup for Debian");
+        assert!(debian.contains("apt-get install"), "{debian}");
+        // Only Python projects can ship a web frontend that way.
+        assert!(frontend_setup_step(&DistroFamily::Arch, &BuildSystem::CMake).is_none());
+
+        let syntax = std::env::temp_dir().join(format!("g2p-py-ui-{}.sh", std::process::id()));
+        std::fs::write(&syntax, format!("{setup}\n{step}\n")).unwrap();
+        let output = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&syntax)
+            .output()
+            .expect("bash");
+        let _ = std::fs::remove_file(&syntax);
+        assert!(
+            output.status.success(),
+            "frontend step is not valid Bash: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
