@@ -541,6 +541,7 @@ impl Git2PkgApp {
 
     fn persist_settings(&self) {
         GuiSettings {
+            version: crate::gui::settings::SETTINGS_VERSION,
             output_dir: Some(self.output_dir.clone()),
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
@@ -1168,6 +1169,32 @@ impl Git2PkgApp {
     }
 }
 
+/// One form row with a fixed label column and a control column. Whatever the
+/// content places last ends exactly on the form's right edge, so every control
+/// shares one right line.
+fn form_row(
+    ui: &mut egui::Ui,
+    label_width: f32,
+    control_width: f32,
+    label: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_width, ui.available_height()),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(label);
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(control_width, ui.available_height()),
+            egui::Layout::left_to_right(egui::Align::Center),
+            content,
+        );
+    });
+}
+
 /// Only real system packages trigger the install dialog.
 fn is_system_package(path: &Path) -> bool {
     let name = path
@@ -1212,6 +1239,8 @@ impl eframe::App for Git2PkgApp {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.strong("git2pkg");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Keep the rightmost control off the window edge.
+                    ui.add_space(8.0);
                     if ui
                         .add(
                             egui::Button::new(texts.info_button())
@@ -1833,10 +1862,18 @@ impl eframe::App for Git2PkgApp {
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
                         ui.group(|ui| {
+                            // One right line for every control: the label
+                            // column is fixed and each row ends exactly at the
+                            // form's content width.
+                            let form_width = ui.available_width();
                             let label_area = 130.0_f32;
-                            let button_area = 130.0_f32;
-                            let field_width =
-                                (input_width - label_area - button_area - 16.0).max(120.0);
+                            let action_area = 110.0_f32;
+                            let row_gap = 8.0_f32;
+                            // The horizontal layout adds one item spacing between
+                            // the label and the control column.
+                            let control_area =
+                                (form_width - label_area - ui.spacing().item_spacing.x).max(140.0);
+                            let field_width = (control_area - action_area - row_gap).max(90.0);
 
                             // Row 1: repository URL + build button flush right.
                             let url_id = egui::Id::new("repo-url");
@@ -1846,14 +1883,7 @@ impl eframe::App for Git2PkgApp {
                             let secondary_clicked =
                                 ui.input(|input| input.pointer.secondary_clicked());
                             let pointer_pos = ui.input(|input| input.pointer.latest_pos());
-                            ui.horizontal_wrapped(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_area, ui.available_height()),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(texts.repo_url());
-                                    },
-                                );
+                            form_row(ui, label_area, control_area, texts.repo_url(), |ui| {
                                 let pasted_now = ui.input(|input| {
                                     input
                                         .events
@@ -2058,8 +2088,9 @@ impl eframe::App for Git2PkgApp {
                                     self.url = url_value;
                                     self.last_url_selection = Some(saved_selection);
                                 }
+                                ui.add_space(row_gap);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(button_area, ui.available_height()),
+                                    egui::vec2(action_area, ui.available_height()),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if self.building {
@@ -2084,14 +2115,7 @@ impl eframe::App for Git2PkgApp {
                             });
 
                             // Row 2: smart target format dropdown (without standalone binary).
-                            ui.horizontal_wrapped(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_area, ui.available_height()),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(texts.target_format());
-                                    },
-                                );
+                            form_row(ui, label_area, control_area, texts.target_format(), |ui| {
                                 let effective_family = effective_target_family(
                                     self.target_distro,
                                     &self.target_image,
@@ -2117,38 +2141,44 @@ impl eframe::App for Git2PkgApp {
                                     TargetDistro::Fedora => texts.target_fedora().to_string(),
                                     TargetDistro::Suse => texts.target_suse().to_string(),
                                 };
-                                let combo_width = (input_width - label_area - 16.0).max(180.0);
                                 let previous_target = self.target_distro;
-                                egui::ComboBox::from_id_salt("target-distro")
-                                    .selected_text(selected)
-                                    .width(combo_width)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.target_distro,
-                                            TargetDistro::Auto,
-                                            auto_label,
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.target_distro,
-                                            TargetDistro::Arch,
-                                            texts.target_arch(),
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.target_distro,
-                                            TargetDistro::Debian,
-                                            texts.target_debian(),
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.target_distro,
-                                            TargetDistro::Fedora,
-                                            texts.target_fedora(),
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.target_distro,
-                                            TargetDistro::Suse,
-                                            texts.target_suse(),
-                                        );
-                                    });
+                                // Right-aligned: the dropdown shares the right
+                                // line with the buttons, whatever its width.
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        egui::ComboBox::from_id_salt("target-distro")
+                                            .selected_text(selected)
+                                            .width(control_area)
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut self.target_distro,
+                                                    TargetDistro::Auto,
+                                                    auto_label,
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.target_distro,
+                                                    TargetDistro::Arch,
+                                                    texts.target_arch(),
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.target_distro,
+                                                    TargetDistro::Debian,
+                                                    texts.target_debian(),
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.target_distro,
+                                                    TargetDistro::Fedora,
+                                                    texts.target_fedora(),
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.target_distro,
+                                                    TargetDistro::Suse,
+                                                    texts.target_suse(),
+                                                );
+                                            });
+                                    },
+                                );
                                 if self.target_distro != previous_target {
                                     // Format and release must not contradict each other: a release
                                     // from another family is discarded.
@@ -2170,45 +2200,42 @@ impl eframe::App for Git2PkgApp {
                             });
 
                             // Row 2b: specific target release (only .deb/.rpm makes sense).
-                            ui.horizontal_wrapped(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_area, ui.available_height()),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(texts.target_release());
-                                    },
-                                );
+                            form_row(ui, label_area, control_area, texts.target_release(), |ui| {
                                 let auto_label = texts.target_release_auto().to_string();
-                                let release_width = (input_width - label_area - 16.0).max(180.0);
                                 let previous = self.target_image.clone();
                                 let selected = if self.target_image.trim().is_empty() {
                                     auto_label.clone()
                                 } else {
                                     self.target_image.clone()
                                 };
-                                egui::ComboBox::from_id_salt("target-release")
-                                    .selected_text(selected)
-                                    .width(release_width)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.target_image,
-                                            String::new(),
-                                            auto_label,
-                                        );
-                                        for preset in [
-                                            "debian:13",
-                                            "ubuntu:24.04",
-                                            "ubuntu:26.10",
-                                            "fedora:45",
-                                            "opensuse/leap:16.1",
-                                        ] {
-                                            ui.selectable_value(
-                                                &mut self.target_image,
-                                                preset.to_string(),
-                                                preset,
-                                            );
-                                        }
-                                    });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        egui::ComboBox::from_id_salt("target-release")
+                                            .selected_text(selected)
+                                            .width(control_area)
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut self.target_image,
+                                                    String::new(),
+                                                    auto_label,
+                                                );
+                                                for preset in [
+                                                    "debian:13",
+                                                    "ubuntu:24.04",
+                                                    "ubuntu:26.10",
+                                                    "fedora:45",
+                                                    "opensuse/leap:16.1",
+                                                ] {
+                                                    ui.selectable_value(
+                                                        &mut self.target_image,
+                                                        preset.to_string(),
+                                                        preset,
+                                                    );
+                                                }
+                                            });
+                                    },
+                                );
                                 if self.target_image != previous {
                                     let family = effective_target_family(
                                         self.target_distro,
@@ -2260,14 +2287,7 @@ impl eframe::App for Git2PkgApp {
                             }
 
                             // Row 3: output folder + change button flush right.
-                            ui.horizontal_wrapped(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_area, ui.available_height()),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(texts.output_folder());
-                                    },
-                                );
+                            form_row(ui, label_area, control_area, texts.output_folder(), |ui| {
                                 let folder_response = ui.add(
                                     egui::TextEdit::singleline(&mut self.output_dir_text)
                                         .desired_width(field_width),
@@ -2284,8 +2304,9 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     }
                                 }
+                                ui.add_space(row_gap);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(button_area, ui.available_height()),
+                                    egui::vec2(action_area, ui.available_height()),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if ui.button(texts.browse()).clicked() {
@@ -2314,45 +2335,40 @@ impl eframe::App for Git2PkgApp {
 
                             // Row 5: the local rule base - export/import for
                             // sharing with other users.
-                            ui.horizontal_wrapped(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_area, ui.available_height()),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(format!(
-                                            "{} {}",
-                                            texts.learned_rules(),
-                                            self.learned_rule_count
-                                        ));
-                                    },
-                                );
-                                if ui.button(texts.export_rules()).clicked() {
-                                    if let Some(path) = rfd::FileDialog::new()
-                                        .set_file_name("git2pkg-rules-export.json")
-                                        .add_filter("JSON", &["json"])
-                                        .save_file()
-                                    {
-                                        self.export_rules_to(&path);
+                            form_row(
+                                ui,
+                                label_area,
+                                control_area,
+                                &format!("{} {}", texts.learned_rules(), self.learned_rule_count),
+                                |ui| {
+                                    if ui.button(texts.export_rules()).clicked() {
+                                        if let Some(path) = rfd::FileDialog::new()
+                                            .set_file_name("git2pkg-rules-export.json")
+                                            .add_filter("JSON", &["json"])
+                                            .save_file()
+                                        {
+                                            self.export_rules_to(&path);
+                                        }
                                     }
-                                }
-                                if ui.button(texts.import_rules()).clicked() {
-                                    if let Some(path) = rfd::FileDialog::new()
-                                        .add_filter("JSON", &["json"])
-                                        .pick_file()
-                                    {
-                                        self.import_rules_from(&path);
+                                    if ui.button(texts.import_rules()).clicked() {
+                                        if let Some(path) = rfd::FileDialog::new()
+                                            .add_filter("JSON", &["json"])
+                                            .pick_file()
+                                        {
+                                            self.import_rules_from(&path);
+                                        }
                                     }
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !self.building,
-                                        egui::Button::new(texts.reset_rules()),
-                                    )
-                                    .clicked()
-                                {
-                                    self.show_reset_confirm = true;
-                                }
-                            });
+                                    if ui
+                                        .add_enabled(
+                                            !self.building,
+                                            egui::Button::new(texts.reset_rules()),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.show_reset_confirm = true;
+                                    }
+                                },
+                            );
                         });
                     },
                 );
