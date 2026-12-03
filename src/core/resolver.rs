@@ -2433,6 +2433,29 @@ pub fn missing_include_vars(output: &str) -> Vec<(String, String)> {
     found
 }
 
+/// One generic override for legacy C that newer GCC versions reject.
+///
+/// GCC 14 promoted implicit function declarations and pointer conversions to
+/// errors, and GCC 15 defaults to C23, where `void f()` no longer accepts
+/// arguments. A C17 build with relaxed diagnostics heals the whole class.
+pub const LEGACY_C_FLAGS: &str = "CFLAGS=-std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion";
+
+/// Does the output show legacy C rejected by newer compiler defaults?
+pub fn is_legacy_c_compiler_error(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    let marker = [
+        "implicit declaration of function",
+        "incompatible pointer type",
+        "too many arguments to function",
+        "conflicting types for",
+        "makes integer from pointer",
+        "makes pointer from integer",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    marker && lower.contains("error:")
+}
+
 pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     let lower = output.to_ascii_lowercase();
     let mut fixes = Vec::new();
@@ -2450,6 +2473,14 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
             key: "cstdint".to_string(),
             description: "Missing standard header <cstdint>".to_string(),
             value: "-include cstdint".to_string(),
+        });
+    }
+
+    if is_legacy_c_compiler_error(output) {
+        fixes.push(BuildFix {
+            key: "legacy_c".to_string(),
+            description: "Legacy C code rejected by newer compiler defaults".to_string(),
+            value: LEGACY_C_FLAGS.to_string(),
         });
     }
 
@@ -3923,6 +3954,26 @@ but this file does not exist"
             deps.contains(&MissingDep::PkgConfig("webkit2gtk-4.0".to_string())),
             "{deps:?}"
         );
+    }
+
+    #[test]
+    fn legacy_c_errors_are_detected() {
+        let implicit = "ui.c:436:17: error: implicit declaration of function 'set_data'";
+        assert!(is_legacy_c_compiler_error(implicit));
+        let pointer = "ui.c:177:38: error: initialization of 'void (*)(void)' from incompatible pointer type 'void (*)(GtkWidget *)'";
+        assert!(is_legacy_c_compiler_error(pointer));
+        let arguments =
+            "ui.c:436:17: error: too many arguments to function 'set_data'; expected 0, have 1";
+        assert!(is_legacy_c_compiler_error(arguments));
+        // A plain failure is not this class.
+        assert!(!is_legacy_c_compiler_error("error: cannot find -lfoo"));
+        assert!(!is_legacy_c_compiler_error(
+            "note: implicit declaration of function 'f'"
+        ));
+        let fixes = detect_build_fixes(implicit);
+        assert!(fixes
+            .iter()
+            .any(|fix| fix.key == "legacy_c" && fix.value == LEGACY_C_FLAGS));
     }
 
     #[test]

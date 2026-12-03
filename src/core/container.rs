@@ -470,16 +470,28 @@ fn env_export_line(entry: &str) -> Option<String> {
     if !valid_name || !valid_value {
         return None;
     }
-    Some(format!("export {name}=\"{value} ${{{name}:-}}\""))
+    Some(format!("export {name}=\"${{{name}:-}} {value}\""))
 }
 
 /// The first flag of a detected fix, if it is a cmake switch or an environment
 /// override (`-D...`, `CFLAGS=...`). Prose descriptions are not stored.
 fn flag_from_fix(fix: &crate::core::resolver::BuildFix) -> Option<String> {
-    let flag = fix.value.split_whitespace().next()?;
-    let usable = flag.starts_with("-D")
-        || (flag.contains('=') && flag.chars().next().is_some_and(|c| c.is_ascii_uppercase()));
-    usable.then(|| flag.to_string())
+    let value = fix.value.trim();
+    if value.starts_with("-D") {
+        return value.split_whitespace().next().map(str::to_string);
+    }
+    // An environment override is one assignment; its whole value belongs to it.
+    let (name, _) = value.split_once('=')?;
+    let env_name = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if env_name && !value.contains('\n') {
+        Some(value.to_string())
+    } else {
+        None
+    }
 }
 
 /// Strategy-dependent `option(...)` flags from the project and local deps/.
@@ -4128,6 +4140,29 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 heal_round += 1;
                 continue 'attempt;
             }
+        }
+        // Legacy C code meets the defaults of a newer compiler: one override
+        // with a C17 standard and relaxed diagnostics heals the whole class.
+        if heal_round < allowed_rounds
+            && crate::core::resolver::is_legacy_c_compiler_error(&last_output)
+            && !config
+                .extra_env
+                .iter()
+                .any(|entry| entry == crate::core::resolver::LEGACY_C_FLAGS)
+        {
+            config
+                .extra_env
+                .push(crate::core::resolver::LEGACY_C_FLAGS.to_string());
+            pending_flag_fixes.push((
+                "legacy_c".to_string(),
+                crate::core::resolver::LEGACY_C_FLAGS.to_string(),
+            ));
+            let _ = tx.send(BuildEvent::Log(
+                "[heal] legacy C code meets newer compiler defaults - retrying with a C17 override"
+                    .to_string(),
+            ));
+            heal_round += 1;
+            continue 'attempt;
         }
         for fix in detect_build_fixes(&last_output) {
             if let Some(flag) = flag_from_fix(&fix) {
@@ -9398,7 +9433,7 @@ mod tests {
     fn learned_environment_overrides_are_exported_safely() {
         assert_eq!(
             env_export_line("CFLAGS=-std=gnu17").as_deref(),
-            Some("export CFLAGS=\"-std=gnu17 ${CFLAGS:-}\"")
+            Some("export CFLAGS=\"${CFLAGS:-} -std=gnu17\"")
         );
         // The learning file is user-editable: shell syntax is never exported.
         assert!(env_export_line("CFLAGS=$(id)").is_none());
