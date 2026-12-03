@@ -14,6 +14,8 @@ pub struct GuiSettings {
     pub last_log_dir: Option<PathBuf>,
     /// Optional target release as a container image (e.g. `ubuntu:24.04`).
     pub target_image: Option<String>,
+    /// Package version without the Git snapshot suffix.
+    pub clean_version: Option<bool>,
 }
 
 impl GuiSettings {
@@ -83,6 +85,7 @@ mod tests {
             theme: Some(ThemeMode::Dark),
             last_log_dir: Some(PathBuf::from("/tmp/example-logs")),
             target_image: Some("ubuntu:24.04".to_string()),
+            clean_version: Some(true),
         };
         assert!(settings.save_to(&path));
         assert_eq!(GuiSettings::load_from(&path), settings);

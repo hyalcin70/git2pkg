@@ -104,6 +104,8 @@ fn print_usage() {
     say("  --ref=<tag|branch|commit>       Build a specific Git ref (default: HEAD)");
     say("  --tag=<tag>                     Alias for --ref");
     say("  --binary                        Alias for --format=binary");
+    say("  --release                       Package version without the Git snapshot");
+    say("                                  suffix and a trailing devel marker");
     say("  --explain-learning              Show learned dependency mappings and exit");
     say("  --reset-learning                Delete learned mappings and exit");
     say("  --export-learning <file.json>   Write the generic learned rules to a file and exit");

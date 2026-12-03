@@ -121,8 +121,9 @@ simple GUI.
   Change it in the GUI with the native folder picker (`rfd`) or type a path.
 - Result actions: open the output folder, save the build recipe, and see the
   exact install command before anything is executed.
-- Optional headless mode: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>]`.
+- Optional headless mode: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   The GUI always builds the repository's default branch; `--ref` is available in the headless CLI only.
+  `--release` drops the Git snapshot suffix from the package version (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the same switch as the checkbox "Clean release version (without Git hash)".
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 - Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.

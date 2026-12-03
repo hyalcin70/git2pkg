@@ -1372,6 +1372,26 @@ impl Texts {
         )
     }
 
+    pub fn clean_version_label(&self) -> &'static str {
+        self.get(
+            "Clean release version (without Git hash)",
+            "Saubere Release-Version (ohne Git-Hash)",
+            "Temiz sürüm (Git karması olmadan)",
+            "Versión de lanzamiento limpia (sin hash de Git)",
+            "Version de publication propre (sans hash Git)",
+        )
+    }
+
+    pub fn clean_version_hint(&self) -> &'static str {
+        self.get(
+            "Drops the .g<hash> snapshot suffix and a trailing devel marker: 2.1.5devel.gccf6f06 becomes 2.1.5.",
+            "Entfernt den .g<hash>-Snapshot-Zusatz und einen abschließenden devel-Marker: aus 2.1.5devel.gccf6f06 wird 2.1.5.",
+            ".g<hash> anlık görüntü ekini ve sondaki devel işaretini kaldırır: 2.1.5devel.gccf6f06 -> 2.1.5.",
+            "Elimina el sufijo de instantánea .g<hash> y un marcador devel final: 2.1.5devel.gccf6f06 pasa a 2.1.5.",
+            "Supprime le suffixe d'instantané .g<hash> et un marqueur devel final : 2.1.5devel.gccf6f06 devient 2.1.5.",
+        )
+    }
+
     pub fn cache_title(&self) -> &'static str {
         self.get(
             "Repository cache",

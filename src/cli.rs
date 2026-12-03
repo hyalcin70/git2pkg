@@ -228,9 +228,12 @@ pub fn run_cli(url: &str) {
             "git2pkg: could not install the SIGINT handler: {error}"
         ));
     }
+    // `--release` drops the Git snapshot suffix from the package version.
+    let clean_version = std::env::args().any(|arg| arg == "--release");
     let config = BuildConfig {
         url: url.to_string(),
         git_ref,
+        clean_version,
         target,
         target_distro,
         target_image,

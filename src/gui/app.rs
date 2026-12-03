@@ -123,6 +123,8 @@ pub struct Git2PkgApp {
     learned_rule_count: usize,
     /// The reset confirmation is open.
     show_reset_confirm: bool,
+    /// Package version without the Git snapshot suffix.
+    clean_version: bool,
     /// Offer to delete the clone cache after a successful build.
     cache_prompt: Option<RepoCacheInfo>,
     /// Cache of the failed repository for the error dialog.
@@ -430,6 +432,7 @@ impl Git2PkgApp {
             next_strategy: None,
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
+            clean_version: settings.clean_version.unwrap_or(false),
             cache_prompt: None,
             failed_cache: None,
             cleanup_rx: None,
@@ -542,6 +545,7 @@ impl Git2PkgApp {
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
             target_image: Some(self.target_image.clone()).filter(|value| !value.trim().is_empty()),
+            clean_version: Some(self.clean_version),
         }
         .save();
     }
@@ -829,6 +833,7 @@ impl Git2PkgApp {
         let config = BuildConfig {
             url,
             git_ref: None,
+            clean_version: self.clean_version,
             target: self.target.clone(),
             target_distro: self.target_distro,
             target_image: crate::core::distro::parse_target(self.target_image.trim())
@@ -2297,7 +2302,17 @@ impl eframe::App for Git2PkgApp {
                                 );
                             });
 
-                            // Row 4: the local rule base - export/import for
+                            // Row 4: package version style.
+                            ui.horizontal_wrapped(|ui| {
+                                let checked = ui
+                                    .checkbox(&mut self.clean_version, texts.clean_version_label())
+                                    .on_hover_text(texts.clean_version_hint());
+                                if checked.changed() {
+                                    self.persist_settings();
+                                }
+                            });
+
+                            // Row 5: the local rule base - export/import for
                             // sharing with other users.
                             ui.horizontal_wrapped(|ui| {
                                 ui.allocate_ui_with_layout(
