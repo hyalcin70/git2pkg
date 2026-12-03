@@ -703,9 +703,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.8`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.9`)
 
-Current release: `v0.2.0-beta.8`.
+Current release: `v0.2.0-beta.9`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -761,6 +761,12 @@ Current release: `v0.2.0-beta.8`.
   repeats a failed strategy, strategies without their precondition are skipped,
   the pre-install step refreshes a stale package database, only the owner of an
   artifact is learned, and changed flags rebuild the old objects.
+- **`v0.2.0-beta.9`:** learned rules can be shared. `--export-learning` writes the
+  package table, verified healing rules and structure blocks under a schema and
+  version, without repository hashes, URLs or paths; `--import-learning` and the
+  info dialog merge such a file, validate every entry and reject shell syntax,
+  URLs and unknown commands. The import reports imported, already present and
+  rejected.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
