@@ -4,9 +4,9 @@
 use crate::core::container::{
     cached_repo_has_build_script, cached_repo_has_local_dependencies, cleanup_all_builds_with,
     cleanup_all_cache_with, container_engine_available, container_engine_installed,
-    default_output_dir, detect_engine, directory_size, next_untried_strategy, remove_repo_cache,
-    repo_cache_path, repository_slug, run_build, BuildConfig, BuildEvent, BuildOutcome,
-    BuildStrategy, ContainerEngine, TargetFormat,
+    default_output_dir, detect_engine, directory_size, human_size, next_untried_strategy,
+    remove_repo_cache, repo_cache_path, repository_slug, run_build, BuildConfig, BuildEvent,
+    BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
 };
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -125,6 +125,8 @@ pub struct Git2PkgApp {
     show_reset_confirm: bool,
     /// Offer to delete the clone cache after a successful build.
     cache_prompt: Option<CachePrompt>,
+    /// Running automatic cache cleanup; its summary is logged once.
+    cleanup_rx: Option<Receiver<crate::core::container::CacheCleanup>>,
     confirm_install: bool,
     hint: Option<String>,
     show_info: bool,
@@ -381,7 +383,7 @@ impl Git2PkgApp {
                 TargetDistro::Auto
             }
         };
-        Self {
+        let mut app = Self {
             url: String::new(),
             target: TargetFormat::NativePackage,
             target_distro,
@@ -427,6 +429,7 @@ impl Git2PkgApp {
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
             cache_prompt: None,
+            cleanup_rx: None,
             confirm_install: false,
             hint: None,
             show_info: false,
@@ -442,7 +445,9 @@ impl Git2PkgApp {
             app_icon: None,
             linux_badge: None,
             clipboard: arboard::Clipboard::new().ok(),
-        }
+        };
+        app.start_cache_cleanup();
+        app
     }
 
     fn texts(&self) -> Texts {
@@ -548,6 +553,20 @@ impl Git2PkgApp {
                 self.persist_settings();
             }
         }
+    }
+
+    /// Runs the automatic cache cleanup in a worker thread. Its one log line
+    /// appears as soon as the thread is done; an already running cleanup is
+    /// not started twice.
+    fn start_cache_cleanup(&mut self) {
+        if self.cleanup_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::core::container::auto_clean_cache());
+        });
+        self.cleanup_rx = Some(rx);
     }
 
     fn start_build(&mut self) {
@@ -861,6 +880,7 @@ impl Git2PkgApp {
         let mut clear_receiver = false;
         let mut clear_install_receiver = false;
         let mut offer_cache = false;
+        let mut start_cache_cleanup = false;
 
         if let Some(rx) = &self.receiver {
             loop {
@@ -911,6 +931,7 @@ impl Git2PkgApp {
                             .find(|path| is_system_package(path))
                             .cloned();
                         offer_cache = true;
+                        start_cache_cleanup = true;
                         self.outcome = Some(outcome);
                         self.building = false;
                         // The run may have learned something; refresh the counter.
@@ -921,6 +942,7 @@ impl Git2PkgApp {
                     Ok(BuildEvent::Failed(error)) => {
                         // Always show the retry popup, even after a failed direct fallback.
                         self.retry_dialog = true;
+                        start_cache_cleanup = true;
                         self.step = self.texts().failed_step().to_string();
                         self.error = Some(error);
                         self.last_build_failed = true;
@@ -963,8 +985,23 @@ impl Git2PkgApp {
             }
         }
 
+        if let Some(rx) = self.cleanup_rx.take() {
+            match rx.try_recv() {
+                Ok(summary) => {
+                    if !summary.is_empty() {
+                        self.log.push_str(&format!("{}\n", summary.message()));
+                    }
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => self.cleanup_rx = Some(rx),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
         if offer_cache {
             self.offer_cache_cleanup();
+        }
+        if start_cache_cleanup {
+            self.start_cache_cleanup();
         }
         if clear_receiver {
             self.receiver = None;
@@ -1086,22 +1123,6 @@ impl Git2PkgApp {
             }
         }
         self.install_dialog = None;
-    }
-}
-
-/// Human-readable size for the cache prompt and its status message.
-fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} {}", UNITS[0])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
     }
 }
 

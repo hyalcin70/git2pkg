@@ -150,6 +150,12 @@ pub fn import_learning(path: &Path) {
 }
 
 pub fn run_cli(url: &str) {
+    // Keep the cache bounded before a long run starts.
+    let cleanup = crate::core::container::auto_clean_cache();
+    if !cleanup.is_empty() {
+        say(&cleanup.message());
+    }
+
     // `is_supported_url` checks the trimmed form; without trimming the
     // whitespace would end up in the clone command.
     let url = url.trim();

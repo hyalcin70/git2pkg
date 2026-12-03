@@ -978,6 +978,218 @@ pub fn remove_repo_cache(url: &str) -> Result<bool, String> {
     remove_repo_cache_at(&repo_cache_root(), url)
 }
 
+/// Build workspaces older than this are removed without asking.
+const STALE_BUILD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// Clones that were not used for this long are removed automatically.
+const STALE_REPO_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// Size and count limits for the durable clone cache.
+const REPO_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const REPO_CACHE_MAX_REPOS: usize = 20;
+/// Marker inside `.git` that records the last real use of a clone.
+const REPO_USED_MARKER: &str = "git2pkg-used";
+
+/// Limits of the automatic cleanup. Tests use smaller values.
+#[derive(Debug, Clone, Copy)]
+struct CacheLimits {
+    build_age: Duration,
+    repo_age: Duration,
+    max_repo_bytes: u64,
+    max_repos: usize,
+}
+
+impl Default for CacheLimits {
+    fn default() -> Self {
+        Self {
+            build_age: STALE_BUILD_AGE,
+            repo_age: STALE_REPO_AGE,
+            max_repo_bytes: REPO_CACHE_MAX_BYTES,
+            max_repos: REPO_CACHE_MAX_REPOS,
+        }
+    }
+}
+
+/// What the automatic cleanup removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheCleanup {
+    pub builds: usize,
+    pub repos: usize,
+    pub freed: u64,
+}
+
+impl CacheCleanup {
+    pub fn is_empty(&self) -> bool {
+        self.builds == 0 && self.repos == 0
+    }
+
+    /// One log line for the build log and the CLI.
+    pub fn message(&self) -> String {
+        format!(
+            "[cache] auto-cleaned {} stale cache entries ({} freed)",
+            self.builds + self.repos,
+            human_size(self.freed)
+        )
+    }
+}
+
+/// Removes stale build workspaces and old or surplus clones. Runs at every
+/// start and after a finished build, so the cache cannot grow for weeks.
+pub fn auto_clean_cache() -> CacheCleanup {
+    auto_clean_cache_at(
+        &build_cache_root(),
+        &repo_cache_root(),
+        SystemTime::now(),
+        &CacheLimits::default(),
+    )
+}
+
+fn auto_clean_cache_at(
+    builds: &Path,
+    repos: &Path,
+    now: SystemTime,
+    limits: &CacheLimits,
+) -> CacheCleanup {
+    let mut cleaned = CacheCleanup::default();
+    for entry in fs::read_dir(builds).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("build-") {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        let age = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .unwrap_or_default();
+        if age < limits.build_age {
+            continue;
+        }
+        // A workspace whose process is still alive belongs to a running build,
+        // no matter how old it looks.
+        if build_dir_is_alive(&name) {
+            continue;
+        }
+        let bytes = directory_size(&path);
+        if remove_cache_entry(&path) {
+            cleaned.builds += 1;
+            cleaned.freed += bytes;
+        }
+    }
+
+    let mut clones: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(repos).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(hash) = name.strip_prefix("repo-") else {
+            continue;
+        };
+        if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        let bytes = directory_size(&path);
+        let last_used = repo_cache_last_used(&path);
+        let age = now.duration_since(last_used).unwrap_or_default();
+        if age >= limits.repo_age && remove_cache_entry(&path) {
+            cleaned.repos += 1;
+            cleaned.freed += bytes;
+            continue;
+        }
+        clones.push((last_used, bytes, path));
+    }
+
+    // Least recently used first. The newest clone always stays: it is the one
+    // a run just used, or the only one left.
+    clones.sort_by_key(|(last_used, _, _)| *last_used);
+    let mut total: u64 = clones.iter().map(|(_, bytes, _)| *bytes).sum();
+    while clones.len() > 1 && (clones.len() > limits.max_repos || total > limits.max_repo_bytes) {
+        let (_, bytes, path) = clones.remove(0);
+        if remove_cache_entry(&path) {
+            cleaned.repos += 1;
+            cleaned.freed += bytes;
+            total = total.saturating_sub(bytes);
+        }
+    }
+    cleaned
+}
+
+/// Records the use of a clone, so the age and LRU cleanup keep it.
+fn touch_repo_cache(cache: &Path) {
+    let Ok(git_dir) = fs::metadata(cache.join(".git")).map(|meta| meta.is_dir()) else {
+        return;
+    };
+    if !git_dir {
+        return;
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let _ = fs::write(cache.join(".git").join(REPO_USED_MARKER), stamp.to_string());
+}
+
+fn repo_cache_last_used(cache: &Path) -> SystemTime {
+    fs::metadata(cache.join(".git").join(REPO_USED_MARKER))
+        .and_then(|meta| meta.modified())
+        .or_else(|_| fs::metadata(cache).and_then(|meta| meta.modified()))
+        .unwrap_or(UNIX_EPOCH)
+}
+
+/// The build workspace name ends in the process id; `/proc` tells whether that
+/// process still exists.
+fn build_dir_is_alive(name: &str) -> bool {
+    let Some((_, pid)) = name.rsplit_once('-') else {
+        return false;
+    };
+    let Ok(pid) = pid.parse::<u32>() else {
+        return false;
+    };
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Removes one cache entry without ever following a symlink.
+fn remove_cache_entry(path: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() {
+        return false;
+    }
+    if metadata.is_dir() {
+        fs::remove_dir_all(path).is_ok()
+    } else {
+        fs::remove_file(path).is_ok()
+    }
+}
+
+/// Human-readable size for the cache log, the prompt and its status message.
+pub fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[0])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
 /// Removes exactly one `repo-<hash>` directory below the cache root.
 ///
 /// The name is derived from the URL again instead of being passed in, and only
@@ -1156,6 +1368,8 @@ fn prepare_source_workspace(
             error
         });
     }
+    // A clone that is used now must survive the age and LRU cleanup.
+    touch_repo_cache(&cache);
     let _ = tx.send(BuildEvent::Log(format!(
         "[cache] repository cache updated: {}",
         cache.display()
@@ -10555,6 +10769,166 @@ mod tests {
         assert!(!builds.exists());
         assert!(repos.join("keep").is_file());
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Backdates a directory or file so the cleanup sees it as old.
+    fn backdate(path: &Path, age: Duration) {
+        let when = SystemTime::now() - age;
+        let file = fs::File::open(path).expect("open for mtime");
+        file.set_modified(when).expect("set mtime");
+    }
+
+    /// Writes the use marker of a clone and backdates it.
+    fn mark_repo_used(cache: &Path, age: Duration) {
+        let git = cache.join(".git");
+        fs::create_dir_all(&git).unwrap();
+        let marker = git.join(REPO_USED_MARKER);
+        fs::write(&marker, "").unwrap();
+        backdate(&marker, age);
+    }
+
+    fn cleanup_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("builds")).unwrap();
+        fs::create_dir_all(root.join("repos")).unwrap();
+        root
+    }
+
+    #[test]
+    fn auto_cleanup_keeps_fresh_and_running_entries() {
+        let root = cleanup_root("auto-clean");
+        let builds = root.join("builds");
+        let repos = root.join("repos");
+
+        let fresh = builds.join("build-1-4242");
+        fs::create_dir_all(fresh.join("src")).unwrap();
+        fs::write(fresh.join("src/main.o"), vec![0u8; 100]).unwrap();
+        backdate(&fresh, Duration::from_secs(60 * 60));
+
+        let stale = builds.join("build-2-4294967295");
+        fs::create_dir_all(stale.join("src")).unwrap();
+        fs::write(stale.join("src/main.o"), vec![0u8; 50]).unwrap();
+        backdate(&stale, Duration::from_secs(30 * 60 * 60));
+
+        // Old, but its process (this test) is still running: never removed.
+        let running = builds.join(format!("build-3-{}", std::process::id()));
+        fs::create_dir_all(running.join("src")).unwrap();
+        backdate(&running, Duration::from_secs(30 * 60 * 60));
+
+        let fresh_repo = repos.join(repo_cache_dir_name("https://example.invalid/fresh.git"));
+        fs::create_dir_all(&fresh_repo).unwrap();
+        mark_repo_used(&fresh_repo, Duration::from_secs(60));
+
+        let old_repo = repos.join(repo_cache_dir_name("https://example.invalid/old.git"));
+        fs::create_dir_all(&old_repo).unwrap();
+        fs::write(old_repo.join("blob"), vec![0u8; 200]).unwrap();
+        mark_repo_used(&old_repo, Duration::from_secs(20 * 24 * 60 * 60));
+
+        let summary =
+            auto_clean_cache_at(&builds, &repos, SystemTime::now(), &CacheLimits::default());
+        assert_eq!(summary.builds, 1, "{summary:?}");
+        assert_eq!(summary.repos, 1, "{summary:?}");
+        assert_eq!(summary.freed, 250, "{summary:?}");
+        assert!(!stale.exists());
+        assert!(fresh.exists());
+        assert!(running.exists());
+        assert!(fresh_repo.exists());
+        assert!(!old_repo.exists());
+        assert!(summary.message().contains("2 stale cache entries"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn auto_cleanup_evicts_the_oldest_clones_beyond_the_limits() {
+        let root = cleanup_root("auto-clean-lru");
+        let builds = root.join("builds");
+        let repos = root.join("repos");
+        let mut paths = Vec::new();
+        for (index, age_minutes) in [(0u8, 180u64), (1, 120), (2, 60)] {
+            let url = format!("https://example.invalid/sample-{index}.git");
+            let path = repos.join(repo_cache_dir_name(&url));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("blob"), vec![0u8; 100]).unwrap();
+            mark_repo_used(&path, Duration::from_secs(age_minutes * 60));
+            paths.push(path);
+        }
+
+        // Size limit: two clones may stay, the oldest one goes.
+        let limits = CacheLimits {
+            max_repo_bytes: 150,
+            ..CacheLimits::default()
+        };
+        let summary = auto_clean_cache_at(&builds, &repos, SystemTime::now(), &limits);
+        assert_eq!(summary.repos, 2, "{summary:?}");
+        assert!(!paths[0].exists());
+        assert!(!paths[1].exists());
+        assert!(paths[2].exists(), "the most recently used clone stays");
+
+        // Count limit: three small clones, only two may stay.
+        for path in &paths[..2] {
+            fs::create_dir_all(path).unwrap();
+            fs::write(path.join("blob"), vec![0u8; 10]).unwrap();
+        }
+        fs::write(paths[2].join("blob"), vec![0u8; 10]).unwrap();
+        mark_repo_used(&paths[0], Duration::from_secs(180 * 60));
+        mark_repo_used(&paths[1], Duration::from_secs(120 * 60));
+        mark_repo_used(&paths[2], Duration::from_secs(60 * 60));
+        let limits = CacheLimits {
+            max_repos: 2,
+            ..CacheLimits::default()
+        };
+        let summary = auto_clean_cache_at(&builds, &repos, SystemTime::now(), &limits);
+        assert_eq!(summary.repos, 1, "{summary:?}");
+        assert!(!paths[0].exists());
+        assert!(paths[1].exists());
+        assert!(paths[2].exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn auto_cleanup_ignores_foreign_names_and_symlinks() {
+        let root = cleanup_root("auto-clean-safe");
+        let builds = root.join("builds");
+        let repos = root.join("repos");
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("precious"), "keep").unwrap();
+
+        let old = Duration::from_secs(40 * 24 * 60 * 60);
+        for name in ["repo-nothex", "repo-0123456789abcde", "other-tool"] {
+            let path = repos.join(name);
+            fs::create_dir_all(&path).unwrap();
+            backdate(&path, old);
+        }
+        let linked = repos.join(repo_cache_dir_name("https://example.invalid/link.git"));
+        std::os::unix::fs::symlink(&outside, &linked).unwrap();
+        for name in ["build-notanumber", "not-a-build"] {
+            let path = builds.join(name);
+            fs::create_dir_all(&path).unwrap();
+            backdate(&path, old);
+        }
+
+        let summary =
+            auto_clean_cache_at(&builds, &repos, SystemTime::now(), &CacheLimits::default());
+        // A stale `build-*` entry without a process id belongs to no run and
+        // goes; anything that is not a cache entry of ours stays untouched.
+        assert_eq!(summary.builds, 1, "{summary:?}");
+        assert_eq!(summary.repos, 0, "{summary:?}");
+        assert!(!builds.join("build-notanumber").exists());
+        assert!(builds.join("not-a-build").exists());
+        assert!(repos.join("repo-nothex").exists());
+        assert!(repos.join("repo-0123456789abcde").exists());
+        assert!(repos.join("other-tool").exists());
+        assert!(linked.is_symlink(), "a symlinked entry is left alone");
+        assert!(outside.join("precious").is_file());
         let _ = fs::remove_dir_all(root);
     }
 

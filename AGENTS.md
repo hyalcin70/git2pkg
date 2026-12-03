@@ -401,7 +401,13 @@ the repository structure or the workflow changes.
   `repos/`), using a short-lived container if root-owned artifacts remain.
   After a successful build the GUI asks once whether to keep or delete the clone
   cache of that repository, naming its size; the removal rebuilds the exact
-  `repo-<hash>` path from the URL and refuses a symlink.
+  `repo-<hash>` path from the URL and refuses a symlink. Every start (GUI and
+  `--cli`) and every finished build also runs a silent-age cleanup: build
+  workspaces older than 24 h whose process is gone are removed, clones unused for
+  14 days are removed, and the clone cache is capped at 2 GB / 20 entries (oldest
+  first, the newest entry always stays). A used clone gets a fresh
+  `.git/git2pkg-used` marker, and one `[cache] auto-cleaned N stale cache
+  entries (X freed)` line reports the result.
   Learned mappings in `~/.config/git2pkg/learned_mappings.json` are never
   touched by cache cleanup; only verified build recipes are reused. Recipes and
   their saved package names are scoped to the target distro family, so an Arch
