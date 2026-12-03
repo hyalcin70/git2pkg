@@ -4,8 +4,9 @@
 use crate::core::container::{
     cached_repo_has_build_script, cached_repo_has_local_dependencies, cleanup_all_builds_with,
     cleanup_all_cache_with, container_engine_available, container_engine_installed,
-    default_output_dir, detect_engine, next_untried_strategy, repository_slug, run_build,
-    BuildConfig, BuildEvent, BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
+    default_output_dir, detect_engine, directory_size, next_untried_strategy, remove_repo_cache,
+    repo_cache_path, repository_slug, run_build, BuildConfig, BuildEvent, BuildOutcome,
+    BuildStrategy, ContainerEngine, TargetFormat,
 };
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -31,6 +32,14 @@ const CREATOR_LOGO: &[u8] = include_bytes!("../../assets/ui/creator_logo.png");
 const APP_ICON: &[u8] = include_bytes!("../../assets/app_icon.png");
 /// Embedded "Made for Linux" badge for the status bar.
 const LINUX_BADGE: &[u8] = include_bytes!("../../assets/ui/made_for_linux.png");
+
+/// Decision about the clone cache after a successful build. The size is
+/// measured in a worker thread, so a large tree never blocks the UI.
+struct CachePrompt {
+    url: String,
+    path: PathBuf,
+    size: Arc<Mutex<Option<u64>>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EngineMode {
@@ -114,6 +123,8 @@ pub struct Git2PkgApp {
     learned_rule_count: usize,
     /// The reset confirmation is open.
     show_reset_confirm: bool,
+    /// Offer to delete the clone cache after a successful build.
+    cache_prompt: Option<CachePrompt>,
     confirm_install: bool,
     hint: Option<String>,
     show_info: bool,
@@ -415,6 +426,7 @@ impl Git2PkgApp {
             next_strategy: None,
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
+            cache_prompt: None,
             confirm_install: false,
             hint: None,
             show_info: false,
@@ -679,6 +691,29 @@ impl Git2PkgApp {
         }
     }
 
+    /// After a successful build the clone cache is still there. Ask once what
+    /// should happen to it, with its size measured in the background.
+    fn offer_cache_cleanup(&mut self) {
+        let url = self.url.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        let path = repo_cache_path(&url);
+        if !path.is_dir() {
+            return;
+        }
+        let size = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&size);
+        let measured = path.clone();
+        std::thread::spawn(move || {
+            let bytes = directory_size(&measured);
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(bytes);
+            }
+        });
+        self.cache_prompt = Some(CachePrompt { url, path, size });
+    }
+
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
         if self.building || !self.engine_available {
             return;
@@ -718,6 +753,7 @@ impl Git2PkgApp {
         self.error = None;
         self.hint = None;
         self.confirm_install = false;
+        self.cache_prompt = None;
         self.log.clear();
         self.step = texts.starting().to_string();
         self.log.push_str(&format!(
@@ -824,6 +860,7 @@ impl Git2PkgApp {
         let mut changed = false;
         let mut clear_receiver = false;
         let mut clear_install_receiver = false;
+        let mut offer_cache = false;
 
         if let Some(rx) = &self.receiver {
             loop {
@@ -873,6 +910,7 @@ impl Git2PkgApp {
                             .iter()
                             .find(|path| is_system_package(path))
                             .cloned();
+                        offer_cache = true;
                         self.outcome = Some(outcome);
                         self.building = false;
                         // The run may have learned something; refresh the counter.
@@ -925,6 +963,9 @@ impl Git2PkgApp {
             }
         }
 
+        if offer_cache {
+            self.offer_cache_cleanup();
+        }
         if clear_receiver {
             self.receiver = None;
         }
@@ -1045,6 +1086,22 @@ impl Git2PkgApp {
             }
         }
         self.install_dialog = None;
+    }
+}
+
+/// Human-readable size for the cache prompt and its status message.
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[0])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
@@ -1376,6 +1433,72 @@ impl eframe::App for Git2PkgApp {
                 }
             } else if close_clicked {
                 self.install_dialog = None;
+            }
+        }
+
+        // After a successful build (once the install dialog is gone) the clone
+        // cache can be kept for the next run or deleted right away.
+        let cache_offer = self.cache_prompt.as_ref().map(|prompt| {
+            (
+                prompt.url.clone(),
+                prompt.path.clone(),
+                *crate::core::container::lock_or_recover(&prompt.size),
+            )
+        });
+        if let Some((url, path, measured)) = cache_offer {
+            if self.install_dialog.is_none() {
+                match measured {
+                    Some(bytes) => {
+                        let size_text = human_size(bytes);
+                        let title = self.texts().cache_title().to_string();
+                        let body = self
+                            .texts()
+                            .cache_body(&path.display().to_string(), &size_text);
+                        let keep = self.texts().cache_keep().to_string();
+                        let delete = self.texts().cache_delete().to_string();
+                        let mut keep_clicked = false;
+                        let mut delete_clicked = false;
+                        egui::Window::new(&title)
+                            .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 110.0))
+                            .resizable(false)
+                            .collapsible(false)
+                            .movable(true)
+                            .constrain(true)
+                            .frame(dialog_frame(ctx))
+                            .show(ctx, |ui| {
+                                ui.set_max_width(460.0);
+                                ui.label(&body);
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    if ui.button(&keep).clicked() {
+                                        keep_clicked = true;
+                                    }
+                                    if ui.button(&delete).clicked() {
+                                        delete_clicked = true;
+                                    }
+                                });
+                            });
+                        if keep_clicked {
+                            self.cache_prompt = None;
+                            self.hint = Some(self.texts().cache_kept().to_string());
+                        } else if delete_clicked {
+                            self.cache_prompt = None;
+                            match remove_repo_cache(&url) {
+                                Ok(true) => {
+                                    self.log.push_str("[cache] repository cache removed\n");
+                                    self.hint = Some(self.texts().cache_removed(&size_text));
+                                }
+                                Ok(false) => {
+                                    self.hint = Some(self.texts().cache_removed(&size_text));
+                                }
+                                Err(error) => {
+                                    self.error = Some(self.texts().cache_remove_failed(&error));
+                                }
+                            }
+                        }
+                    }
+                    None => ctx.request_repaint_after(Duration::from_millis(200)),
+                }
             }
         }
 

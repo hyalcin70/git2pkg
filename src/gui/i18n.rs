@@ -1372,6 +1372,82 @@ impl Texts {
         )
     }
 
+    pub fn cache_title(&self) -> &'static str {
+        self.get(
+            "Repository cache",
+            "Repo-Cache",
+            "Depo önbelleği",
+            "Caché del repositorio",
+            "Cache du dépôt",
+        )
+    }
+
+    /// Name and size are inserted by the caller; both placeholders are named,
+    /// so a translation may reorder them.
+    pub fn cache_body(&self, path: &str, size: &str) -> String {
+        self.get(
+            "The cloned source code uses {size} at {path}. Keep it for later rebuilds or delete it now?",
+            "Der geklonte Quellcode belegt {size} unter {path}. Für spätere Rebuilds behalten oder jetzt löschen?",
+            "Klonlanan kaynak kodu {path} altında {size} yer kaplıyor. Sonraki derlemeler için saklansın mı, yoksa şimdi silinsin mi?",
+            "El código clonado ocupa {size} en {path}. ¿Conservarlo para futuras compilaciones o eliminarlo ahora?",
+            "Le code cloné occupe {size} dans {path}. Le conserver pour de futures compilations ou le supprimer maintenant ?",
+        )
+        .replace("{path}", path)
+        .replace("{size}", size)
+    }
+
+    pub fn cache_keep(&self) -> &'static str {
+        self.get(
+            "Keep cache",
+            "Cache behalten",
+            "Önbelleği koru",
+            "Conservar caché",
+            "Conserver le cache",
+        )
+    }
+
+    pub fn cache_delete(&self) -> &'static str {
+        self.get(
+            "Delete repository cache",
+            "Repo-Cache löschen",
+            "Depo önbelleğini sil",
+            "Eliminar caché del repositorio",
+            "Supprimer le cache du dépôt",
+        )
+    }
+
+    pub fn cache_kept(&self) -> &'static str {
+        self.get(
+            "Repository cache kept.",
+            "Repo-Cache behalten.",
+            "Depo önbelleği korundu.",
+            "Caché del repositorio conservada.",
+            "Cache du dépôt conservé.",
+        )
+    }
+
+    pub fn cache_removed(&self, size: &str) -> String {
+        self.get(
+            "Repository cache removed ({size} freed).",
+            "Repo-Cache gelöscht ({size} freigegeben).",
+            "Depo önbelleği silindi ({size} boşaltıldı).",
+            "Caché del repositorio eliminada ({size} liberados).",
+            "Cache du dépôt supprimé ({size} libérés).",
+        )
+        .replace("{size}", size)
+    }
+
+    pub fn cache_remove_failed(&self, error: &str) -> String {
+        self.get(
+            "Could not remove the repository cache: {}",
+            "Der Repo-Cache konnte nicht gelöscht werden: {}",
+            "Depo önbelleği silinemedi: {}",
+            "No se pudo eliminar la caché del repositorio: {}",
+            "Impossible de supprimer le cache du dépôt : {}",
+        )
+        .replace("{}", error)
+    }
+
     pub fn cleanup_delete_all(&self) -> &'static str {
         self.get(
             "Delete everything & exit",

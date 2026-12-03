@@ -399,6 +399,9 @@ the repository structure or the workflow changes.
   "Delete everything" first cancels the active build and stops build
   containers, then wipes the complete `~/.cache/git2pkg/` tree (including
   `repos/`), using a short-lived container if root-owned artifacts remain.
+  After a successful build the GUI asks once whether to keep or delete the clone
+  cache of that repository, naming its size; the removal rebuilds the exact
+  `repo-<hash>` path from the URL and refuses a symlink.
   Learned mappings in `~/.config/git2pkg/learned_mappings.json` are never
   touched by cache cleanup; only verified build recipes are reused. Recipes and
   their saved package names are scoped to the target distro family, so an Arch

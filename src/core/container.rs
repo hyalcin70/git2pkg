@@ -947,6 +947,73 @@ fn repo_cache_dir_name(url: &str) -> String {
     format!("repo-{}", source_cache_key(url))
 }
 
+/// Path of the durable clone cache of one repository URL.
+pub fn repo_cache_path(url: &str) -> PathBuf {
+    repo_cache_root().join(repo_cache_dir_name(url))
+}
+
+/// Size of a directory tree in bytes. Symlinks are neither followed nor
+/// counted, and unreadable entries are skipped.
+pub fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            total += directory_size(&entry.path());
+        } else if kind.is_file() {
+            total += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+        }
+    }
+    total
+}
+
+/// Removes the clone cache of one repository. `Ok(true)` removed it,
+/// `Ok(false)` means there was nothing to remove.
+pub fn remove_repo_cache(url: &str) -> Result<bool, String> {
+    remove_repo_cache_at(&repo_cache_root(), url)
+}
+
+/// Removes exactly one `repo-<hash>` directory below the cache root.
+///
+/// The name is derived from the URL again instead of being passed in, and only
+/// an exact `repo-` plus 16 lowercase hex characters is accepted, so a crafted
+/// URL cannot address a path outside the cache. A symlink at that place is
+/// refused instead of following it.
+fn remove_repo_cache_at(root: &Path, url: &str) -> Result<bool, String> {
+    let name = repo_cache_dir_name(url);
+    let valid = name
+        .strip_prefix("repo-")
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if !valid {
+        return Err(format!("refusing an unexpected cache name: {name}"));
+    }
+    let path = root.join(&name);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    if metadata.file_type().is_symlink() {
+        return Err(format!(
+            "refusing to remove a symlink in the repository cache: {}",
+            path.display()
+        ));
+    }
+    let removed = if metadata.is_dir() {
+        fs::remove_dir_all(&path)
+    } else {
+        fs::remove_file(&path)
+    };
+    removed
+        .map(|()| true)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn build_dir_name(millis: u128, pid: u32) -> String {
     format!("build-{millis}-{pid}")
 }
@@ -10489,6 +10556,79 @@ mod tests {
         assert!(repos.join("keep").is_file());
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_the_cache_of_the_named_repository_is_removed() {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-repo-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let repos = root.join("repos");
+        fs::create_dir_all(&repos).unwrap();
+        let url = "https://example.invalid/sample-tool.git";
+        let other = "https://example.invalid/other-tool.git";
+        let cache = repos.join(repo_cache_dir_name(url));
+        let neighbour = repos.join(repo_cache_dir_name(other));
+        fs::create_dir_all(cache.join(".git/objects")).unwrap();
+        fs::write(cache.join(".git/objects/pack"), vec![0u8; 4096]).unwrap();
+        fs::create_dir_all(&neighbour).unwrap();
+        fs::write(neighbour.join("marker"), "keep").unwrap();
+        fs::write(repos.join("keep-me"), "keep").unwrap();
+
+        // The size walks the tree without following anything.
+        assert_eq!(directory_size(&cache), 4096);
+
+        assert_eq!(remove_repo_cache_at(&repos, url), Ok(true));
+        assert!(!cache.exists());
+        assert!(neighbour.join("marker").is_file());
+        assert!(repos.join("keep-me").is_file());
+
+        // Nothing left to delete.
+        assert_eq!(remove_repo_cache_at(&repos, url), Ok(false));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_symlinked_cache_entry_is_refused() {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-repo-cache-link-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let repos = root.join("repos");
+        fs::create_dir_all(&repos).unwrap();
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("precious"), "keep").unwrap();
+        let url = "https://example.invalid/sample-tool.git";
+        std::os::unix::fs::symlink(&outside, repos.join(repo_cache_dir_name(url))).unwrap();
+
+        assert!(remove_repo_cache_at(&repos, url).is_err());
+        assert!(outside.join("precious").is_file());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_crafted_url_cannot_leave_the_repository_cache() {
+        for url in [
+            "https://example.invalid/../../etc/passwd",
+            "https://example.invalid/sample-tool.git",
+            "",
+        ] {
+            let name = repo_cache_dir_name(url);
+            let hash = name.strip_prefix("repo-").expect("prefix");
+            assert_eq!(hash.len(), 16, "{name}");
+            assert!(hash.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+            assert!(!name.contains('/') && !name.contains(".."), "{name}");
+        }
     }
 
     #[test]
