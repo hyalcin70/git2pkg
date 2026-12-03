@@ -96,8 +96,12 @@ the repository structure or the workflow changes.
 - CMake dependency analysis is context-aware. `find_package`, header and library
   errors inside a CMake error block become CMakeModule/Header/Library entries,
   while `find_program`, explicit `command not found` and shell failures stay
-  tools. A broken or empty version probe (`FinderBroken`) never penalizes a
-  verified mapping: it switches to CMake config mode and sets `<Module>_DIR`
+  tools. `zypper search` output is parsed package-first: status lines
+  (`Loading repository data...`, `Reading installed packages...`), table headers
+  (`S | Name | Summary | Type`) and `... not in the repository` probes never
+  become package names. A broken or empty version probe (`FinderBroken`) never
+  penalizes a verified mapping: it switches to CMake config mode and sets
+  `<Module>_DIR`
   when an installed config is found, without guessing package names. A
   `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
   missing dependency; a finder installed by a package is valid evidence only
@@ -168,10 +172,12 @@ the repository structure or the workflow changes.
   failed frontend build never yields a package without its assets. A
   `build:prod`/`build:production` script or an Angular workspace
   (`angular.json`) selects the production build, because a dev build is
-  unminified and may embed localhost URLs. Source maps (`*.js.map`,
-  `*.css.map`) are deleted after staging - they only bloat the package. The
-  build output is the directory of the first `index.html` (or JS/CSS bundle) up to
-  four levels below `<ui>/dist` or `<ui>/build`, so nested
+  unminified and may embed localhost URLs. Build flags follow the package
+  manager: npm needs `--` between the script and its flags, pnpm and yarn pass
+  them through directly, so no manager ever receives a stray `--`. Source maps
+  (`*.js.map`, `*.css.map`) are deleted after staging - they only bloat the
+  package. The build output is the directory of the first `index.html` (or
+  JS/CSS bundle) up to four levels below `<ui>/dist` or `<ui>/build`, so nested
   `dist/<app>/browser/` layouts work; a single subdirectory and `dist`/`build`
   itself are the fallbacks. A parent directory named like a locale (`en-US`,
   `de-DE`) is kept: the step stages its parent, so the package keeps
@@ -418,6 +424,9 @@ the repository structure or the workflow changes.
   what is stored and passed to the container. Any valid image tag can be typed
   (`debian:sid`, `almalinux:9`), and a tagless image such as
   `opensuse/tumbleweed` is a complete target that resolves to the SUSE family.
+  The picker is always empty when the GUI starts: the target format and release
+  belong to a session, are never restored from the settings, and the host
+  detection decides what the window shows.
 - A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it
   the default branch is used. The GUI builds the default branch and keeps no ref
   field. The ref is fetched shallow and checked out in the build workspace after

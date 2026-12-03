@@ -371,22 +371,11 @@ impl Git2PkgApp {
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(default_output_dir);
         let theme_mode = settings.theme.unwrap_or(ThemeMode::Auto);
-        let target_image = settings.target_image.clone().unwrap_or_default();
-        // A saved release also determines the family; otherwise the
-        // GUI shows the host again after a restart and the install dialog
-        // offers the wrong package manager.
-        let saved_target = target_image.trim();
-        let target_distro = match crate::core::distro::parse_target(saved_target) {
-            Some((distro, _)) => distro,
-            None => {
-                // Do not switch to the host silently: a value that no longer
-                // parses would build for a distribution the user never chose.
-                eprintln!(
-                    "[warn] saved target '{saved_target}' is not valid - using the host distribution"
-                );
-                TargetDistro::Auto
-            }
-        };
+        // The target always starts from the detected host. A release or format
+        // from an earlier session is never restored: a cross-build target left
+        // behind must not decide what this machine builds.
+        let target_image = String::new();
+        let target_distro = TargetDistro::Auto;
         let mut app = Self {
             url: String::new(),
             target: TargetFormat::NativePackage,
@@ -569,7 +558,9 @@ impl Git2PkgApp {
             output_dir: Some(self.output_dir.clone()),
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
-            target_image: Some(self.target_image.clone()).filter(|value| !value.trim().is_empty()),
+            // The release is session state, not a preference: the next start
+            // detects the host again.
+            target_image: None,
             clean_version: Some(self.clean_version),
         }
         .save();

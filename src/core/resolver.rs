@@ -332,8 +332,35 @@ pub fn package_from_search(output: &str, term: &str, package_manager: &str) -> O
 /// (`   | libfoo-devel | description | package`).
 fn zypper_package_name(line: &str) -> Option<String> {
     let trimmed = line.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    // Status lines and table decoration are not package names.
+    for prefix in [
+        "loading repository data",
+        "reading installed packages",
+        "refreshing service",
+        "retrieving repository",
+        "building repository",
+    ] {
+        if lower.starts_with(prefix) {
+            return None;
+        }
+    }
+    if lower.ends_with("not in the repository") {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|ch| matches!(ch, '-' | '+' | '=' | '|' | ' '))
+    {
+        return None;
+    }
     let name = if trimmed.contains('|') {
-        trimmed.split('|').nth(1)?.trim()
+        let cell = trimmed.split('|').nth(1)?.trim();
+        // Table header: `S | Name | Summary | Type`.
+        if cell.eq_ignore_ascii_case("name") {
+            return None;
+        }
+        cell
     } else {
         trimmed.split_whitespace().next()?
     };
@@ -822,7 +849,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 4;
+pub const RECIPE_SCHEMA_VERSION: u32 = 5;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -4162,6 +4189,20 @@ mod tests {
             )
             .is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zypper_status_and_header_lines_are_not_packages() {
+        let output = "Loading repository data...\nReading installed packages...\nS | Name | Summary | Type\n---+---+---+---\n i | python3-foo | Example | package\n'loading' not in the repository\n";
+        let found = packages_from_search(output, "foo", "zypper");
+        assert_eq!(found, vec!["python3-foo".to_string()], "{found:?}");
+        // Header and probe words never become dependency terms.
+        for term in ["loading", "reading", "name"] {
+            assert!(
+                packages_from_search(output, term, "zypper").is_empty(),
+                "{term}"
+            );
+        }
     }
 
     #[test]

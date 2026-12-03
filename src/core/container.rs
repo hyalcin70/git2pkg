@@ -6843,10 +6843,14 @@ if [ -n "$ui_dir" ]; then
   elif grep -q '"build:prod"' "$ui_dir/package.json" 2>/dev/null; then
     ui_build=build:prod
   elif [ -f "$ui_dir/angular.json" ]; then
-    case "$ui_pm" in
-      yarn) ui_build_args="--configuration production" ;;
-      *)    ui_build_args="-- --configuration production" ;;
-    esac
+    # npm swallows flags after the script name unless `--` separates them;
+    # pnpm, yarn and bun pass them straight through, so a `--` would reach the
+    # script and break its argument parser.
+    if [ "$ui_pm" = npm ]; then
+      ui_build_args="-- --configuration production"
+    else
+      ui_build_args="--configuration production"
+    fi
   fi
   echo "[python] frontend build script: $ui_build $ui_build_args" >&2
   # npm needs a writable cache when the build runs as root; a failing build
@@ -8930,6 +8934,82 @@ mod tests {
         assert!(!site.join("__pycache__/conftest.cpython-312.pyc").exists());
         assert!(site.join("sample_pkg/conftest.py").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn angular_production_args_follow_the_package_manager() {
+        let root = std::env::temp_dir().join(format!("g2p-py-angular-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for tool in ["npm", "pnpm", "yarn", "python3"] {
+            fake_frontend_tool(
+                &bin,
+                tool,
+                &format!("echo \"{tool} $*\" >> \"$G2P_MARKER\""),
+            );
+        }
+        fs::create_dir_all(root.join("work")).unwrap();
+        let staged = root.join("staged");
+        let angular = [("angular.json", "{}")];
+
+        let run = |extra: &[(&str, &str)], lock: Option<(&str, &str)>, pkg: &str| {
+            run_frontend_build(&root, &bin, pkg, lock, extra, &staged)
+        };
+
+        // npm needs the `--` separator; the flag reaches the script once.
+        let (ok, calls) = run(&angular, None, "{\"scripts\":{\"build\":\"ng build\"}}");
+        assert!(ok, "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|call| call == "npm run build -- --configuration production"),
+            "{calls:?}"
+        );
+
+        // pnpm and yarn pass flags through unchanged: no second `--`.
+        let (ok, calls) = run(
+            &angular,
+            Some(("pnpm-lock.yaml", "lockfileVersion: 9\n")),
+            "{\"scripts\":{\"build\":\"ng build\"}}",
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|call| call == "pnpm run build --configuration production"),
+            "{calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|call| call.contains("-- --configuration")),
+            "{calls:?}"
+        );
+
+        let (ok, calls) = run(
+            &angular,
+            Some(("yarn.lock", "# yarn\n")),
+            "{\"scripts\":{\"build\":\"ng build\"}}",
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|call| call == "yarn run build --configuration production"),
+            "{calls:?}"
+        );
+
+        // A dedicated production script needs no extra arguments.
+        let (ok, calls) = run(
+            &angular,
+            None,
+            "{\"scripts\":{\"build\":\"ng build\",\"build:prod\":\"ng build --prod\"}}",
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            calls.iter().any(|call| call == "npm run build:prod"),
+            "{calls:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
