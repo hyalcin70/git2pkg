@@ -737,9 +737,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.10`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.11`)
 
-Current release: `v0.2.0-beta.10`.
+Current release: `v0.2.0-beta.11`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -813,6 +813,19 @@ Current release: `v0.2.0-beta.10`.
   entries, and the GUI asks after a successful build whether to keep or delete
   the clone (the error dialog can delete it too). The info dialog stays pure
   information; learned-rule reset moved to the main view.
+- **`v0.2.0-beta.11`:** multi-track projects and a Python build that ships its
+  web UI. `RepoProfile` scans the clone for the primary build system and the
+  side tracks next to it (web frontend with npm/pnpm/yarn, documentation
+  generator, systemd units, shell completions) and logs
+  `[profile] primary=python, side_tracks=[web-frontend:pnpm]`. Recipes are also
+  stored under `tracks:<primary+side tracks>:<family>` with the plain primary as
+  fallback, so experience from one project helps another with the same track
+  composition. The Python build installs the wheel it built instead of
+  rebuilding the source, drops a top-level `conftest.py` from the staging tree,
+  builds a frontend with the detected package manager (nodejs/npm are installed
+  for that even with a prebuilt builder image) and copies its `dist`/`build`
+  output into `<package>/static/frontend/` or
+  `usr/share/<package>/frontend/`.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
