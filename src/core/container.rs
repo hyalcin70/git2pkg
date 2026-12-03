@@ -4476,9 +4476,14 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     &recipe_packages,
                 );
                 mappings.clear_incomplete_strategy(&config.url, strategy_name);
+                let tracks = if profile.side_tracks.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (tracks {})", profile.key())
+                };
                 let _ = tx.send(BuildEvent::Log(format!(
-                    "[learn] saved verified build recipe for structure '{}'",
-                    fingerprint.signature
+                    "[learn] saved verified build recipe for structure '{}'{}",
+                    fingerprint.signature, tracks
                 )));
             }
             let outcome = package_result(config, &work, &identity, &last_output, tx)?;
@@ -6775,23 +6780,31 @@ if [ -n "$ui_dir" ]; then
       *)    ( npm ci || npm install ) && npm run build ;;
     esac
   ) || exit 1
+  # Nested layouts are common: dist/<app>/browser/index.html sits three
+  # levels deep, so the search goes down and takes the directory of the hit.
   ui_out=""
   for candidate in "$ui_dir/dist" "$ui_dir/build"; do
     [ -d "$candidate" ] || continue
-    if [ -f "$candidate/index.html" ] || [ -n "$(find "$candidate" -maxdepth 2 -type f \( -name '*.js' -o -name '*.css' \) -print -quit)" ]; then
-      ui_out="$candidate"; break
+    ui_hit="$(find "$candidate" -maxdepth 3 -name 'index.html' -print -quit)"
+    if [ -z "$ui_hit" ]; then
+      ui_hit="$(find "$candidate" -maxdepth 3 -type f \( -name '*.js' -o -name '*.css' \) -print -quit)"
     fi
-  done
-  # A build that puts everything into one subdirectory still counts.
-  if [ -n "$ui_out" ]; then
+    if [ -n "$ui_hit" ]; then
+      ui_out="$(dirname "$ui_hit")"; break
+    fi
     ui_subdirs=0; ui_only=""
-    for entry in "$ui_out"/*; do
+    for entry in "$candidate"/*; do
       [ -d "$entry" ] || continue
       ui_subdirs=$((ui_subdirs + 1)); ui_only="$entry"
     done
-    if [ "$ui_subdirs" -eq 1 ] && [ -z "$(find "$ui_out" -mindepth 1 -maxdepth 1 -type f -print -quit)" ]; then
+    if [ "$ui_subdirs" -eq 1 ] && [ -z "$(find "$candidate" -mindepth 1 -maxdepth 1 -type f -print -quit)" ]; then
       ui_out="$ui_only"
+    elif [ -n "$(find "$candidate" -mindepth 1 -maxdepth 1 -type f -print -quit)" ]; then
+      ui_out="$candidate"
     fi
+    [ -n "$ui_out" ] && break
+  done
+  if [ -n "$ui_out" ]; then
     frontend_stage="${G2P_FRONTEND_DIR:-/work/frontend}"
     rm -rf "$frontend_stage"
     mkdir -p "$frontend_stage"
@@ -9064,6 +9077,26 @@ mod tests {
             "single subdirectory not unwrapped: {calls:?}"
         );
         assert!(staged.join("app.js").is_file());
+
+        // Nested layout: dist/<app>/browser/index.html is three levels deep.
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"true\"}}",
+            None,
+            &[
+                ("dist/sample-app/browser/index.html", "<html></html>"),
+                ("dist/sample-app/browser/main.js", "console.log(3)"),
+            ],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            staged.join("index.html").is_file(),
+            "nested browser output not found: {calls:?}"
+        );
+        assert!(staged.join("main.js").is_file());
+        assert!(!staged.join("sample-app").exists());
 
         // A build without a known output directory stages nothing and keeps
         // the wheel build alive.

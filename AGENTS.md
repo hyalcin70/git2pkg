@@ -163,8 +163,11 @@ the repository structure or the workflow changes.
   runs with a prebuilt builder image (the images ship no Node.js). The npm step
   exports `HOME=/tmp` (writable cache as root) and ends with `|| exit 1`, so a
   failed frontend build never yields a package without its assets. The build
-  output is taken from `<ui>/dist` or `<ui>/build` (a single subdirectory is
-  unwrapped) and staged in `/work/frontend`; the install step copies it into
+  output is the directory of the first `index.html` (or JS/CSS bundle) up to
+  three levels below `<ui>/dist` or `<ui>/build`, so a nested
+  `dist/<app>/browser/` layout works; a single subdirectory and `dist`/`build`
+  itself are the fallbacks. The chosen directory is logged and staged in
+  `/work/frontend`; the install step copies it into
   `<python-package>/static/frontend/` when the wheel ships a `static/`
   directory, otherwise into `usr/share/<package>/frontend/`. Overrides:
   `G2P_FRONTEND_DIR` (staging path, tests use it).
