@@ -66,7 +66,10 @@ the repository structure or the workflow changes.
   carries the build past its error, the first `error:` line is abstracted - file
   paths, numbers and quoted names become regex placeholders - and stored as a
   verified rule in `learned_mappings.json`. The next project applies it on the
-  first failure, and old files without the section still load.
+  first failure, and old files without the section still load. A rule filters on
+  the canonical `BuildSystem::key()` (`autotools`, `make`, ...), never on the
+  display `label()`; when the round budget is spent and no package can help, the
+  unknown-error abort still offers every untried hypothesis exactly once.
 - Structure learning: `learned_mappings.json` also keeps verified healing
   blocks per technical signature (`family|build system|traits|pkg-config
   modules`, for example `arch|cmake|deps_dir+submodules|gtk+-3.0`). A block holds

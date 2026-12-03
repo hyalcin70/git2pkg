@@ -1,7 +1,12 @@
 [
   {
-    "pattern": "(?i)error:.*(implicit declaration|incompatible pointer type|too many arguments to function|conflicting types|makes (integer|pointer) from (pointer|integer)|int-conversion)",
-    "build_systems": ["autotools", "make", "cmake", "meson"],
+    "pattern": "(?i)(error:.*(implicit declaration|incompatible pointer type|too many arguments to function|conflicting types|makes (integer|pointer) from (pointer|integer)|int-conversion)|multiple definition of)",
+    "build_systems": [
+      "autotools",
+      "make",
+      "cmake",
+      "meson"
+    ],
     "action": {
       "kind": "env_append",
       "name": "CFLAGS",
@@ -11,7 +16,12 @@
   },
   {
     "pattern": "(?i)error:.*(invalid conversion|iso c\\+\\+ forbids|no matching function|is not a member of|does not name a type|was not declared in this scope)",
-    "build_systems": ["autotools", "make", "cmake", "meson"],
+    "build_systems": [
+      "autotools",
+      "make",
+      "cmake",
+      "meson"
+    ],
     "action": {
       "kind": "env_append",
       "name": "CXXFLAGS",
@@ -21,7 +31,9 @@
   },
   {
     "pattern": "(?i)(configure: error:|autom4te|aclocal-[0-9]|autoconf:.*error|makefile\\.in.*(missing|not found))",
-    "build_systems": ["autotools"],
+    "build_systems": [
+      "autotools"
+    ],
     "action": {
       "kind": "pre_configure_cmd",
       "command": "autoreconf -fi"
@@ -30,7 +42,9 @@
   },
   {
     "pattern": "(?i)(cmake_minimum_required|compatibility with cmake|cmake_policy|policy cmp[0-9]+|policy_version_minimum)",
-    "build_systems": ["cmake"],
+    "build_systems": [
+      "cmake"
+    ],
     "action": {
       "kind": "cmake_flag",
       "flag": "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"

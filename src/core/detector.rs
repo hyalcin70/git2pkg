@@ -31,6 +31,22 @@ impl BuildSystem {
         }
     }
 
+    /// Stable, lower-case name used in data files (healing rules, structure
+    /// signatures). `label()` is display text and must never be compared.
+    pub fn key(&self) -> &'static str {
+        match self {
+            BuildSystem::Cargo => "cargo",
+            BuildSystem::CMake => "cmake",
+            BuildSystem::Meson => "meson",
+            BuildSystem::Qmake => "qmake",
+            BuildSystem::Go => "go",
+            BuildSystem::Python => "python",
+            BuildSystem::Autotools => "autotools",
+            BuildSystem::Make => "make",
+            BuildSystem::Unknown => "unknown",
+        }
+    }
+
     #[allow(dead_code)]
     pub fn build_command(&self) -> &'static str {
         match self {
@@ -105,17 +121,7 @@ fn fingerprint_build_system(root: &Path) -> &'static str {
     // Must use the same ranking as the real detection: many projects ship both
     // `configure.ac` and `CMakeLists.txt`, but are built according to the
     // detection (CMake before Autotools).
-    match detect_build_system(root) {
-        BuildSystem::Cargo => "cargo",
-        BuildSystem::CMake => "cmake",
-        BuildSystem::Meson => "meson",
-        BuildSystem::Qmake => "qmake",
-        BuildSystem::Go => "go",
-        BuildSystem::Python => "python",
-        BuildSystem::Autotools => "autotools",
-        BuildSystem::Make => "make",
-        BuildSystem::Unknown => "unknown",
-    }
+    detect_build_system(root).key()
 }
 
 /// Splits a file name into words: separators and CamelCase boundaries count

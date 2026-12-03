@@ -12,8 +12,8 @@ use crate::core::resolver::{
     family_key, file_database_packages, is_cmake_policy_error, is_compiled_build_system,
     is_compiler_too_old, is_transient_network_error, last_build_error, packages_from_file_database,
     packages_from_search, probe_commands, search_command, should_penalize_mapping,
-    tool_file_database_commands, valid_package_name, BuildRecipe, FailureKind, MappingStore,
-    MissingDep, SourceGroupError,
+    tool_file_database_commands, valid_package_name, BuildRecipe, FailureKind, HealingRule,
+    MappingStore, MissingDep, SourceGroupError,
 };
 use crate::gui::i18n::{Language, Texts};
 use regex::Regex;
@@ -211,6 +211,58 @@ fn is_transient_signal_exit(output: &str) -> bool {
 /// Was the build killed by the kernel (exit code 137 = SIGKILL, typically OOM)?
 fn is_out_of_memory_kill(output: &str) -> bool {
     output.contains("exit code 137")
+}
+
+/// Did a real build step fail? A clone, a registry login or a container start
+/// failing is infrastructure and must never be turned into a compiler flag, so
+/// those lines disqualify the output even when a later line looks like a
+/// diagnostic.
+fn is_build_step_failure(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    for line in [
+        "failed to clone",
+        "could not resolve host",
+        "repository not found",
+        "cannot connect to the docker daemon",
+        "cannot connect to podman",
+        "error creating container",
+        "unable to find image",
+    ] {
+        if lower.contains(line) {
+            return false;
+        }
+    }
+    output.contains("[build] step failed")
+        || is_linker_error(output)
+        || lower.contains("cmake error")
+        || lower.contains("configure: error:")
+        || output.lines().any(|line| line.contains(": error:"))
+}
+
+/// Hypotheses still worth trying for a failure no package can fix.
+///
+/// Only a genuine failed build step qualifies, and only for the classes where
+/// the compiler/linker/configure only needs different flags: an unknown error or
+/// a source-level compiler error. Everything else (missing artifact, packaging,
+/// toolchain) is not fixed by a flag and keeps its diagnosis.
+fn hypotheses_for_unknown_error(
+    mappings: &MappingStore,
+    build_system: &str,
+    kind: FailureKind,
+    output: &str,
+    applied: &[String],
+) -> Vec<HealingRule> {
+    if !matches!(kind, FailureKind::Unknown | FailureKind::SourceCode) {
+        return Vec::new();
+    }
+    if !is_build_step_failure(output) {
+        return Vec::new();
+    }
+    mappings
+        .healing_rules_for(build_system, output)
+        .into_iter()
+        .filter(|rule| !applied.contains(&rule.key()))
+        .collect()
 }
 
 /// A linker error is not a missing CMake dependency. The cache of the
@@ -4338,32 +4390,38 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
         }
         // Declarative healing: a rule learned from an earlier run first, then
-        // the built-in hypotheses from the asset. Every action is tried once.
+        // the built-in hypotheses from the asset. Every action is tried once, so
+        // a rule that did not help does not block the next one.
         if heal_round < allowed_rounds {
-            if let Some(rule) = mappings.healing_rule_for(system.label(), &last_output) {
-                let key = rule.key();
-                if !applied_healing.contains(&key)
-                    && apply_healing_rule(config, &container, &mut cmake_flags, &rule, tx)
-                {
-                    applied_healing.push(key);
-                    if !rule.verified {
-                        pending_healing = crate::core::resolver::abstract_error_pattern(
-                            &last_output,
-                        )
-                        .map(|pattern| (pattern, rule.action.clone(), rule.build_systems.clone()));
-                    }
-                    let _ = tx.send(BuildEvent::Log(format!(
-                        "[heal] applying a {} healing rule for this error: {}",
-                        if rule.verified {
-                            "verified"
-                        } else {
-                            "candidate"
-                        },
-                        healing_action_label(&rule.action)
-                    )));
-                    heal_round += 1;
-                    continue 'attempt;
+            // A rule whose action is already part of the build state is a
+            // no-op, not a reason to stop: the next rule still gets its turn.
+            let mut chosen = None;
+            for rule in mappings.healing_rules_for(system.key(), &last_output) {
+                if applied_healing.contains(&rule.key()) {
+                    continue;
                 }
+                if apply_healing_rule(config, &container, &mut cmake_flags, &rule, tx) {
+                    applied_healing.push(rule.key());
+                    chosen = Some(rule);
+                    break;
+                }
+            }
+            if let Some(rule) = chosen {
+                if !rule.verified {
+                    pending_healing = crate::core::resolver::abstract_error_pattern(&last_output)
+                        .map(|pattern| (pattern, rule.action.clone(), rule.build_systems.clone()));
+                }
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[heal] applying a {} healing rule for this error: {}",
+                    if rule.verified {
+                        "verified"
+                    } else {
+                        "candidate"
+                    },
+                    healing_action_label(&rule.action)
+                )));
+                heal_round += 1;
+                continue 'attempt;
             }
         }
         for fix in detect_build_fixes(&last_output) {
@@ -4554,6 +4612,42 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     forced_strategy = Some(next);
                     continue 'attempt;
                 }
+            }
+            // No package can help - but a build flag still can. An unknown
+            // compiler, linker or configure error is exactly what the declarative
+            // hypotheses exist for, so try the next untried one and keep the
+            // loop alive instead of ending the run. Only when every applicable
+            // rule failed does the failure below stand.
+            let mut tried = false;
+            for rule in hypotheses_for_unknown_error(
+                &mappings,
+                system.key(),
+                kind,
+                &last_output,
+                &applied_healing,
+            ) {
+                if !apply_healing_rule(config, &container, &mut cmake_flags, &rule, tx) {
+                    // Already part of the build state; the next rule may help.
+                    continue;
+                }
+                applied_healing.push(rule.key());
+                if !rule.verified {
+                    pending_healing = crate::core::resolver::abstract_error_pattern(&last_output)
+                        .map(|pattern| (pattern, rule.action.clone(), rule.build_systems.clone()));
+                }
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[heal] trying hypothesis {} - no package can fix this error",
+                    healing_action_label(&rule.action)
+                )));
+                tried = true;
+                break;
+            }
+            if tried {
+                heal_round += 1;
+                // Each rule is applied once, so extending the budget here is
+                // bounded by the number of rules.
+                allowed_rounds = allowed_rounds.max(heal_round);
+                continue 'attempt;
             }
             mark_failed_build(&work);
             if let Some(detail) = crate::core::resolver::first_cmake_error(&last_output) {
@@ -7336,6 +7430,111 @@ fn package_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The output a failed Autotools build leaves behind after a full learning
+    /// reset: no package matches, and the compiler reports the modern C
+    /// diagnostics. `classify_failure` calls this "unknown".
+    fn unknown_build_output() -> String {
+        [
+            "make[2]: Entering directory '/work/src'",
+            "cc -O2 -c ui.c -o ui.o",
+            "ui.c:15:3: error: too many arguments to function 'draw'",
+            "ui.c:16:6: error: conflicting types for 'state'; have 'void(int)'",
+            "make[2]: *** [Makefile:42: ui.o] Error 1",
+            "[build] step failed - aborting",
+        ]
+        .join("\n")
+    }
+
+    fn test_store(name: &str) -> (MappingStore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("git2pkg-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        (store, dir)
+    }
+
+    #[test]
+    fn an_unknown_build_error_tries_the_declarative_hypotheses() {
+        let (store, dir) = test_store("unknown-heal");
+        let output = unknown_build_output();
+        assert_eq!(classify_failure(&output), FailureKind::Unknown);
+
+        let rules = hypotheses_for_unknown_error(
+            &store,
+            BuildSystem::Autotools.key(),
+            FailureKind::Unknown,
+            &output,
+            &[],
+        );
+        assert!(
+            !rules.is_empty(),
+            "no hypothesis offered for the unknown error"
+        );
+        let legacy = rules
+            .iter()
+            .find(|rule| {
+                matches!(&rule.action, crate::core::resolver::HealingAction::EnvAppend { name, .. } if name == "CFLAGS")
+            })
+            .expect("legacy C hypothesis");
+        let crate::core::resolver::HealingAction::EnvAppend { value, .. } = &legacy.action else {
+            unreachable!("filtered above");
+        };
+        assert!(
+            value.contains("-std=gnu17") && value.contains("-fcommon"),
+            "{value}"
+        );
+
+        // The first hypothesis is now applied: the probe offers the next one
+        // instead of repeating it, so the loop continues with a new round.
+        let applied = vec![legacy.key()];
+        let rest = hypotheses_for_unknown_error(
+            &store,
+            BuildSystem::Autotools.key(),
+            FailureKind::Unknown,
+            &output,
+            &applied,
+        );
+        assert!(rest.iter().all(|rule| rule.key() != legacy.key()));
+
+        // Only when every applicable rule was tried does the failure stand.
+        let all: Vec<String> = rules.iter().map(|rule| rule.key()).collect();
+        assert!(hypotheses_for_unknown_error(
+            &store,
+            BuildSystem::Autotools.key(),
+            FailureKind::Unknown,
+            &output,
+            &all,
+        )
+        .is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn infrastructure_and_packaging_failures_never_become_a_hypothesis() {
+        let (store, dir) = test_store("unknown-heal-guard");
+        let clone = "fatal: unable to access 'https://example.invalid/sample-tool/': Could not resolve host\n\
+                     [build] step failed - aborting";
+        assert!(hypotheses_for_unknown_error(
+            &store,
+            BuildSystem::Autotools.key(),
+            FailureKind::Unknown,
+            clone,
+            &[],
+        )
+        .is_empty());
+
+        // A failure that no flag can fix keeps its own diagnosis.
+        assert!(hypotheses_for_unknown_error(
+            &store,
+            BuildSystem::Autotools.key(),
+            FailureKind::EmptyPackage,
+            &unknown_build_output(),
+            &[],
+        )
+        .is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn repository_slug_is_file_name_safe() {

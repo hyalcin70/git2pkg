@@ -1242,7 +1242,9 @@ impl MappingStore {
         }
     }
 
-    fn from_path(path: PathBuf) -> Self {
+    /// Opens a specific learning file; the tests use it to stay away from the
+    /// real store.
+    pub(crate) fn from_path(path: PathBuf) -> Self {
         let defaults: HashMap<String, String> =
             serde_json::from_str(DEFAULT_MAPPINGS).unwrap_or_default();
         let text = match fs::read_to_string(&path) {
@@ -1945,20 +1947,25 @@ impl MappingStore {
             .unwrap_or_default()
     }
 
-    /// Rule for this build system and output: verified rules first, then the
-    /// built-in hypotheses in file order.
-    pub fn healing_rule_for(&self, build_system: &str, output: &str) -> Option<HealingRule> {
-        self.healing_rules
+    /// Every rule that fits this build system and output, in priority order:
+    /// verified rules learned earlier (newest first), then the built-in
+    /// hypotheses in file order. A caller that already tried one rule takes the
+    /// next entry, so a second hypothesis still gets its turn.
+    pub fn healing_rules_for(&self, build_system: &str, output: &str) -> Vec<HealingRule> {
+        let mut rules: Vec<HealingRule> = self
+            .healing_rules
             .iter()
             .rev()
-            .find(|rule| rule.verified && rule.applicable(build_system, output))
+            .filter(|rule| rule.verified && rule.applicable(build_system, output))
             .cloned()
-            .or_else(|| {
-                base_healing_rules()
-                    .iter()
-                    .find(|rule| rule.applicable(build_system, output))
-                    .cloned()
-            })
+            .collect();
+        rules.extend(
+            base_healing_rules()
+                .iter()
+                .filter(|rule| rule.applicable(build_system, output))
+                .cloned(),
+        );
+        rules
     }
 
     /// Remembers a hypothesis that carried the build past its error.
@@ -3637,6 +3644,11 @@ pub fn search_command(package_manager: &str, dep: &MissingDep) -> String {
 mod tests {
     use super::*;
 
+    /// The priority rule of the list, for tests that do not iterate.
+    fn first_rule(store: &MappingStore, system: &str, output: &str) -> Option<HealingRule> {
+        store.healing_rules_for(system, output).into_iter().next()
+    }
+
     #[test]
     fn an_export_contains_no_repository_data() {
         let dir = std::env::temp_dir().join(format!("git2pkg-export-{}", std::process::id()));
@@ -3722,8 +3734,7 @@ mod tests {
         assert!(store
             .structure_packages("arch|cmake|deps_dir|")
             .contains(&"pkg-b".to_string()));
-        let rule = store
-            .healing_rule_for("autotools", "error: sample class in output")
+        let rule = first_rule(&store, "autotools", "error: sample class in output")
             .expect("imported rule");
         assert!(rule.verified);
 
@@ -3753,12 +3764,111 @@ mod tests {
         let mut target = MappingStore::from_path(base.join("b.json"));
         let summary = target.import_portable_rules(&text).expect("import");
         assert_eq!(summary.imported, 1, "{summary:?}");
-        let rule = target
-            .healing_rule_for("cmake", "some output with error: roundtrip class here")
-            .expect("imported rule");
+        let rule = first_rule(
+            &target,
+            "cmake",
+            "some output with error: roundtrip class here",
+        )
+        .expect("imported rule");
         assert!(rule.verified);
         assert_eq!(rule.action, action);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_legacy_c_hypothesis_covers_modern_compiler_diagnostics() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-legacy-c-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let store = MappingStore::from_path(dir.join("learned_mappings.json"));
+
+        for line in [
+            "ui.c:3:1: error: too many arguments to function 'draw'",
+            "ui.c:4:1: error: conflicting types for 'state'; have 'void(int)'",
+            "ui.c:5:1: error: implicit declaration of function 'helper'",
+            "ui.c:6:1: error: initialization of 'int *' from 'int' makes pointer from integer without a cast [-Werror=int-conversion]",
+        ] {
+            assert!(
+                store
+                    .healing_rules_for("autotools", line)
+                    .iter()
+                    .any(|rule| matches!(
+                        &rule.action,
+                        HealingAction::EnvAppend { name, .. } if name == "CFLAGS"
+                    )),
+                "no legacy C hypothesis for: {line}"
+            );
+        }
+
+        // A linker diagnostic carries no `error:` prefix on its own line.
+        assert!(store
+            .healing_rules_for(
+                "make",
+                "/usr/bin/ld: b.o: in function 'main': b.c:(.text+0x0): multiple definition of 'value'"
+            )
+            .iter()
+            .any(|rule| matches!(
+                &rule.action,
+                HealingAction::EnvAppend { name, .. } if name == "CFLAGS"
+            )));
+
+        let rule = store
+            .healing_rules_for(
+                "autotools",
+                "ui.c:3:1: error: too many arguments to function 'draw'",
+            )
+            .into_iter()
+            .find(|rule| {
+                matches!(
+                    &rule.action,
+                    HealingAction::EnvAppend { name, .. } if name == "CFLAGS"
+                )
+            })
+            .expect("legacy C rule");
+        let HealingAction::EnvAppend { value, .. } = rule.action else {
+            unreachable!("filtered above");
+        };
+        for flag in [
+            "-std=gnu17",
+            "-fcommon",
+            "-Wno-error=implicit-function-declaration",
+            "-Wno-error=incompatible-pointer-types",
+            "-Wno-error=int-conversion",
+        ] {
+            assert!(value.contains(flag), "missing {flag} in {value}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rule_filters_use_the_canonical_build_system_names() {
+        use crate::core::detector::BuildSystem;
+
+        let keys: Vec<&str> = [
+            BuildSystem::Cargo,
+            BuildSystem::CMake,
+            BuildSystem::Meson,
+            BuildSystem::Qmake,
+            BuildSystem::Go,
+            BuildSystem::Python,
+            BuildSystem::Autotools,
+            BuildSystem::Make,
+            BuildSystem::Unknown,
+        ]
+        .iter()
+        .map(|system| system.key())
+        .collect();
+        for rule in base_healing_rules() {
+            for name in &rule.build_systems {
+                assert!(
+                    keys.contains(&name.as_str()),
+                    "unknown build system: {name}"
+                );
+            }
+        }
+        // The display label contains spaces and is never a data key.
+        assert_eq!(BuildSystem::Autotools.key(), "autotools");
+        assert!(BuildSystem::Autotools.label().contains(' '));
     }
 
     #[test]
@@ -3803,25 +3913,19 @@ mod tests {
 
         // Project A fails with the built-in legacy C class: only a hypothesis.
         let first = "proj_a.c:12:4: error: implicit declaration of function 'helper_a'";
-        let rule = store
-            .healing_rule_for("autotools", first)
-            .expect("base rule");
+        let rule = first_rule(&store, "autotools", first).expect("base rule");
         assert!(!rule.verified);
         let pattern = abstract_error_pattern(first).expect("pattern");
         assert!(store.learn_healing_rule(&pattern, &rule.action, &rule.build_systems));
 
         // Project B with other names enters through the verified rule.
         let second = "other_b.cpp:99:1: error: implicit declaration of function 'helper_b'";
-        let learned = store
-            .healing_rule_for("autotools", second)
-            .expect("learned");
+        let learned = first_rule(&store, "autotools", second).expect("learned");
         assert!(learned.verified);
         assert_eq!(learned.action, rule.action);
 
         // A rule for another build system is not offered.
-        assert!(store
-            .healing_rule_for("cmake", "configure: error: cannot find install-sh")
-            .is_none());
+        assert!(first_rule(&store, "cmake", "configure: error: cannot find install-sh").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
