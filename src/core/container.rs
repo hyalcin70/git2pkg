@@ -6525,6 +6525,35 @@ fn python_staging_cleanup_step() -> &'static str {
 done"#
 }
 
+/// Copies the frontend assets built in `/work/frontend` into the package.
+///
+/// A Python web app serves them from its package's `static/` directory, so the
+/// files go to `<package>/static/frontend/` when the wheel ships such a
+/// directory. Otherwise they land in the distribution's share path.
+fn python_frontend_stage_step(name: &str) -> String {
+    let share = format!("usr/share/{name}/frontend");
+    r#"frontend_src="${G2P_FRONTEND_DIR:-/work/frontend}"
+if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
+  frontend_target=""
+  for static_dir in "$pkgdir"/usr/lib/python3*/site-packages/*/static "$pkgdir"/usr/lib/python3*/dist-packages/*/static "$pkgdir"/usr/lib/python3/dist-packages/*/static; do
+    [ -d "$static_dir" ] || continue
+    frontend_target="$static_dir/frontend"
+    break
+  done
+  if [ -n "$frontend_target" ]; then
+    mkdir -p "$frontend_target"
+    cp -a "$frontend_src"/. "$frontend_target"/
+    echo "[python] frontend assets copied to $frontend_target" >&2
+  else
+    mkdir -p "$pkgdir/__SHARE__"
+    cp -a "$frontend_src"/. "$pkgdir/__SHARE__"/
+    echo "[python] frontend assets copied to $pkgdir/__SHARE__" >&2
+  fi
+fi
+"#
+    .replace("__SHARE__", &share)
+}
+
 /// Package installation step with the real project name.
 fn project_install_step(
     system: &BuildSystem,
@@ -6620,6 +6649,7 @@ if [ -d "$pkgdir/usr/local" ]; then
   find "$pkgdir/usr/local" -depth -type d -empty -delete 2>/dev/null || true
 fi
 # __GIT2PKG_PYTHON_CLEANUP__
+# __GIT2PKG_FRONTEND__
 # pip writes the shebang of the build Python into it (e.g. /usr/sbin/python3).
 # The package path is /usr/bin/python3; env is portable for both families.
 find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
@@ -6629,6 +6659,10 @@ touch /work/g2p_python"#
             step = step.replace(
                 "# __GIT2PKG_PYTHON_CLEANUP__\n",
                 &format!("{}\n", python_staging_cleanup_step()),
+            );
+            step = step.replace(
+                "# __GIT2PKG_FRONTEND__\n",
+                &format!("{}\n", python_frontend_stage_step(name)),
             );
             step
         }
@@ -6735,6 +6769,31 @@ if [ -n "$ui_dir" ]; then
       *)    ( npm ci || npm install ) && npm run build ;;
     esac
   ) || exit 1
+  ui_out=""
+  for candidate in "$ui_dir/dist" "$ui_dir/build"; do
+    [ -d "$candidate" ] || continue
+    if [ -f "$candidate/index.html" ] || [ -n "$(find "$candidate" -maxdepth 2 -type f \( -name '*.js' -o -name '*.css' \) -print -quit)" ]; then
+      ui_out="$candidate"; break
+    fi
+  done
+  # A build that puts everything into one subdirectory still counts.
+  if [ -n "$ui_out" ]; then
+    ui_subdirs=0; ui_only=""
+    for entry in "$ui_out"/*; do
+      [ -d "$entry" ] || continue
+      ui_subdirs=$((ui_subdirs + 1)); ui_only="$entry"
+    done
+    if [ "$ui_subdirs" -eq 1 ] && [ -z "$(find "$ui_out" -mindepth 1 -maxdepth 1 -type f -print -quit)" ]; then
+      ui_out="$ui_only"
+    fi
+    frontend_stage="${G2P_FRONTEND_DIR:-/work/frontend}"
+    rm -rf "$frontend_stage"
+    mkdir -p "$frontend_stage"
+    cp -a "$ui_out"/. "$frontend_stage"/
+    echo "[python] frontend assets staged from $ui_out" >&2
+  else
+    echo "[python] no frontend output directory in $ui_dir" >&2
+  fi
 fi
 python3 -m pip wheel --no-deps -w /work/dist ."#
             .to_string(),
@@ -7444,7 +7503,7 @@ fn build_script_full(
 
     // Strategy retries run in the same container: leftovers of the previous
     // attempt (package, marker, old artifact) must not travel along.
-    lines.push("rm -rf /work/out /work/deb /work/pkg /work/dist".to_string());
+    lines.push("rm -rf /work/out /work/deb /work/pkg /work/dist /work/frontend".to_string());
     lines.push("rm -f /work/g2p_python /work/g2p_optional_deps".to_string());
     lines.push("mkdir -p /work/out /work/dist".to_string());
 
@@ -8690,6 +8749,10 @@ mod tests {
         );
         // A source install only remains as the fallback when no wheel exists.
         assert!(step.contains("if [ -n \"$wheel\" ]; then"), "{step}");
+        // Frontend assets are staged into the package, never left in a marker.
+        assert!(!step.contains("__GIT2PKG_FRONTEND__"), "{step}");
+        assert!(step.contains("frontend_target"), "{step}");
+        assert!(step.contains("usr/share/example/frontend"), "{step}");
         let source_installs = step
             .lines()
             .filter(|line| {
@@ -8791,6 +8854,8 @@ mod tests {
         bin: &Path,
         package_json: &str,
         lock: Option<(&str, &str)>,
+        extra: &[(&str, &str)],
+        staged: &Path,
     ) -> (bool, Vec<String>) {
         let work = root.join("work");
         let ui = work.join("src-ui");
@@ -8799,6 +8864,13 @@ mod tests {
         fs::write(ui.join("package.json"), package_json).unwrap();
         if let Some((name, content)) = lock {
             fs::write(ui.join(name), content).unwrap();
+        }
+        for (path, content) in extra {
+            let path = ui.join(path);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, content).unwrap();
         }
         let marker = root.join("calls.txt");
         let _ = fs::remove_file(&marker);
@@ -8815,6 +8887,7 @@ mod tests {
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("G2P_MARKER", &marker)
             .env("G2P_BIN", bin)
+            .env("G2P_FRONTEND_DIR", staged)
             .status()
             .expect("bash");
         let calls = fs::read_to_string(&marker)
@@ -8841,8 +8914,9 @@ mod tests {
         fs::create_dir_all(root.join("work")).unwrap();
 
         let minimal = "{\"scripts\":{\"build\":\"true\"}}";
+        let staged = root.join("staged");
         let run = |package_json: &str, lock: Option<(&str, &str)>| -> (bool, Vec<String>) {
-            run_frontend_build(&root, &bin, package_json, lock)
+            run_frontend_build(&root, &bin, package_json, lock, &[], &staged)
         };
 
         // npm is the default.
@@ -8912,8 +8986,14 @@ mod tests {
             "corepack",
             "echo \"corepack $*\" >> \"$G2P_MARKER\"\nprintf '#!/bin/sh\\necho \"pnpm $*\" >> \"$G2P_MARKER\"\\n' > \"$G2P_BIN/pnpm\"\nchmod +x \"$G2P_BIN/pnpm\"",
         );
-        let (ok, calls) =
-            run_frontend_build(&root, &bare, "{\"packageManager\":\"pnpm@9.1.0\"}", None);
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bare,
+            "{\"packageManager\":\"pnpm@9.1.0\"}",
+            None,
+            &[],
+            &staged,
+        );
         assert!(ok, "{calls:?}");
         assert!(
             calls.iter().any(|call| call == "corepack enable pnpm"),
@@ -8923,6 +9003,145 @@ mod tests {
             calls.iter().any(|call| call == "pnpm run build"),
             "{calls:?}"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn frontend_build_output_is_staged_for_the_package() {
+        let root = std::env::temp_dir().join(format!("g2p-py-ui-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for tool in ["npm", "python3"] {
+            fake_frontend_tool(
+                &bin,
+                tool,
+                &format!("echo \"{tool} $*\" >> \"$G2P_MARKER\""),
+            );
+        }
+        fs::create_dir_all(root.join("work")).unwrap();
+        let staged = root.join("staged");
+
+        // A build output with index.html and bundles is taken as it is.
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"true\"}}",
+            None,
+            &[
+                ("dist/index.html", "<html></html>"),
+                ("dist/assets/app.js", "console.log(1)"),
+                ("dist/assets/app.css", "body{}"),
+            ],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(staged.join("index.html").is_file());
+        assert!(staged.join("assets/app.js").is_file());
+        assert!(staged.join("assets/app.css").is_file());
+
+        // A dist directory that only holds one subdirectory uses its content.
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"true\"}}",
+            None,
+            &[
+                ("dist/app/index.html", "<html></html>"),
+                ("dist/app/app.js", "console.log(2)"),
+            ],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            staged.join("index.html").is_file(),
+            "single subdirectory not unwrapped: {calls:?}"
+        );
+        assert!(staged.join("app.js").is_file());
+
+        // A build without a known output directory stages nothing and keeps
+        // the wheel build alive.
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"true\"}}",
+            None,
+            &[],
+            &root.join("empty-stage"),
+        );
+        assert!(ok, "{calls:?}");
+        assert!(calls.last().unwrap().starts_with("python3"), "{calls:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn staged_frontend_assets_land_in_the_python_package() {
+        let root = std::env::temp_dir().join(format!("g2p-py-ui-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let staged = root.join("staged");
+        fs::create_dir_all(staged.join("assets")).unwrap();
+        fs::write(staged.join("index.html"), "<html></html>").unwrap();
+        fs::write(staged.join("assets/app.js"), "console.log(1)").unwrap();
+
+        let run = |pkgdir: &Path| -> bool {
+            let script = format!(
+                "pkgdir={}\n{}\n",
+                pkgdir.display(),
+                python_frontend_stage_step("sample-pkg")
+            );
+            std::process::Command::new("bash")
+                .arg("-eo")
+                .arg("pipefail")
+                .arg("-c")
+                .arg(&script)
+                .env("G2P_FRONTEND_DIR", &staged)
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        };
+
+        // The wheel ships a static directory: assets go next to it.
+        let pkgdir = root.join("pkg-static");
+        let static_dir = pkgdir.join("usr/lib/python3.12/site-packages/sample_pkg/static");
+        fs::create_dir_all(&static_dir).unwrap();
+        assert!(run(&pkgdir));
+        assert!(static_dir.join("frontend/index.html").is_file());
+        assert!(static_dir.join("frontend/assets/app.js").is_file());
+        assert!(!pkgdir.join("usr/share/sample-pkg").exists());
+
+        // No static directory: the share path is used.
+        let pkgdir = root.join("pkg-share");
+        fs::create_dir_all(pkgdir.join("usr/lib/python3.12/site-packages/sample_pkg")).unwrap();
+        assert!(run(&pkgdir));
+        assert!(pkgdir
+            .join("usr/share/sample-pkg/frontend/index.html")
+            .is_file());
+        assert!(pkgdir
+            .join("usr/share/sample-pkg/frontend/assets/app.js")
+            .is_file());
+
+        // Nothing staged: no directory is created.
+        let pkgdir = root.join("pkg-empty");
+        fs::create_dir_all(pkgdir.join("usr/lib/python3.12/site-packages/sample_pkg/static"))
+            .unwrap();
+        let script = format!(
+            "pkgdir={}\n{}\n",
+            pkgdir.display(),
+            python_frontend_stage_step("sample-pkg")
+        );
+        assert!(std::process::Command::new("bash")
+            .arg("-eo")
+            .arg("pipefail")
+            .arg("-c")
+            .arg(&script)
+            .env("G2P_FRONTEND_DIR", root.join("missing"))
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false));
+        assert!(!pkgdir
+            .join("usr/lib/python3.12/site-packages/sample_pkg/static/frontend")
+            .exists());
+
         let _ = fs::remove_dir_all(&root);
     }
 
