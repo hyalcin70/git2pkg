@@ -33,9 +33,9 @@ const APP_ICON: &[u8] = include_bytes!("../../assets/app_icon.png");
 /// Embedded "Made for Linux" badge for the status bar.
 const LINUX_BADGE: &[u8] = include_bytes!("../../assets/ui/made_for_linux.png");
 
-/// Decision about the clone cache after a successful build. The size is
+/// Clone cache of one repository together with its measured size. The size is
 /// measured in a worker thread, so a large tree never blocks the UI.
-struct CachePrompt {
+struct RepoCacheInfo {
     url: String,
     path: PathBuf,
     size: Arc<Mutex<Option<u64>>>,
@@ -124,7 +124,9 @@ pub struct Git2PkgApp {
     /// The reset confirmation is open.
     show_reset_confirm: bool,
     /// Offer to delete the clone cache after a successful build.
-    cache_prompt: Option<CachePrompt>,
+    cache_prompt: Option<RepoCacheInfo>,
+    /// Cache of the failed repository for the error dialog.
+    failed_cache: Option<RepoCacheInfo>,
     /// Running automatic cache cleanup; its summary is logged once.
     cleanup_rx: Option<Receiver<crate::core::container::CacheCleanup>>,
     confirm_install: bool,
@@ -429,6 +431,7 @@ impl Git2PkgApp {
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
             cache_prompt: None,
+            failed_cache: None,
             cleanup_rx: None,
             confirm_install: false,
             hint: None,
@@ -730,7 +733,35 @@ impl Git2PkgApp {
                 *guard = Some(bytes);
             }
         });
-        self.cache_prompt = Some(CachePrompt { url, path, size });
+        self.cache_prompt = Some(RepoCacheInfo { url, path, size });
+    }
+
+    /// Measures the cache of the repository that just failed, for the delete
+    /// button in the error dialog.
+    fn measure_failed_cache(&mut self) {
+        let url = self
+            .last_failed_url
+            .clone()
+            .unwrap_or_else(|| self.url.trim().to_string());
+        if url.is_empty() {
+            self.failed_cache = None;
+            return;
+        }
+        let path = repo_cache_path(&url);
+        if !path.is_dir() {
+            self.failed_cache = None;
+            return;
+        }
+        let size = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&size);
+        let measured = path.clone();
+        std::thread::spawn(move || {
+            let bytes = directory_size(&measured);
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(bytes);
+            }
+        });
+        self.failed_cache = Some(RepoCacheInfo { url, path, size });
     }
 
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
@@ -773,6 +804,7 @@ impl Git2PkgApp {
         self.hint = None;
         self.confirm_install = false;
         self.cache_prompt = None;
+        self.failed_cache = None;
         self.log.clear();
         self.step = texts.starting().to_string();
         self.log.push_str(&format!(
@@ -881,6 +913,7 @@ impl Git2PkgApp {
         let mut clear_install_receiver = false;
         let mut offer_cache = false;
         let mut start_cache_cleanup = false;
+        let mut measure_failed_cache = false;
 
         if let Some(rx) = &self.receiver {
             loop {
@@ -943,6 +976,7 @@ impl Git2PkgApp {
                         // Always show the retry popup, even after a failed direct fallback.
                         self.retry_dialog = true;
                         start_cache_cleanup = true;
+                        measure_failed_cache = true;
                         self.step = self.texts().failed_step().to_string();
                         self.error = Some(error);
                         self.last_build_failed = true;
@@ -1002,6 +1036,9 @@ impl Git2PkgApp {
         }
         if start_cache_cleanup {
             self.start_cache_cleanup();
+        }
+        if measure_failed_cache {
+            self.measure_failed_cache();
         }
         if clear_receiver {
             self.receiver = None;
@@ -1562,13 +1599,26 @@ impl eframe::App for Git2PkgApp {
             let yes = self.texts().retry_failed_yes().to_string();
             let no = self.texts().retry_failed_cancel().to_string();
             // Without an untried strategy there is nothing to retry: the offer
-            // disappears and the dialog explains why.
+            // and its question disappear, only the reason and the exit remain.
             let next = self
                 .next_strategy_label()
                 .map(|label| self.texts().next_strategy(label));
             let exhausted = self.texts().retry_exhausted().to_string();
+            // The failed repository's clone can be removed right here.
+            let failed_cache = self.failed_cache.as_ref().map(|info| {
+                let size = *crate::core::container::lock_or_recover(&info.size);
+                (info.url.clone(), info.path.clone(), size)
+            });
+            let delete_cache = failed_cache.as_ref().and_then(|(_, _, size)| {
+                size.map(|bytes| self.texts().cache_delete_size(&human_size(bytes)))
+            });
+            if delete_cache.is_none() && failed_cache.is_some() {
+                // The size is still being measured.
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
             let mut retry = false;
             let mut cancel = false;
+            let mut delete_clicked = false;
             egui::Window::new(&title)
                 .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 140.0))
                 .resizable(false)
@@ -1580,13 +1630,15 @@ impl eframe::App for Git2PkgApp {
                     ui.set_max_width(440.0);
                     egui::ScrollArea::vertical()
                         .max_height(dialog_scroll_height(ctx))
-                        .show(ui, |ui| {
-                            match &next {
-                                Some(next) => ui.strong(next),
-                                None => ui.strong(&exhausted),
-                            };
-                            ui.add_space(6.0);
-                            ui.label(&question);
+                        .show(ui, |ui| match &next {
+                            Some(next) => {
+                                ui.strong(next);
+                                ui.add_space(6.0);
+                                ui.label(&question);
+                            }
+                            None => {
+                                ui.strong(&exhausted);
+                            }
                         });
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -1596,9 +1648,33 @@ impl eframe::App for Git2PkgApp {
                         if ui.button(&no).clicked() {
                             cancel = true;
                         }
+                        if let Some(label) = &delete_cache {
+                            if ui.button(label).clicked() {
+                                delete_clicked = true;
+                            }
+                        }
                     });
                 });
-            if retry || cancel {
+            if delete_clicked {
+                if let Some((url, _, size)) = failed_cache {
+                    match remove_repo_cache(&url) {
+                        Ok(removed) => {
+                            if removed {
+                                self.log.push_str("[cache] repository cache removed\n");
+                            }
+                            self.hint = Some(
+                                self.texts()
+                                    .cache_removed(&human_size(size.unwrap_or_default())),
+                            );
+                            self.failed_cache = None;
+                            self.retry_dialog = false;
+                        }
+                        Err(error) => {
+                            self.error = Some(self.texts().cache_remove_failed(&error));
+                        }
+                    }
+                }
+            } else if retry || cancel {
                 self.retry_dialog = false;
                 if retry {
                     self.start_retry();

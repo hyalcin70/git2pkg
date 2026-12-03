@@ -1396,6 +1396,18 @@ impl Texts {
         .replace("{size}", size)
     }
 
+    /// Error-dialog button that names the size of the cache to remove.
+    pub fn cache_delete_size(&self, size: &str) -> String {
+        self.get(
+            "Delete repo cache ({size})",
+            "Repo-Cache löschen ({size})",
+            "Depo önbelleğini sil ({size})",
+            "Eliminar caché del repositorio ({size})",
+            "Supprimer le cache du dépôt ({size})",
+        )
+        .replace("{size}", size)
+    }
+
     pub fn cache_keep(&self) -> &'static str {
         self.get(
             "Keep cache",
