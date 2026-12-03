@@ -608,6 +608,8 @@ for them.
 ### User documentation
 
 - `README.md`, `README.de.md`, `README.tr.md`, `README.es.md`, `README.fr.md`
+- `docs/how-it-works.md` — the step-by-step technical guide; English only, like
+  every file outside the five READMEs (rule 8)
 - `CONTRIBUTING.md`
 - `LICENSE` (GPL-3.0-or-later)
 

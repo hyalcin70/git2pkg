@@ -147,6 +147,7 @@ utilizable desde una interfaz gráfica sencilla.
 - La interfaz siempre arranca con el objetivo detectado del equipo; una versión
   o formato de una sesión anterior no se restaura. Una `cargo build` fallida
   cuyo error nombra `--features …` se reintenta una vez con esas banderas.
+- Cómo funciona git2pkg paso a paso: [`docs/how-it-works.md`](docs/how-it-works.md).
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
 - Incluye los archivos `.desktop`, iconos, páginas man y archivos estandarizados de `packaging/` del proyecto (udev, polkit, systemd, sysusers, modprobe); las unidades systemd sin ruta `Exec` se omiten.
