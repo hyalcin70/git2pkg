@@ -2142,10 +2142,29 @@ fn parse_search_output(package_manager: &str, text: &str, query: &str) -> Option
             // zypper prints `S | Name | Summary | Type`. The first field is the
             // status column, so the name is the second one; a status line
             // ("Loading repository data...") has no separator at all.
-            "zypper" => line
-                .split_once('|')
-                .map(|(_, rest)| rest.split('|').next().unwrap_or_default().trim())
-                .filter(|value| !value.is_empty() && !value.contains(' ')),
+            "zypper" => {
+                let lower = line.to_ascii_lowercase();
+                // Status lines and table decoration are not packages.
+                if lower.starts_with("loading repository data")
+                    || lower.starts_with("reading installed packages")
+                    || lower.starts_with("refreshing service")
+                    || lower.starts_with("retrieving repository")
+                    || lower.ends_with("not in the repository")
+                    || line
+                        .chars()
+                        .all(|ch| matches!(ch, '-' | '+' | '=' | '|' | ' '))
+                {
+                    None
+                } else {
+                    line.split_once('|')
+                        .map(|(_, rest)| rest.split('|').next().unwrap_or_default().trim())
+                        .filter(|value| {
+                            !value.is_empty()
+                                && !value.contains(' ')
+                                && !value.eq_ignore_ascii_case("name")
+                        })
+                }
+            }
             // dnf appends the architecture (`pkg.x86_64`); dots in the name
             // itself (webkit2gtk4.1) stay.
             _ => line.split_whitespace().next().map(|token| {
@@ -6853,6 +6872,9 @@ if [ -n "$ui_dir" ]; then
     fi
   fi
   echo "[python] frontend build script: $ui_build $ui_build_args" >&2
+  # Timestamp for the repository-wide fallback search below.
+  ui_stamp=/tmp/g2p_frontend_stamp
+  touch "$ui_stamp"
   # npm needs a writable cache when the build runs as root; a failing build
   # must never leave a Python package without its frontend assets.
   ( export HOME=/tmp; cd "$ui_dir"
@@ -6901,6 +6923,33 @@ if [ -n "$ui_dir" ]; then
     fi
     [ -n "$ui_out" ] && break
   done
+  if [ -z "$ui_out" ]; then
+    # Some tooling writes straight into the backend's static directory (for
+    # example <app>/static/frontend). Search the whole source tree for files
+    # the build just wrote, ignoring dependency trees and the frontend sources.
+    ui_repo="${G2P_SOURCE_DIR:-/work/src}"
+    ui_hit="$(find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f -name 'index.html' -newer "$ui_stamp" -print -quit 2>/dev/null || true)"
+    if [ -z "$ui_hit" ]; then
+      ui_hit="$(find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f \( -name '*.js' -o -name '*.css' \) -newer "$ui_stamp" -print -quit 2>/dev/null || true)"
+    fi
+    if [ -n "$ui_hit" ]; then
+      ui_hit_dir="$(dirname "$ui_hit")"
+      # Prefer the directory that also holds the entry page.
+      ui_probe="$ui_hit_dir"; ui_level=0
+      while [ "$ui_level" -lt 3 ] && [ ! -f "$ui_probe/index.html" ]; do
+        ui_probe="$(dirname "$ui_probe")"; ui_level=$((ui_level + 1))
+      done
+      [ -f "$ui_probe/index.html" ] && ui_hit_dir="$ui_probe"
+      case "$(basename "$ui_hit_dir")" in
+        [a-z][a-z]|[a-z][a-z]-*)
+          ui_out="$(dirname "$ui_hit_dir")"
+          ui_locale="$(basename "$ui_hit_dir")";;
+        *)
+          ui_out="$ui_hit_dir";;
+      esac
+      echo "[python] frontend output found outside $ui_dir: $ui_out" >&2
+    fi
+  fi
   if [ -n "$ui_out" ]; then
     frontend_stage="${G2P_FRONTEND_DIR:-/work/frontend}"
     rm -rf "$frontend_stage"
@@ -8653,6 +8702,12 @@ mod tests {
             parse_search_output("zypper", "Loading repository data...\n", "loading"),
             None
         );
+        // Header, decoration and probe lines never become a candidate, even
+        // when the query matches their words.
+        let noise = "Loading repository data...\nReading installed packages...\nS | Name | Summary | Type\n---+---+---+---\n'loading' not in the repository\n";
+        for term in ["loading", "reading", "name"] {
+            assert_eq!(parse_search_output("zypper", noise, term), None, "{term}");
+        }
     }
 
     #[test]
@@ -9090,6 +9145,7 @@ mod tests {
             .env("G2P_MARKER", &marker)
             .env("G2P_BIN", bin)
             .env("G2P_FRONTEND_DIR", staged)
+            .env("G2P_SOURCE_DIR", &work)
             .status()
             .expect("bash");
         let calls = fs::read_to_string(&marker)
@@ -9513,6 +9569,40 @@ mod tests {
             .join("usr/lib/python3.12/site-packages/sample_pkg/static/frontend")
             .exists());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn frontend_output_outside_the_ui_directory_is_staged() {
+        let root = std::env::temp_dir().join(format!("g2p-py-ui-repo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        // This tooling writes straight into the backend package's static dir.
+        fake_frontend_tool(
+            &bin,
+            "npm",
+            "mkdir -p \"../src/backend/static/frontend\"\nprintf '<html><head><base href=\"/\"></head></html>' > \"../src/backend/static/frontend/index.html\"\nprintf 'console.log(1)' > \"../src/backend/static/frontend/main.js\"\nprintf '{}' > \"../src/backend/static/frontend/main.js.map\"\necho \"npm $*\" >> \"$G2P_MARKER\"",
+        );
+        fake_frontend_tool(&bin, "python3", "echo \"python3 $*\" >> \"$G2P_MARKER\"");
+        fs::create_dir_all(root.join("work")).unwrap();
+        let staged = root.join("staged");
+
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"custom\"}}",
+            None,
+            &[],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            staged.join("index.html").is_file(),
+            "output outside the ui directory was not staged: {calls:?}"
+        );
+        assert!(staged.join("main.js").is_file());
+        assert!(!staged.join("main.js.map").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

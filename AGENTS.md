@@ -179,8 +179,12 @@ the repository structure or the workflow changes.
   package. The build output is the directory of the first `index.html` (or
   JS/CSS bundle) up to four levels below `<ui>/dist` or `<ui>/build`, so nested
   `dist/<app>/browser/` layouts work; a single subdirectory and `dist`/`build`
-  itself are the fallbacks. A parent directory named like a locale (`en-US`,
-  `de-DE`) is kept: the step stages its parent, so the package keeps
+  itself are the fallbacks. When the frontend directory has neither, the whole
+  source tree is searched for files the build just wrote (ignoring
+  `node_modules`, `.git` and the frontend sources); the directory that holds
+  the entry page is staged. That covers tooling which writes straight into the
+  backend package's `static/` directory. A parent directory named like a locale
+  (`en-US`, `de-DE`) is kept: the step stages its parent, so the package keeps
   `static/frontend/<locale>/...` for localized single-page apps. The chosen
   directory is logged and staged in `/work/frontend`; the install step copies
   it into `<python-package>/static/frontend/` when the wheel ships a `static/`
