@@ -2437,8 +2437,9 @@ pub fn missing_include_vars(output: &str) -> Vec<(String, String)> {
 ///
 /// GCC 14 promoted implicit function declarations and pointer conversions to
 /// errors, and GCC 15 defaults to C23, where `void f()` no longer accepts
-/// arguments. A C17 build with relaxed diagnostics heals the whole class.
-pub const LEGACY_C_FLAGS: &str = "CFLAGS=-std=gnu17 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion";
+/// arguments. GCC 10 also stopped merging tentative definitions (`-fno-common`).
+/// A C17 build with common symbols and relaxed diagnostics heals the class.
+pub const LEGACY_C_FLAGS: &str = "CFLAGS=-std=gnu17 -fcommon -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion";
 
 /// Does the output show legacy C rejected by newer compiler defaults?
 pub fn is_legacy_c_compiler_error(output: &str) -> bool {
