@@ -6569,16 +6569,35 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
     frontend_copied=1
   done
   # A Django-style app serves the assets from its own package: templates/ or
-  # apps.py marks it, even when no static/ directory was ever checked in.
+  # the app modules mark it, even when no static/ directory was ever checked
+  # in.
   for app_dir in "$pkgdir"/usr/lib/python3*/site-packages/* "$pkgdir"/usr/lib/python3*/dist-packages/* "$pkgdir"/usr/lib/python3/dist-packages/*; do
     [ -d "$app_dir" ] || continue
     case "$app_dir" in *.dist-info|*.egg-info|*/__pycache__) continue ;; esac
-    [ -d "$app_dir/static" ] && continue
-    if [ -d "$app_dir/templates" ] || [ -f "$app_dir/apps.py" ]; then
-      mkdir -p "$app_dir/static/frontend"
-      cp -a "$frontend_src"/. "$app_dir/static/frontend"/
-      echo "[python] frontend assets copied to $app_dir/static/frontend" >&2
-      frontend_copied=1
+    if [ -d "$app_dir/templates" ] || [ -f "$app_dir/apps.py" ] || { [ -f "$app_dir/settings.py" ] && [ -f "$app_dir/urls.py" ]; }; then
+      if [ ! -d "$app_dir/static" ]; then
+        mkdir -p "$app_dir/static/frontend"
+        cp -a "$frontend_src"/. "$app_dir/static/frontend"/
+        echo "[python] frontend assets copied to $app_dir/static/frontend" >&2
+        frontend_copied=1
+      fi
+      # The SPA entry page belongs into the app's templates; its base tag must
+      # point at the staged assets, with the locale folder when there is one.
+      if [ -d "$app_dir/templates" ] && [ ! -f "$app_dir/templates/index.html" ]; then
+        ui_index="$frontend_src/index.html"
+        ui_base="/static/frontend/"
+        if [ ! -f "$ui_index" ]; then
+          ui_index="$(find "$frontend_src" -mindepth 2 -maxdepth 2 -name 'index.html' -print -quit)"
+          if [ -n "$ui_index" ]; then
+            ui_base="/static/frontend/$(basename "$(dirname "$ui_index")")/"
+          fi
+        fi
+        if [ -f "$ui_index" ]; then
+          cp "$ui_index" "$app_dir/templates/index.html"
+          sed -i "s|<base href=\"[^\"]*\"|<base href=\"$ui_base\"|; s|<base href='[^']*'|<base href='$ui_base'|" "$app_dir/templates/index.html"
+          echo "[python] templates/index.html created (base $ui_base)" >&2
+        fi
+      fi
     fi
   done
   if [ "$frontend_copied" -eq 0 ]; then
@@ -6809,14 +6828,27 @@ if [ -n "$ui_dir" ]; then
   # Nested layouts are common: dist/<app>/browser/index.html sits three
   # levels deep, so the search goes down and takes the directory of the hit.
   ui_out=""
+  ui_locale=""
   for candidate in "$ui_dir/dist" "$ui_dir/build"; do
     [ -d "$candidate" ] || continue
-    ui_hit="$(find "$candidate" -maxdepth 3 -name 'index.html' -print -quit)"
+    # Four levels cover dist/<app>/<locale>/ and dist/<app>/browser/<locale>/.
+    ui_hit="$(find "$candidate" -maxdepth 4 -name 'index.html' -print -quit)"
     if [ -z "$ui_hit" ]; then
-      ui_hit="$(find "$candidate" -maxdepth 3 -type f \( -name '*.js' -o -name '*.css' \) -print -quit)"
+      ui_hit="$(find "$candidate" -maxdepth 4 -type f \( -name '*.js' -o -name '*.css' \) -print -quit)"
     fi
     if [ -n "$ui_hit" ]; then
-      ui_out="$(dirname "$ui_hit")"; break
+      # Localised single-page apps put the index into a locale directory:
+      # dist/<app>/en-US/index.html. The locale folder stays part of the
+      # structure, so its parent is staged instead of the folder itself.
+      ui_hit_dir="$(dirname "$ui_hit")"
+      case "$(basename "$ui_hit_dir")" in
+        [a-z][a-z]|[a-z][a-z]-*)
+          ui_out="$(dirname "$ui_hit_dir")"
+          ui_locale="$(basename "$ui_hit_dir")";;
+        *)
+          ui_out="$ui_hit_dir";;
+      esac
+      break
     fi
     ui_subdirs=0; ui_only=""
     for entry in "$candidate"/*; do
@@ -6835,7 +6867,11 @@ if [ -n "$ui_dir" ]; then
     rm -rf "$frontend_stage"
     mkdir -p "$frontend_stage"
     cp -a "$ui_out"/. "$frontend_stage"/
-    echo "[python] frontend assets staged from $ui_out" >&2
+    if [ -n "$ui_locale" ]; then
+      echo "[python] frontend assets staged from $ui_out (locale $ui_locale)" >&2
+    else
+      echo "[python] frontend assets staged from $ui_out" >&2
+    fi
   else
     echo "[python] no frontend output directory in $ui_dir" >&2
   fi
@@ -9124,6 +9160,45 @@ mod tests {
         assert!(staged.join("main.js").is_file());
         assert!(!staged.join("sample-app").exists());
 
+        // Localised SPA: dist/<app>/en-US/index.html keeps the locale folder,
+        // and the sibling locales come along.
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"true\"}}",
+            None,
+            &[
+                ("dist/sample-app/en-US/index.html", "<html></html>"),
+                ("dist/sample-app/en-US/main.js", "console.log('en')"),
+                ("dist/sample-app/de-DE/index.html", "<html></html>"),
+                ("dist/sample-app/de-DE/main.js", "console.log('de')"),
+            ],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            staged.join("en-US/index.html").is_file(),
+            "locale folder lost: {calls:?}"
+        );
+        assert!(staged.join("de-DE/index.html").is_file());
+        assert!(!staged.join("sample-app").exists());
+
+        // A nested browser folder above the locale keeps the locales too.
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"scripts\":{\"build\":\"true\"}}",
+            None,
+            &[
+                ("dist/sample-app/browser/en-US/index.html", "<html></html>"),
+                ("dist/sample-app/browser/en-US/main.js", "console.log('en')"),
+            ],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(staged.join("en-US/index.html").is_file(), "{calls:?}");
+        assert!(!staged.join("browser").exists());
+
         // A build without a known output directory stages nothing and keeps
         // the wheel build alive.
         let (ok, calls) = run_frontend_build(
@@ -9148,7 +9223,7 @@ mod tests {
         fs::write(staged.join("index.html"), "<html></html>").unwrap();
         fs::write(staged.join("assets/app.js"), "console.log(1)").unwrap();
 
-        let run = |pkgdir: &Path| -> bool {
+        let run_with = |pkgdir: &Path, source: &Path| -> bool {
             let script = format!(
                 "pkgdir={}\n{}\n",
                 pkgdir.display(),
@@ -9159,11 +9234,12 @@ mod tests {
                 .arg("pipefail")
                 .arg("-c")
                 .arg(&script)
-                .env("G2P_FRONTEND_DIR", &staged)
+                .env("G2P_FRONTEND_DIR", source)
                 .status()
                 .map(|status| status.success())
                 .unwrap_or(false)
         };
+        let run = |pkgdir: &Path| -> bool { run_with(pkgdir, &staged) };
 
         // The wheel ships a static directory: assets go next to it.
         let pkgdir = root.join("pkg-static");
@@ -9205,6 +9281,46 @@ mod tests {
         assert!(pkgdir
             .join("usr/share/sample-pkg/frontend/assets/app.js")
             .is_file());
+
+        // The SPA entry page lands in templates/ and its base tag points at
+        // the staged assets.
+        let pkgdir = root.join("pkg-django-index");
+        let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
+        fs::create_dir_all(app.join("templates")).unwrap();
+        fs::write(app.join("templates/other.html"), "<html></html>").unwrap();
+        let html_dir = root.join("staged-index");
+        fs::create_dir_all(&html_dir).unwrap();
+        fs::write(
+            html_dir.join("index.html"),
+            "<html><head><base href=\"/\"></head></html>",
+        )
+        .unwrap();
+        assert!(run_with(&pkgdir, &html_dir));
+        let index = fs::read_to_string(app.join("templates/index.html")).unwrap();
+        assert!(
+            index.contains("<base href=\"/static/frontend/\">"),
+            "{index}"
+        );
+        assert!(app.join("static/frontend/index.html").is_file());
+
+        // With a locale folder the base tag names that folder.
+        let pkgdir = root.join("pkg-django-locale");
+        let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
+        fs::create_dir_all(app.join("templates")).unwrap();
+        fs::write(app.join("urls.py"), "").unwrap();
+        let html_dir = root.join("staged-locale");
+        fs::create_dir_all(html_dir.join("en-US")).unwrap();
+        fs::write(
+            html_dir.join("en-US/index.html"),
+            "<html><head><base href=\".\"></head></html>",
+        )
+        .unwrap();
+        assert!(run_with(&pkgdir, &html_dir));
+        let index = fs::read_to_string(app.join("templates/index.html")).unwrap();
+        assert!(
+            index.contains("<base href=\"/static/frontend/en-US/\">"),
+            "{index}"
+        );
 
         // Nothing staged: no directory is created.
         let pkgdir = root.join("pkg-empty");

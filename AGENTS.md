@@ -167,21 +167,26 @@ the repository structure or the workflow changes.
   exports `HOME=/tmp` (writable cache as root) and ends with `|| exit 1`, so a
   failed frontend build never yields a package without its assets. The build
   output is the directory of the first `index.html` (or JS/CSS bundle) up to
-  three levels below `<ui>/dist` or `<ui>/build`, so a nested
-  `dist/<app>/browser/` layout works; a single subdirectory and `dist`/`build`
-  itself are the fallbacks. The chosen directory is logged and staged in
-  `/work/frontend`; the install step copies it into
-  `<python-package>/static/frontend/` when the wheel ships a `static/`
+  four levels below `<ui>/dist` or `<ui>/build`, so nested
+  `dist/<app>/browser/` layouts work; a single subdirectory and `dist`/`build`
+  itself are the fallbacks. A parent directory named like a locale (`en-US`,
+  `de-DE`) is kept: the step stages its parent, so the package keeps
+  `static/frontend/<locale>/...` for localized single-page apps. The chosen
+  directory is logged and staged in `/work/frontend`; the install step copies
+  it into `<python-package>/static/frontend/` when the wheel ships a `static/`
   directory, otherwise into `usr/share/<package>/frontend/`. Overrides:
   `G2P_FRONTEND_DIR` (staging path, tests use it). A Django-style app
-  (`templates/` or `apps.py` in the package, no `static/`) gets
-  `<app>/static/frontend/` created as well. Before the package metadata is
-  written, every `python-*`/`python3-*` runtime dependency is checked against
-  the configured repositories (`pacman -Si`, `apt-cache show`, `dnf repoquery`,
-  `zypper search`); unavailable ones are dropped and logged as
-  `[python] skipped unavailable distro dependencies: ...` (on Arch they become
-  `optdepend`), so the installer never fails on a package the distribution does
-  not ship.
+  (`templates/`, `apps.py` or `settings.py`+`urls.py`, no `static/`) gets
+  `<app>/static/frontend/` created as well. If it has a `templates/` directory
+  without an `index.html`, the primary entry page is copied there and an
+  existing `<base href="...">` is pointed at `/static/frontend/<locale>/` (or
+  `/static/frontend/` without a locale), so the SPA finds its bundles. Before
+  the package metadata is written, every `python-*`/`python3-*` runtime
+  dependency is checked against the configured repositories (`pacman -Si`,
+  `apt-cache show`, `dnf repoquery`, `zypper search`); unavailable ones are
+  dropped and logged as `[python] skipped unavailable distro dependencies: ...`
+  (on Arch they become `optdepend`), so the installer never fails on a package
+  the distribution does not ship.
 - **Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
   distribution no longer provides (`family:linker_name` → archive name). Only
   after every package attempt for that `MissingDep::Library` failed does git2pkg
