@@ -808,21 +808,56 @@ pub fn repo_hash(url: &str) -> String {
 }
 
 /// Storage keys for a project, from the most specific to the most general.
+/// Recipe key of one exact track composition. A recipe learned from a project
+/// with a web frontend is stored only for that composition, so a project
+/// without the frontend track never sees its packages.
+fn signature_recipe_key(signature: &str, tracks: &str, family: &str) -> String {
+    if tracks.is_empty() {
+        format!("sig:{signature}:{family}")
+    } else {
+        format!("sig:{signature}|tracks:{tracks}:{family}")
+    }
+}
+
+fn track_recipe_key(tracks: &str, family: &str) -> Option<String> {
+    if tracks.is_empty() {
+        None
+    } else {
+        Some(format!("tracks:{tracks}:{family}"))
+    }
+}
+
+/// A recipe may only be used when every track it was learned with exists in the
+/// current project. The caller passes all subset keys, most specific first.
+fn recipe_tracks_allowed(recipe_tracks: &str, current_tracks: &[String]) -> bool {
+    recipe_tracks.is_empty()
+        || current_tracks.is_empty()
+        || current_tracks.iter().any(|key| key == recipe_tracks)
+}
+
 fn recipe_key_chain(
     url: &str,
     signature: &str,
     family: &str,
     track_keys: &[String],
 ) -> Vec<String> {
-    let mut keys = vec![
-        format!("repo:{}:{}", repo_hash(url), family),
-        format!("sig:{}:{}", signature, family),
-    ];
-    for key in track_keys {
-        let track = format!("tracks:{key}:{family}");
-        if !keys.contains(&track) {
-            keys.push(track);
+    let mut keys = vec![format!("repo:{}:{}", repo_hash(url), family)];
+    for track in track_keys {
+        let key = signature_recipe_key(signature, track, family);
+        if !keys.contains(&key) {
+            keys.push(key);
         }
+        if let Some(key) = track_recipe_key(track, family) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    // Pre-track recipes stay visible for the "refresh outdated recipe" report;
+    // they are never applied because their schema differs after a bump.
+    let legacy = format!("sig:{signature}:{family}");
+    if !keys.contains(&legacy) {
+        keys.push(legacy);
     }
     keys
 }
@@ -849,7 +884,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 10;
+pub const RECIPE_SCHEMA_VERSION: u32 = 11;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -2075,12 +2110,34 @@ impl MappingStore {
         self.save();
     }
 
-    /// Packages verified earlier for the same structure.
+    /// Packages verified earlier for one raw structure key. The build uses
+    /// [`Self::structure_packages_for_keys`], which also checks the tracks.
+    #[allow(dead_code)]
     pub fn structure_packages(&self, key: &str) -> Vec<String> {
         self.structure
             .get(key)
             .map(|entry| entry.packages.clone())
             .unwrap_or_default()
+    }
+
+    /// Packages verified for a compatible structure and track composition.
+    /// `track_keys` holds every subset of the current project's tracks, most
+    /// specific first, so a block learned with a web frontend never reaches a
+    /// project without one.
+    pub fn structure_packages_for_keys(&self, key: &str, track_keys: &[String]) -> Vec<String> {
+        let mut packages: Vec<String> = Vec::new();
+        for track in track_keys {
+            let composite = format!("{key}|tracks:{track}");
+            let Some(entry) = self.structure.get(&composite) else {
+                continue;
+            };
+            for package in &entry.packages {
+                if !packages.contains(package) {
+                    packages.push(package.clone());
+                }
+            }
+        }
+        packages
     }
 
     /// Remembers that `flag` healed `pattern` for this structure.
@@ -2338,20 +2395,11 @@ impl MappingStore {
         // Package names are distribution-specific: a recipe applies only to
         // exactly the family it was learned for.
         let repo_key = format!("repo:{}:{}", repo_hash(url), recipe.family);
-        let signature_key = format!("sig:{}:{}", recipe.signature, recipe.family);
-        // Track keys carry the experience to other projects: the combined key
-        // keeps the side-track composition, the primary key is the fallback.
-        let track_key = if recipe.tracks.is_empty() {
-            None
-        } else {
-            Some(format!("tracks:{}:{}", recipe.tracks, recipe.family))
-        };
-        let primary_key = recipe
-            .tracks
-            .split('+')
-            .next()
-            .filter(|primary| !primary.is_empty())
-            .map(|primary| format!("tracks:{primary}:{}", recipe.family));
+        // Both generic keys carry the exact track composition. The plain
+        // primary key is never written with the packages of a richer project;
+        // a leaner project only ever reads the subsets it really has.
+        let signature_key = signature_recipe_key(&recipe.signature, &recipe.tracks, &recipe.family);
+        let track_key = track_recipe_key(&recipe.tracks, &recipe.family);
         recipe.verified = true;
         recipe.recipe_schema_version = RECIPE_SCHEMA_VERSION;
         let changed = self.build_recipes.get(&repo_key) != Some(&recipe)
@@ -2359,10 +2407,10 @@ impl MappingStore {
         self.build_recipes.insert(repo_key.clone(), recipe.clone());
         self.build_recipes
             .insert(signature_key.clone(), recipe.clone());
-        for key in track_key.iter().chain(primary_key.iter()) {
-            if key != &signature_key {
-                self.build_recipes.insert(key.clone(), recipe.clone());
-                self.touch(format!("recipes:{}", key));
+        if let Some(track_key) = track_key {
+            if track_key != signature_key {
+                self.build_recipes.insert(track_key.clone(), recipe.clone());
+                self.touch(format!("recipes:{}", track_key));
             }
         }
         self.touch(format!("recipes:{}", repo_key));
@@ -2446,7 +2494,9 @@ impl MappingStore {
                 self.build_recipes
                     .get(&key)
                     .filter(|recipe| {
-                        recipe.verified && recipe.recipe_schema_version == RECIPE_SCHEMA_VERSION
+                        recipe.verified
+                            && recipe.recipe_schema_version == RECIPE_SCHEMA_VERSION
+                            && recipe_tracks_allowed(&recipe.tracks, track_keys)
                     })
                     .cloned()
                     .map(|recipe| (recipe, index == 0))
@@ -2467,7 +2517,9 @@ impl MappingStore {
             .into_iter()
             .filter(|key| {
                 self.build_recipes.get(key).is_some_and(|recipe| {
-                    recipe.verified && recipe.recipe_schema_version != RECIPE_SCHEMA_VERSION
+                    recipe.verified
+                        && recipe.recipe_schema_version != RECIPE_SCHEMA_VERSION
+                        && recipe_tracks_allowed(&recipe.tracks, track_keys)
                 })
             })
             .collect()
@@ -4309,7 +4361,7 @@ mod tests {
             "https://example.invalid/a",
             "arch|python|web|",
             "arch",
-            &["python".to_string()],
+            &["python+web-frontend:pnpm".to_string(), "python".to_string()],
         );
         assert_eq!(keys, vec!["sig:arch|python|web|:arch".to_string()]);
         assert!(store
@@ -4407,7 +4459,30 @@ mod tests {
         assert!(!exact, "a track hit is not a repository hit");
         assert_eq!(recipe.packages, vec!["pkg-a".to_string()]);
 
-        // Other side tracks still fall back to the plain primary track.
+        // A different side track must not inherit the frontend recipe: the
+        // frontend packages were never verified for a project without one.
+        assert!(store
+            .apply_learned_recipe(
+                "https://example.invalid/c",
+                "unrelated-signature",
+                "arch",
+                &["python+docs:sphinx".to_string(), "python".to_string()],
+            )
+            .is_none());
+
+        // A recipe learned without side tracks does reach every leaner
+        // composition.
+        store.record_build_recipe(
+            "https://example.invalid/plain",
+            BuildRecipe {
+                signature: "arch|python|web|".to_string(),
+                family: "arch".to_string(),
+                tracks: "python".to_string(),
+                strategy: "Default".to_string(),
+                packages: vec!["pkg-plain".to_string()],
+                ..BuildRecipe::default()
+            },
+        );
         let (recipe, _) = store
             .apply_learned_recipe(
                 "https://example.invalid/c",
@@ -4415,8 +4490,8 @@ mod tests {
                 "arch",
                 &["python+docs:sphinx".to_string(), "python".to_string()],
             )
-            .expect("primary track fallback");
-        assert_eq!(recipe.packages, vec!["pkg-a".to_string()]);
+            .expect("lean recipe fallback");
+        assert_eq!(recipe.packages, vec!["pkg-plain".to_string()]);
 
         // A different primary track does not match.
         assert!(store
@@ -4476,6 +4551,107 @@ mod tests {
         );
         // Another structure must not see them.
         assert!(store.structure_packages("debian|meson||").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn structure_packages_respect_the_track_composition() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-structure-tracks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        let key = "arch|python||";
+        store.learn_structure_packages(&format!("{key}|tracks:python"), &["pkg-base".to_string()]);
+        store.learn_structure_packages(
+            &format!("{key}|tracks:python+web-frontend:pnpm"),
+            &["pkg-node".to_string()],
+        );
+
+        let lean_keys = vec!["python".to_string()];
+        assert_eq!(
+            store.structure_packages_for_keys(key, &lean_keys),
+            vec!["pkg-base".to_string()]
+        );
+        let rich_keys = vec!["python+web-frontend:pnpm".to_string(), "python".to_string()];
+        assert_eq!(
+            store.structure_packages_for_keys(key, &rich_keys),
+            vec!["pkg-node".to_string(), "pkg-base".to_string()]
+        );
+        // Nothing is suggested when the block was only learned with a track
+        // the current project does not have.
+        assert!(store
+            .structure_packages_for_keys("arch|cargo||", &lean_keys)
+            .is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rich_recipe_never_reaches_a_lean_project() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-recipe-tracks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        let signature = "arch|python||";
+        store.record_build_recipe(
+            "https://example.invalid/lean",
+            BuildRecipe {
+                signature: signature.to_string(),
+                family: "arch".to_string(),
+                tracks: "python".to_string(),
+                strategy: "Default".to_string(),
+                packages: vec!["pkg-base".to_string()],
+                ..BuildRecipe::default()
+            },
+        );
+        store.record_build_recipe(
+            "https://example.invalid/rich",
+            BuildRecipe {
+                signature: signature.to_string(),
+                family: "arch".to_string(),
+                tracks: "python+web-frontend:pnpm".to_string(),
+                strategy: "Default".to_string(),
+                packages: vec!["pkg-node".to_string()],
+                ..BuildRecipe::default()
+            },
+        );
+
+        // Another lean project only sees the lean recipe.
+        let (lean, _) = store
+            .apply_learned_recipe(
+                "https://example.invalid/lean-2",
+                signature,
+                "arch",
+                &["python".to_string()],
+            )
+            .expect("lean recipe");
+        assert_eq!(lean.packages, vec!["pkg-base".to_string()]);
+
+        // A richer project finds its exact recipe first; the lean recipe stays
+        // untouched, so the rich run did not overwrite it.
+        let (rich, _) = store
+            .apply_learned_recipe(
+                "https://example.invalid/rich",
+                signature,
+                "arch",
+                &["python+web-frontend:pnpm".to_string(), "python".to_string()],
+            )
+            .expect("rich recipe");
+        assert_eq!(rich.packages, vec!["pkg-node".to_string()]);
+        assert_eq!(
+            store
+                .apply_learned_recipe(
+                    "https://example.invalid/lean-3",
+                    signature,
+                    "arch",
+                    &["python".to_string()],
+                )
+                .expect("lean recipe still there")
+                .0
+                .packages,
+            vec!["pkg-base".to_string()]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

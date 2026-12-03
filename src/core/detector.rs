@@ -134,10 +134,30 @@ impl RepoProfile {
         key
     }
 
-    /// Recipe keys from the most specific to the plain primary track, so a
-    /// project with the same primary but other side tracks still finds one.
+    /// Recipe keys from the most specific to the plain primary track. Every
+    /// subset of the side tracks is included, so a project reuses only recipes
+    /// whose tracks it really has: a Python-only project never matches a
+    /// recipe learned from Python + web frontend.
     pub fn recipe_keys(&self) -> Vec<String> {
-        vec![self.key(), self.primary.clone()]
+        let labels: Vec<String> = self.side_tracks.iter().map(BuildTrack::label).collect();
+        let mut keys = Vec::new();
+        // Larger subsets first: the exact composition, then every leaner one.
+        for size in (0..=labels.len()).rev() {
+            for mask in 0..(1usize << labels.len()) {
+                if mask.count_ones() as usize != size {
+                    continue;
+                }
+                let mut key = self.primary.clone();
+                for (index, label) in labels.iter().enumerate() {
+                    if mask & (1 << index) != 0 {
+                        key.push('+');
+                        key.push_str(label);
+                    }
+                }
+                keys.push(key);
+            }
+        }
+        keys
     }
 
     /// One line for the build log.
@@ -1140,13 +1160,16 @@ mod tests {
             profile.key(),
             "python+docs:sphinx+shell-completions+systemd-units+web-frontend:pnpm"
         );
+        let keys = profile.recipe_keys();
         assert_eq!(
-            profile.recipe_keys(),
-            vec![
-                "python+docs:sphinx+shell-completions+systemd-units+web-frontend:pnpm".to_string(),
-                "python".to_string()
-            ]
+            keys.first().map(String::as_str),
+            Some("python+docs:sphinx+shell-completions+systemd-units+web-frontend:pnpm")
         );
+        assert_eq!(keys.last().map(String::as_str), Some("python"));
+        assert_eq!(keys.len(), 16); // every subset of the four side tracks
+        assert!(keys.contains(&"python+web-frontend:pnpm".to_string()));
+        // A composition this project does not have never matches.
+        assert!(!keys.contains(&"python+web-frontend:npm".to_string()));
         assert_eq!(
             profile.log_line(),
             "[profile] primary=python, side_tracks=[docs:sphinx, shell-completions, systemd-units, web-frontend:pnpm]"

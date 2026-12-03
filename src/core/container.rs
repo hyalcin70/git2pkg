@@ -4208,7 +4208,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Two runs with the same structure taught these packages; pre-install them
     // instead of discovering the same need again.
     let mut from_structure: Vec<String> = Vec::new();
-    for package in mappings.structure_packages(&signature_key) {
+    // Only blocks learned with a track composition this project really has.
+    for package in mappings.structure_packages_for_keys(&signature_key, &profile.recipe_keys()) {
         if !extra_packages.contains(&package) {
             extra_packages.push(package.clone());
             from_structure.push(package);
@@ -4705,7 +4706,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             // Only a verified build teaches: the packages that really resolved a
             // dependency and the flags that healed an error are kept for this
             // structure, so a later project with the same structure starts there.
-            mappings.learn_structure_packages(&signature_key, &verified_packages);
+            // Packages are learned per structure *and* track composition: a
+            // frontend package never becomes a suggestion for a project without
+            // a frontend track, and a leaner project cannot overwrite a richer
+            // recipe.
+            let structure_package_key = format!("{}|tracks:{}", signature_key, profile.key());
+            mappings.learn_structure_packages(&structure_package_key, &verified_packages);
             for (pattern, flag) in applied_structure_flags
                 .iter()
                 .chain(pending_flag_fixes.iter())
@@ -7534,12 +7540,29 @@ if [ -d /work/src/packaging/udev ]; then
     install -Dm644 "$file" "$pkgdir{udev}/$(basename "$file")"
   done
 fi
-if [ -d /work/src/packaging/polkit ]; then
-  for file in /work/src/packaging/polkit/*.policy; do
-    [ -f "$file" ] || continue
-    install -Dm644 "$file" "$pkgdir/usr/share/polkit-1/actions/$(basename "$file")"
-  done
-fi
+# PolicyKit actions can live anywhere in the repository (data/, assets/,
+# polkit/, packaging/polkit/). Only valid polkit XML is staged, and test,
+# vendor and build directories never contribute.
+find /work/src \( \
+    -path '*/.git' -o -path '*/.git/*' \
+    -o -path '*/node_modules' -o -path '*/node_modules/*' \
+    -o -path '*/build' -o -path '*/build/*' \
+    -o -path '*/target' -o -path '*/target/*' \
+    -o -path '*/dist' -o -path '*/dist/*' \
+    -o -path '*/CMakeFiles' -o -path '*/CMakeFiles/*' \
+    -o -path '*/vendor' -o -path '*/vendor/*' \
+    -o -path '*/third_party' -o -path '*/third_party/*' \
+    -o -path '*/test' -o -path '*/test/*' \
+    -o -path '*/tests' -o -path '*/tests/*' \
+    -o -path '*/testing' -o -path '*/testing/*' \
+  \) -prune -o -type f -name '*.policy' -print 2>/dev/null | while IFS= read -r file; do
+  [ -f "$file" ] || continue
+  grep -q '<policyconfig' "$file" 2>/dev/null || continue
+  grep -q '<action ' "$file" 2>/dev/null || continue
+  dest="$pkgdir/usr/share/polkit-1/actions/$(basename "$file")"
+  [ -e "$dest" ] && continue
+  install -Dm644 "$file" "$dest"
+done
 if [ -d /work/src/packaging/systemd ]; then
   for file in /work/src/packaging/systemd/*; do
     [ -f "$file" ] || continue
@@ -9325,12 +9348,21 @@ mod tests {
         std::fs::write(src.join("packaging/systemd/README.md"), "ignore\n").unwrap();
         std::fs::create_dir_all(src.join("packaging/sysusers")).unwrap();
         std::fs::write(src.join("packaging/sysusers/example.conf"), "u example -\n").unwrap();
+        let policy = "<policyconfig>\n  <action id=\"org.example.tool\"/>\n</policyconfig>\n";
         std::fs::create_dir_all(src.join("packaging/polkit")).unwrap();
+        std::fs::write(src.join("packaging/polkit/example.policy"), policy).unwrap();
+        // Policy files are found anywhere, not only under packaging/.
+        std::fs::create_dir_all(src.join("data/actions")).unwrap();
+        std::fs::write(src.join("data/actions/extra.policy"), policy).unwrap();
+        // Not polkit XML: never installed as an action.
         std::fs::write(
-            src.join("packaging/polkit/example.policy"),
-            "<policyconfig/>\n",
+            src.join("data/actions/not-polkit.policy"),
+            "This is documentation, not XML.\n",
         )
         .unwrap();
+        // Test fixtures are excluded even when the XML is valid.
+        std::fs::create_dir_all(src.join("tests/fixtures")).unwrap();
+        std::fs::write(src.join("tests/fixtures/ignored.policy"), policy).unwrap();
         std::fs::create_dir_all(src.join("packaging/modprobe")).unwrap();
         std::fs::write(
             src.join("packaging/modprobe/options.conf"),
@@ -9347,6 +9379,14 @@ mod tests {
 
         std::fs::create_dir_all(out.join("usr/bin")).unwrap();
         std::fs::write(out.join("usr/bin/example-tool"), "#!/bin/sh\n").unwrap();
+        // An action the package already installed keeps its content.
+        std::fs::create_dir_all(out.join("usr/share/polkit-1/actions")).unwrap();
+        std::fs::write(
+            out.join("usr/share/polkit-1/actions/keep.policy"),
+            "<policyconfig>installed</policyconfig>\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("data/actions/keep.policy"), policy).unwrap();
         let step =
             system_files_step(&DistroFamily::Arch).replace("/work/src", src.to_str().unwrap());
         let script = format!("pkgdir={}\n{}\n", out.display(), step);
@@ -9368,6 +9408,19 @@ mod tests {
         assert!(out
             .join("usr/share/polkit-1/actions/example.policy")
             .is_file());
+        assert!(out
+            .join("usr/share/polkit-1/actions/extra.policy")
+            .is_file());
+        assert!(!out
+            .join("usr/share/polkit-1/actions/not-polkit.policy")
+            .exists());
+        assert!(!out
+            .join("usr/share/polkit-1/actions/ignored.policy")
+            .exists());
+        assert_eq!(
+            std::fs::read_to_string(out.join("usr/share/polkit-1/actions/keep.policy")).unwrap(),
+            "<policyconfig>installed</policyconfig>\n"
+        );
         assert!(out.join("usr/lib/modprobe.d/options.conf").is_file());
         assert!(out.join("usr/lib/modules-load.d/load.conf").is_file());
         assert!(out.join("usr/lib/modules-load.d/explicit.conf").is_file());

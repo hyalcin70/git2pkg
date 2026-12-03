@@ -77,10 +77,18 @@ the repository structure or the workflow changes.
   blocks per technical signature (`family|build system|traits|pkg-config
   modules`, for example `arch|cmake|deps_dir+submodules|gtk+-3.0`). A block holds
   the packages a project with that structure verified and `error pattern -> flag`
-  fixes (`-D...` or `CFLAGS=...`). Another project with the same signature
-  reuses them; flags are applied only when the pattern (or the fix key) matches
-  the current output, and only a verified build teaches. Old files load
-  unchanged - the section is additive with serde defaults.
+  fixes (`-D...` or `CFLAGS=...`). Packages are stored under the signature
+  **plus the exact track composition**
+  (`...|tracks:python+web-frontend:pnpm`); at lookup the engine merges only
+  blocks whose track composition is a subset of the current project, most
+  specific first. A Python-only project therefore never receives `npm`, `pnpm`
+  or `nodejs` from a Python + frontend run. Build recipes use the same rule:
+  generic keys always carry the exact composition, and a recipe is never
+  written under the plain primary key, so a richer project cannot overwrite or
+  leak packages into a leaner one. Flags stay on the track-independent
+  signature and are applied only when the pattern (or the fix key) matches the
+  current output; only a verified build teaches. Old files load unchanged - the
+  section is additive with serde defaults.
 - Dependency learnings are stored per kind and distro family
   (`family|kind|name`) with `package`, `verified`, `evidence`, `score` and
   `last_seen`. A package is learned only after it really provides the missing
@@ -395,12 +403,16 @@ the repository structure or the workflow changes.
   `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts are staged into
   the package. Debian uses `/lib/udev/rules.d`, `/lib/systemd/system`,
   `/etc/modprobe.d` and `/etc/modules-load.d`; the other families use
-  `/usr/lib/...`. A `packaging/modprobe/*.conf` with a modprobe directive goes
-  to `modprobe.d`, a bare module list to `modules-load.d`. Systemd units whose
-  `Exec...` path is neither staged nor provided by the container are skipped
-  with a `[pkg]` warning. Helper programs are never guessed and no maintainer
-  scripts are generated: udev, sysusers and modules-load take effect on the
-  next boot.
+  `/usr/lib/...`. PolicyKit actions are found generically: every `*.policy`
+  below the source tree is staged to `/usr/share/polkit-1/actions/` when its
+  content contains `<policyconfig` and `<action `, excluding test, vendor and
+  build directories; an action the package already installed under the same
+  name is never overwritten. A `packaging/modprobe/*.conf` with a modprobe
+  directive goes to `modprobe.d`, a bare module list to `modules-load.d`.
+  Systemd units whose `Exec...` path is neither staged nor provided by the
+  container are skipped with a `[pkg]` warning. Helper programs are never
+  guessed and no maintainer scripts are generated: udev, sysusers and
+  modules-load take effect on the next boot.
 - Generated Arch packages (`.pkg.tar.zst`) are assembled directly with `bsdtar`
   from `.PKGINFO`/`.MTREE`, because `makepkg`'s `fakeroot` step is unreliable
   inside root containers. In-tree `PKGBUILD` files still use `makepkg`. Debian
@@ -855,10 +867,11 @@ Current release: `v0.2.0-beta.14`.
   addition to Git URLs. Read version and metadata from project manifests; do not
   assume Git tags, submodules or LFS. CLI first, GUI path picker later. No
   project names or special cases in code.
-- **`v0.2.0-beta.2`:** conservative system-file support - man pages and
-  standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts, with
-  systemd units skipped when their `Exec` path is missing. Helper programs and
-  maintainer triggers remain out of scope.
+- **`v0.2.0-beta.2`:** conservative system-file support - man pages,
+  standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts and
+  valid `*.policy` files from the source tree, with systemd units skipped when
+  their `Exec` path is missing. Helper programs and maintainer triggers remain
+  out of scope.
 - **`v0.2.0-beta.3`:** package metadata only. Arch writes `optdepend` (the
   field was silently ignored before), Debian drops the duplicate `Depends`
   entry, ships `copyright`, `changelog.Debian.gz` and `Installed-Size`, finds
