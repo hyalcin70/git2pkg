@@ -126,10 +126,14 @@ the repository structure or the workflow changes.
   found`, the active `<Ns>_DIR` flag is dropped, `CMakeCache.txt` is deleted
   (compiled objects stay) and the attempt repeats so `Find<Ns>.cmake` can create
   the target. If the project's own `Find<Pkg>.cmake` itself fails and a real
-  `PkgConfig.cmake` exists, config mode is enabled for exactly that package
-  (`-D<Pkg>_DIR=<config dir>` plus `CMAKE_FIND_PACKAGE_PREFER_CONFIG=ON`, with
-  the `deps-build/destdir` config preferred over `/usr`). That deliberate
-  pointer is exempt from the cleanup rules so it survives the next attempt. A
+  `PkgConfig.cmake` exists, only the affected `find_package(<Pkg> ...)` calls in
+  the project's CMake files are rewritten to `CONFIG` and `-D<Pkg>_DIR=<config
+  dir>` is set; a global `CMAKE_FIND_PACKAGE_PREFER_CONFIG` is never used, so
+  every other package keeps its standard find module. The `deps-build/destdir`
+  config is preferred over `/usr`. That deliberate pointer is exempt from the
+  cleanup rules so it survives the next attempt. Config search is recursive, so
+  multiarch layouts such as `/usr/lib/<triplet>/cmake/<pkg>` are covered on
+  Debian and RPM distributions. A
   `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
   missing dependency; a finder installed by a package is valid evidence only
   when it sits in a directory named after the module (OpenVDB installs
@@ -880,9 +884,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.14`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.15`)
 
-Current release: `v0.2.0-beta.14`.
+Current release: `v0.2.0-beta.15`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -999,6 +1003,14 @@ Current release: `v0.2.0-beta.14`.
   written straight into a backend `static/` directory is found by a repo-wide
   before/after comparison, pnpm/yarn receive build flags without a duplicated
   `--`, and the zypper parser ignores status/header lines in both paths.
+- **`v0.2.0-beta.15`:** build and CMake hardening. Static switches stay active
+  while a bundled deps prefix is used and are restored after a
+  `GetPrerequisites`/`ldd` error. Complete logs live in a temporary run file,
+  compiled objects are reused, learned packages are filtered by track
+  composition, PolicyKit actions are staged generically, speculative
+  `<Pkg>_DIR` injection is gone, and a failed project finder falls back to
+  config mode only for its own `find_package` call. Multiarch CMake config paths
+  are found. The cache deletion asks for confirmation.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable

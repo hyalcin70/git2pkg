@@ -2759,23 +2759,31 @@ fn cmake_config_roots(use_bundled: bool) -> &'static str {
     }
 }
 
+/// Shell command that finds a config file below the given roots. `find` walks
+/// the whole tree, so multiarch layouts such as
+/// `/usr/lib/<triplet>/cmake/<pkg>` are covered as well.
+fn cmake_config_find_command(roots: &str, safe: &str) -> String {
+    let lower = safe.to_ascii_lowercase();
+    format!(
+        "find {roots} -maxdepth 7 \\( -name '{safe}Config.cmake' -o -name '{lower}-config.cmake' \\) -print -quit 2>/dev/null"
+    )
+}
+
 fn find_cmake_config(
     container: &BuildContainer,
     safe: &str,
     tx: &Sender<BuildEvent>,
 ) -> Option<String> {
-    let lower = safe.to_ascii_lowercase();
     // First the configs installed by the superbuild itself: otherwise a system
     // package (e.g. Boost 1.83) replaces the version against which the project
     // was built (Boost 1.84 in the destdir). A system-libraries attempt leaves
     // the marker file behind, and then only system paths are searched - the
     // bundled tree ships static libraries and must not be used there.
     let command = format!(
-        "if [ -f /work/.g2p_no_bundled ]; then roots='{}'; else roots='{}'; fi; find $roots -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
+        "if [ -f /work/.g2p_no_bundled ]; then roots='{}'; else roots='{}'; fi; {}",
         cmake_config_roots(false),
         cmake_config_roots(true),
-        safe,
-        lower
+        cmake_config_find_command("$roots", safe)
     );
     container
         .exec(&command, tx)
@@ -2796,6 +2804,159 @@ fn find_cmake_finder_module(
     finder_is_evidence(&path, safe).then_some(path)
 }
 
+/// Outcome of switching one package to config mode in the project sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FindPackagePatch {
+    /// Number of files whose `find_package` call was rewritten.
+    Changed(usize),
+    /// The call already asks for CONFIG/NO_MODULE.
+    AlreadyConfig,
+    /// No matching `find_package(<Pkg>` call was found.
+    NotFound,
+}
+
+/// Rewrites matching `find_package(<Pkg> ...)` calls to append `CONFIG`.
+/// Returns the new text, the number of rewritten calls, whether a matching
+/// call existed and whether it already used CONFIG/NO_MODULE.
+fn rewrite_find_package_calls(text: &str, module: &str) -> (String, usize, bool, bool) {
+    let lower = text.to_ascii_lowercase();
+    let needle = "find_package";
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut cursor = 0usize;
+    let mut search = 0usize;
+    let mut changed = 0usize;
+    let mut saw_call = false;
+    let mut already = false;
+    while let Some(relative) = lower[search..].find(needle) {
+        let start = search + relative;
+        let boundary_ok = start == 0
+            || !lower.as_bytes()[start - 1].is_ascii_alphanumeric()
+                && lower.as_bytes()[start - 1] != b'_';
+        let after = start + needle.len();
+        if !boundary_ok {
+            search = after;
+            continue;
+        }
+        let mut open = after;
+        while lower
+            .as_bytes()
+            .get(open)
+            .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            open += 1;
+        }
+        if lower.as_bytes().get(open) != Some(&b'(') {
+            search = after;
+            continue;
+        }
+        let mut arg_start = open + 1;
+        while lower
+            .as_bytes()
+            .get(arg_start)
+            .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            arg_start += 1;
+        }
+        let mut arg_end = arg_start;
+        while let Some(byte) = lower.as_bytes().get(arg_end) {
+            if byte.is_ascii_whitespace() || *byte == b')' || *byte == b',' {
+                break;
+            }
+            arg_end += 1;
+        }
+        let name = &text[arg_start..arg_end];
+        if !name.eq_ignore_ascii_case(module) {
+            search = after;
+            continue;
+        }
+        saw_call = true;
+        let mut depth = 0i32;
+        let mut close = open;
+        let mut closed = false;
+        for (offset, byte) in text.as_bytes()[open..].iter().enumerate() {
+            match byte {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = open + offset;
+                        closed = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !closed {
+            search = after;
+            continue;
+        }
+        let inner = &lower[open + 1..close];
+        let has_config = inner
+            .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == ')')
+            .any(|token| token == "config" || token == "no_module");
+        if has_config {
+            already = true;
+            search = close + 1;
+            continue;
+        }
+        out.push_str(&text[cursor..close]);
+        out.push_str(" CONFIG");
+        cursor = close;
+        changed += 1;
+        search = close + 1;
+    }
+    out.push_str(&text[cursor..]);
+    (out, changed, saw_call, already)
+}
+
+/// Switches every `find_package(<Pkg> ...)` in the project's CMake files to
+/// `CONFIG`, so only this package bypasses its broken project finder.
+fn patch_find_package_config(src: &Path, module: &str) -> FindPackagePatch {
+    let mut stack = vec![src.to_path_buf()];
+    let mut changed_files = 0usize;
+    let mut saw_call = false;
+    let mut already = false;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if FINDER_SKIP_DIRS.contains(&lower.as_str()) {
+                    continue;
+                }
+                stack.push(entry.path());
+                continue;
+            }
+            if !kind.is_file() || (name != "CMakeLists.txt" && !lower.ends_with(".cmake")) {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let (rewritten, changed, call, was_config) = rewrite_find_package_calls(&text, module);
+            saw_call |= call;
+            already |= was_config;
+            if changed > 0 && fs::write(entry.path(), rewritten).is_ok() {
+                changed_files += 1;
+            }
+        }
+    }
+    if changed_files > 0 {
+        FindPackagePatch::Changed(changed_files)
+    } else if saw_call && already {
+        FindPackagePatch::AlreadyConfig
+    } else {
+        FindPackagePatch::NotFound
+    }
+}
+
 /// Flags for the deliberate config-mode fallback of a failed project finder.
 /// The config directory itself becomes `<Pkg>_DIR`; CMake must prefer config
 /// mode so the broken `Find<Pkg>.cmake` is not called again.
@@ -2806,10 +2967,7 @@ fn config_fallback_flags(module: &str, config: Option<&str>) -> Vec<String> {
     let Some(dir) = Path::new(config).parent() else {
         return Vec::new();
     };
-    vec![
-        shell_quote(&format!("-D{}_DIR={}", module, dir.display())),
-        "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string(),
-    ]
+    vec![shell_quote(&format!("-D{}_DIR={}", module, dir.display()))]
 }
 
 /// Is this name one of CMake's own standard find modules (`Find<Pkg>.cmake`
@@ -2998,6 +3156,24 @@ fn redundant_standard_dir_flag(flag: &str) -> bool {
         || prefix.starts_with("/work/install")
 }
 
+fn is_global_prefer_config_flag(flag: &str) -> bool {
+    let trimmed = flag.trim().trim_matches('\'');
+    trimmed
+        .strip_prefix("-D")
+        .and_then(|rest| rest.split_once('='))
+        .is_some_and(|(name, _)| name.eq_ignore_ascii_case("CMAKE_FIND_PACKAGE_PREFER_CONFIG"))
+}
+
+/// Drops the global `CMAKE_FIND_PACKAGE_PREFER_CONFIG` flag that older runs
+/// could have stored. It switched every find_package to config mode and is
+/// never needed for a per-package fallback. A flag the project's own build
+/// script sets deliberately is kept.
+fn drop_global_prefer_config_flag(flags: &mut Vec<String>) -> usize {
+    let before = flags.len();
+    flags.retain(|flag| !is_global_prefer_config_flag(flag));
+    before - flags.len()
+}
+
 /// Removes redundant config-directory overrides under standard prefixes.
 /// Modules in `exempt` keep their pointer (deliberate config fallback).
 fn drop_standard_prefix_dir_flags(flags: &mut Vec<String>, exempt: &HashSet<String>) -> usize {
@@ -3077,7 +3253,6 @@ fn finder_broken_flags(
             if let Some(dir) = Path::new(&config).parent() {
                 flags.push(shell_quote(&format!("-D{}_DIR={}", safe, dir.display())));
             }
-            flags.push("-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string());
             let _ = tx.send(BuildEvent::Log(format!(
                 "[cmake] installed config for '{}' found at {}",
                 safe, config
@@ -4670,6 +4845,21 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 &project_finders,
                 &config_fallback_modules,
             ) + drop_standard_prefix_dir_flags(&mut cmake_flags, &config_fallback_modules);
+        // A project script that sets this switch keeps it; only the value
+        // git2pkg itself may have learned or injected is removed.
+        let project_prefers_config = project_flags
+            .as_ref()
+            .is_some_and(|flags| flags.iter().any(|flag| is_global_prefer_config_flag(flag)));
+        let prefer_dropped = if project_prefers_config {
+            0
+        } else {
+            drop_global_prefer_config_flag(&mut cmake_flags)
+        };
+        if prefer_dropped > 0 {
+            let _ = tx.send(BuildEvent::Log(
+                "[cmake] dropped the global PREFER_CONFIG flag from an older run".to_string(),
+            ));
+        }
         if dropped > 0 {
             let _ = tx.send(BuildEvent::Log(format!(
                 "[cmake] dropped {} redundant <Pkg>_DIR override(s) - resolving through CMAKE_PREFIX_PATH",
@@ -4810,11 +5000,30 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 let Some(config) = find_cmake_config(&container, &safe, tx) else {
                     continue;
                 };
+                let patch = patch_find_package_config(&src, &safe);
+                if patch == FindPackagePatch::NotFound {
+                    // Without a find_package call to switch, <Pkg>_DIR alone
+                    // would not bypass the broken finder. Do not retry this
+                    // fallback; let the normal error analysis continue.
+                    config_fallback_modules.insert(safe.to_ascii_lowercase());
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[cmake] project finder for '{}' failed, but no find_package({}) call could be switched to CONFIG",
+                        safe, safe
+                    )));
+                    continue;
+                }
                 for flag in config_fallback_flags(&safe, Some(&config)) {
                     push_unique_string(&mut cmake_flags, flag);
                 }
                 config_fallback_modules.insert(safe.to_ascii_lowercase());
-                activated.push(format!("{} ({})", safe, config));
+                let mode = match patch {
+                    FindPackagePatch::Changed(files) => {
+                        format!("{} file(s) switched to CONFIG", files)
+                    }
+                    FindPackagePatch::AlreadyConfig => "already CONFIG".to_string(),
+                    FindPackagePatch::NotFound => unreachable!(),
+                };
+                activated.push(format!("{} ({}, {})", safe, mode, config));
             }
             if !activated.is_empty() {
                 let _ = reset_cmake_caches(&work);
@@ -11950,11 +12159,125 @@ mod tests {
             flags,
             vec![
                 "'-DExample_DIR=/work/deps-build/destdir/usr/local/lib/cmake/example'".to_string(),
-                "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string(),
             ]
         );
+        // A single failed finder never switches the whole project to config
+        // mode; only its own find_package call is rewritten.
+        assert!(!flags
+            .iter()
+            .any(|flag| flag.contains("CMAKE_FIND_PACKAGE_PREFER_CONFIG")));
         // Without an installed config there is nothing to fall back to.
         assert!(config_fallback_flags("Example", None).is_empty());
+    }
+
+    #[test]
+    fn only_the_failed_finders_find_package_is_switched_to_config() {
+        let text = "find_package(Example REQUIRED)\nfind_package(Other REQUIRED)\nfind_package(Example CONFIG QUIET)\n";
+        let (rewritten, changed, saw, already) = rewrite_find_package_calls(text, "Example");
+        assert_eq!(changed, 1);
+        assert!(saw);
+        assert!(already);
+        assert!(rewritten.contains("find_package(Example REQUIRED CONFIG)"));
+        assert!(rewritten.contains("find_package(Other REQUIRED)"));
+        assert!(rewritten.contains("find_package(Example CONFIG QUIET)"));
+
+        // NO_MODULE is the documented alias for CONFIG.
+        let (_, changed, _, already) =
+            rewrite_find_package_calls("find_package(Example NO_MODULE)", "Example");
+        assert_eq!(changed, 0);
+        assert!(already);
+
+        // Another package never changes.
+        let (_, changed, saw, already) =
+            rewrite_find_package_calls("find_package(Other)", "Example");
+        assert_eq!((changed, saw, already), (0, false, false));
+    }
+
+    #[test]
+    fn the_config_patch_rewrites_only_the_affected_project_files() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-find-package-patch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("cmake/modules")).unwrap();
+        fs::write(
+            root.join("CMakeLists.txt"),
+            "find_package(Example REQUIRED)\nfind_package(Other REQUIRED)\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("cmake/modules/deps.cmake"),
+            "find_package(Example QUIET)\n",
+        )
+        .unwrap();
+        assert_eq!(
+            patch_find_package_config(&root, "Example"),
+            FindPackagePatch::Changed(2)
+        );
+        let main = fs::read_to_string(root.join("CMakeLists.txt")).unwrap();
+        assert!(
+            main.contains("find_package(Example REQUIRED CONFIG)"),
+            "{main}"
+        );
+        assert!(main.contains("find_package(Other REQUIRED)"), "{main}");
+        let module = fs::read_to_string(root.join("cmake/modules/deps.cmake")).unwrap();
+        assert!(
+            module.contains("find_package(Example QUIET CONFIG)"),
+            "{module}"
+        );
+        // A second run finds the calls already in the requested mode.
+        assert_eq!(
+            patch_find_package_config(&root, "Example"),
+            FindPackagePatch::AlreadyConfig
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn multiarch_cmake_config_paths_are_found() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-multiarch-config-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        for triplet in ["x86_64-linux-gnu", "aarch64-linux-gnu"] {
+            let dir = root.join(format!("usr/lib/{triplet}/cmake/example"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("ExampleConfig.cmake"), "").unwrap();
+            let command =
+                cmake_config_find_command(&shell_quote(&root.to_string_lossy()), "Example");
+            let output = Command::new("bash")
+                .arg("-c")
+                .arg(&command)
+                .output()
+                .expect("bash");
+            assert!(output.status.success());
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&dir.to_string_lossy().to_string()),
+                "{stdout}"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_old_global_prefer_config_flag_is_dropped() {
+        let mut flags = vec![
+            "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string(),
+            "'-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=OFF'".to_string(),
+            "-DOTHER=1".to_string(),
+        ];
+        assert_eq!(drop_global_prefer_config_flag(&mut flags), 2);
+        assert_eq!(flags, vec!["-DOTHER=1".to_string()]);
     }
 
     #[test]

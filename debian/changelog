@@ -1,3 +1,15 @@
+git2pkg (0.2.0~beta.15) unstable; urgency=medium
+
+  * Keep static switches while local deps are built and restore them after
+    GetPrerequisites/ldd errors.
+  * Write a complete temporary run log and reuse compiled build objects.
+  * Filter learned packages by track composition and stage PolicyKit actions.
+  * Prefer bundled deps prefixes and never inject speculative Pkg_DIR flags.
+  * Fall back to config mode per package and find multiarch CMake configs.
+  * Ask before deleting the cache, including stored deps and compiled objects.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Thu, 03 Dec 2026 20:00:00 +0100
+
 git2pkg (0.2.0~beta.14) unstable; urgency=medium
 
   * Migrate the learned state across schema versions without a manual reset.
