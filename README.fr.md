@@ -20,7 +20,7 @@ régulières appliquées à la sortie du compilateur et du gestionnaire de paque
 conteneur.
 
 > [!WARNING]
-> **Statut alpha :** `git2pkg` est en cours de développement actif. Des changements incompatibles et des fonctionnalités incomplètes sont à prévoir. Testez dans des conteneurs jetables, conservez des sauvegardes et signalez les échecs avec le journal complet.
+> **Statut bêta :** `git2pkg` est en phase bêta : le périmètre pris en charge est complet et l'accent est mis sur la stabilité. Testez dans des conteneurs jetables, conservez des sauvegardes et signalez les échecs avec le journal de compilation complet.
 
 ## Captures d’écran
 

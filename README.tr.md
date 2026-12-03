@@ -19,7 +19,7 @@ derleyici çıktısı üzerinde düzenli ifadeler ve konteynerdeki paket yöneti
 ile alınır.
 
 > [!WARNING]
-> **Alfa durumu:** `git2pkg` aktif geliştirme aşamasındadır. Uyumsuz değişiklikler ve tamamlanmamış özellikler beklenmelidir. Lütfen tek kullanımlık konteynerlerde test edin, yedeklerinizi saklayın ve hataları tam günlükle bildirin.
+> **Beta durumu:** `git2pkg` beta aşamasındadır: desteklenen kapsam tamamlandı, odak kararlılık. Lütfen tek kullanımlık konteynerlerde test edin, yedekleri saklayın ve hataları tam derleme günlüğüyle bildirin.
 
 ## Ekran görüntüleri
 

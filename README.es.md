@@ -19,7 +19,7 @@ se toman mediante detección de archivos, expresiones regulares sobre la salida
 del compilador y el gestor de paquetes del contenedor.
 
 > [!WARNING]
-> **Estado alfa:** `git2pkg` está en desarrollo activo. Es previsible que haya cambios incompatibles y funciones incompletas. Pruebe en contenedores desechables, conserve copias de seguridad e informe de los fallos con el registro completo.
+> **Estado beta:** `git2pkg` está en fase beta: el alcance admitido está completo y el foco es la estabilidad. Pruebe en contenedores desechables, conserve copias de seguridad y notifique fallos con el registro de compilación completo.
 
 ## Capturas de pantalla
 

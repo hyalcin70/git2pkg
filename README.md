@@ -17,7 +17,7 @@ no LLM and no external API calls.** Build decisions come from file detection,
 regular expressions over compiler output, and the container's package manager.
 
 > [!WARNING]
-> **Alpha status:** `git2pkg` is under active development. Expect breaking changes and incomplete features. Please test with disposable containers, keep backups, and report failures with the complete log.
+> **Beta status:** `git2pkg` is in beta: the supported scope is complete and the focus is stability. Please test with disposable containers, keep backups, and report failures with the complete build log.
 
 ## Screenshots
 

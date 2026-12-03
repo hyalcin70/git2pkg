@@ -19,7 +19,7 @@ erfolgen durch Dateierkennung, reguläre Ausdrücke über Compiler-Ausgaben und
 den Paketmanager im Container.
 
 > [!WARNING]
-> **Alpha-Status:** `git2pkg` befindet sich in aktiver Entwicklung. Mit Änderungen an Schnittstellen und unfertigen Funktionen ist zu rechnen. Bitte in Wegwerf-Containern testen, Backups behalten und Fehler mit dem vollständigen Log melden.
+> **Beta-Status:** `git2pkg` ist in der Beta-Phase: Der unterstützte Umfang steht, im Mittelpunkt steht die Stabilität. Bitte in Wegwerf-Containern testen, Backups behalten und Fehler mit dem vollständigen Build-Log melden.
 
 ## Screenshots
 
