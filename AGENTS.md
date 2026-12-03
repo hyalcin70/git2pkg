@@ -147,7 +147,17 @@ the repository structure or the workflow changes.
   `/usr/lib/python3/dist-packages` and scripts to `/usr/bin`. RPM file lists
   quote every path (asset names contain spaces), drop pip's `RECORD`, and disable
   Fedora's automatic bytecode brp, whose `opt-1` files are created after the list
-  and would otherwise make `rpmbuild` fail.
+  and would otherwise make `rpmbuild` fail. The wheel is built once into
+  `/work/dist` and the install step installs exactly that file
+  (`--no-index --find-links=/work/dist`); a source install only remains as the
+  fallback when no wheel exists. A top-level `conftest.py` that a wheel puts
+  into `site-packages`/`dist-packages` (and its `__pycache__` bytecode) is
+  removed from the staging tree, because a second package would collide with
+  it; a `conftest.py` inside a package stays. A repository that ships a web
+  frontend in `src-ui/` or `frontend/` (`package.json`) builds it with
+  `npm ci`/`npm install` and `npm run build` before the wheel, so compiled
+  assets end up in the package; `nodejs` and `npm` are installed only when such
+  a directory exists.
 - **Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
   distribution no longer provides (`family:linker_name` → archive name). Only
   after every package attempt for that `MissingDep::Library` failed does git2pkg
