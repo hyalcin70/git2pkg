@@ -144,6 +144,9 @@ utilizable desde una interfaz gráfica sencilla.
   paquete (`<paquete-python>/static/frontend/` o `usr/share/<paquete>/frontend/`).
   Se prefiere la compilación de producción, se eliminan los mapas de código y
   solo el paquete principal de la aplicación web recibe los archivos.
+- La interfaz siempre arranca con el objetivo detectado del equipo; una versión
+  o formato de una sesión anterior no se restaura. Una `cargo build` fallida
+  cuyo error nombra `--features …` se reintenta una vez con esas banderas.
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
 - Incluye los archivos `.desktop`, iconos, páginas man y archivos estandarizados de `packaging/` del proyecto (udev, polkit, systemd, sysusers, modprobe); las unidades systemd sin ruta `Exec` se omiten.

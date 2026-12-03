@@ -142,6 +142,10 @@ per GUI nutzbar.
   Paket (`<python-paket>/static/frontend/` oder `usr/share/<paket>/frontend/`).
   Der Production-Build wird bevorzugt, Source-Maps entfallen, und nur das
   primäre Web-App-Paket erhält die Dateien.
+- Die GUI startet immer mit dem erkannten Host-Ziel; Release oder Format aus
+  einer früheren Sitzung werden nicht wiederhergestellt. Ein fehlgeschlagener
+  `cargo build`, dessen Fehler `--features …` nennt, wird einmal mit genau
+  diesen Flags wiederholt.
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 - Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.

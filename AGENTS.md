@@ -801,9 +801,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.13`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.14`)
 
-Current release: `v0.2.0-beta.13`.
+Current release: `v0.2.0-beta.14`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -908,6 +908,17 @@ Current release: `v0.2.0-beta.13`.
   web-app package (project package, routing/view modules, name match; test
   packages skipped) instead of every top-level directory, and recipes from an
   older engine refresh themselves (`RECIPE_SCHEMA_VERSION` 4).
+- **`v0.2.0-beta.14`:** learning state and build recovery. The learning file
+  carries `schema_version`; on a mismatch the load keeps verified dependency
+  rules and verified healing rules, drops build recipes, failed-strategy
+  markers, the negative cache and unverified/invalid entries, and logs
+  `[learn] migrated learned state ...` - no manual reset after an update. The
+  GUI always starts with the detected host target. A failed Cargo build whose
+  error names `--features ...` is retried once with those flags, stored in the
+  recipe; a normal `cargo build --release` stays unchanged. Frontend output
+  written straight into a backend `static/` directory is found by a repo-wide
+  before/after comparison, pnpm/yarn receive build flags without a duplicated
+  `--`, and the zypper parser ignores status/header lines in both paths.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable

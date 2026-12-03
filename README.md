@@ -135,6 +135,9 @@ simple GUI.
   (`<python-package>/static/frontend/` or `usr/share/<package>/frontend/`). The
   production build is preferred, source maps are dropped and only the primary
   web-app package receives the assets.
+- The GUI always starts with the detected host target; a release or format from
+  an earlier session is not restored. A failed `cargo build` whose own error
+  names `--features …` is retried once with exactly those flags.
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 - Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.

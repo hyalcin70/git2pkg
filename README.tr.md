@@ -141,6 +141,9 @@ kullanılabiliyor.
   (`<python-paketi>/static/frontend/` veya `usr/share/<paket>/frontend/`). Üretim
   derlemesi tercih edilir, kaynak haritaları eklenmez ve dosyalar yalnızca
   birincil web uygulaması paketine konur.
+- Arayüz her zaman algılanan ana makine hedefiyle başlar; önceki oturumdan
+  kalan sürüm veya biçim geri yüklenmez. Hatasında `--features …` belirten
+  başarısız bir `cargo build`, tam bu bayraklarla bir kez yeniden denenir.
 - Öğrenilen eşleştirmeleri `git2pkg --reset-learning` ile sıfırla (Git deposu önbelleği korunur).
 - Öğrenilen bağımlılık eşleştirmelerini `git2pkg --explain-learning` ile görüntüle.
 - Projenin kendi `.desktop`, simge, man sayfası ve standart `packaging/` dosyalarını (udev, polkit, systemd, sysusers, modprobe) paketler; `Exec` yolu eksik olan systemd unit'leri atlanır.
