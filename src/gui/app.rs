@@ -1184,13 +1184,19 @@ fn form_row(
             egui::vec2(label_width, ui.available_height()),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
+                // A child ui advances the cursor by its content, not by the
+                // requested size; without this the columns shift per row.
+                ui.set_min_width(label_width);
                 ui.label(label);
             },
         );
         ui.allocate_ui_with_layout(
             egui::vec2(control_width, ui.available_height()),
             egui::Layout::left_to_right(egui::Align::Center),
-            content,
+            |ui| {
+                ui.set_min_width(control_width);
+                content(ui);
+            },
         );
     });
 }
@@ -1862,18 +1868,22 @@ impl eframe::App for Git2PkgApp {
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
                         ui.group(|ui| {
-                            // One right line for every control: the label
-                            // column is fixed and each row ends exactly at the
-                            // form's content width.
+                            // Two clean columns: every input field and both
+                            // dropdowns end on one right line, the action
+                            // buttons share one fixed width to their right.
                             let form_width = ui.available_width();
                             let label_area = 130.0_f32;
-                            let action_area = 110.0_f32;
-                            let row_gap = 8.0_f32;
-                            // The horizontal layout adds one item spacing between
-                            // the label and the control column.
-                            let control_area =
-                                (form_width - label_area - ui.spacing().item_spacing.x).max(140.0);
-                            let field_width = (control_area - action_area - row_gap).max(90.0);
+                            // Wide enough for the longest translation of the
+                            // build and browse buttons.
+                            let action_area = 168.0_f32;
+                            let spacing = ui.spacing().item_spacing.x;
+                            let control_area = (form_width - label_area - spacing).max(140.0);
+                            let field_width = (control_area - action_area - spacing).max(90.0);
+                            // A text edit paints its desired width plus the
+                            // frame margin; the margin is set explicitly, so
+                            // the painted width equals `field_width` exactly.
+                            let text_margin = egui::Margin::symmetric(4, 2);
+                            let text_padding = text_margin.sum().x;
 
                             // Row 1: repository URL + build button flush right.
                             let url_id = egui::Id::new("repo-url");
@@ -1891,7 +1901,8 @@ impl eframe::App for Git2PkgApp {
                                         .any(|event| matches!(event, egui::Event::Paste(_)))
                                 });
                                 let clear_width = 24.0_f32;
-                                let url_field_width = (field_width - clear_width - 4.0).max(100.0);
+                                let url_field_width =
+                                    (field_width - clear_width - spacing - text_padding).max(100.0);
                                 let mut response_slot = None;
                                 let mut clear_clicked = false;
                                 ui.allocate_ui_with_layout(
@@ -1903,6 +1914,7 @@ impl eframe::App for Git2PkgApp {
                                                 egui::TextEdit::singleline(&mut self.url)
                                                     .id(url_id)
                                                     .hint_text(texts.repo_hint())
+                                                    .margin(text_margin)
                                                     .desired_width(url_field_width),
                                             ),
                                         );
@@ -1911,7 +1923,12 @@ impl eframe::App for Git2PkgApp {
                                                 !self.building && !self.url.is_empty(),
                                                 egui::Button::new(
                                                     egui::RichText::new("×").size(15.0),
-                                                ),
+                                                )
+                                                .frame(false)
+                                                .min_size(egui::vec2(
+                                                    clear_width,
+                                                    ui.spacing().interact_size.y,
+                                                )),
                                             )
                                             .on_hover_text(texts.clear_url())
                                             .clicked();
@@ -2088,23 +2105,25 @@ impl eframe::App for Git2PkgApp {
                                     self.url = url_value;
                                     self.last_url_selection = Some(saved_selection);
                                 }
-                                ui.add_space(row_gap);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(action_area, ui.available_height()),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        let size = egui::vec2(action_area, 0.0);
                                         if self.building {
                                             let cancel = egui::Button::new(
                                                 egui::RichText::new(texts.cancel_build())
                                                     .color(egui::Color32::from_rgb(220, 60, 60)),
-                                            );
+                                            )
+                                            .min_size(size);
                                             if ui.add(cancel).clicked() {
                                                 self.cancel_build();
                                             }
                                         } else if ui
                                             .add_enabled(
                                                 self.engine_available,
-                                                egui::Button::new(texts.build_start()),
+                                                egui::Button::new(texts.build_start())
+                                                    .min_size(size),
                                             )
                                             .clicked()
                                         {
@@ -2144,12 +2163,16 @@ impl eframe::App for Git2PkgApp {
                                 let previous_target = self.target_distro;
                                 // Right-aligned: the dropdown shares the right
                                 // line with the buttons, whatever its width.
-                                ui.with_layout(
+                                // Same width as the input fields: both
+                                // dropdowns end on the field column.
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_width, ui.available_height()),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         egui::ComboBox::from_id_salt("target-distro")
                                             .selected_text(selected)
-                                            .width(control_area)
+                                            .width(field_width)
+                                            .wrap_mode(egui::TextWrapMode::Truncate)
                                             .show_ui(ui, |ui| {
                                                 ui.selectable_value(
                                                     &mut self.target_distro,
@@ -2208,12 +2231,14 @@ impl eframe::App for Git2PkgApp {
                                 } else {
                                     self.target_image.clone()
                                 };
-                                ui.with_layout(
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_width, ui.available_height()),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         egui::ComboBox::from_id_salt("target-release")
                                             .selected_text(selected)
-                                            .width(control_area)
+                                            .width(field_width)
+                                            .wrap_mode(egui::TextWrapMode::Truncate)
                                             .show_ui(ui, |ui| {
                                                 ui.selectable_value(
                                                     &mut self.target_image,
@@ -2290,7 +2315,8 @@ impl eframe::App for Git2PkgApp {
                             form_row(ui, label_area, control_area, texts.output_folder(), |ui| {
                                 let folder_response = ui.add(
                                     egui::TextEdit::singleline(&mut self.output_dir_text)
-                                        .desired_width(field_width),
+                                        .margin(text_margin)
+                                        .desired_width(field_width - text_padding),
                                 );
                                 if folder_response.middle_clicked() {
                                     if let Some(clipboard) = self.clipboard.as_mut() {
@@ -2304,12 +2330,13 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     }
                                 }
-                                ui.add_space(row_gap);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(action_area, ui.available_height()),
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui.button(texts.browse()).clicked() {
+                                        let button = egui::Button::new(texts.browse())
+                                            .min_size(egui::vec2(action_area, 0.0));
+                                        if ui.add(button).clicked() {
                                             if let Some(folder) =
                                                 rfd::FileDialog::new().pick_folder()
                                             {
