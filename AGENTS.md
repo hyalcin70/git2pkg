@@ -166,7 +166,9 @@ the repository structure or the workflow changes.
   silently replace the version the project built. The generic package search
   ignores `golang-`, `librust-`, `libghc-`, `elpa-`, `r-bioc-` and `node-`
   packages for C/C++ dependencies; the curated mapping table carries the common
-  module names (`Freetype`, `Git`, `GTK3`, `LIBSECRET`, ...).
+  module names (`Freetype`, `Git`, `GTK3`, `LIBSECRET`, ...). Every curated
+  module names all four supported families (arch, debian, fedora, suse) - a test
+  enforces this, so no target silently falls back to a guessed package name.
 - **Python runtime dependencies:** `[project].dependencies` in `pyproject.toml`
   is mapped to distribution packages through `assets/python_packages.json`
   (family overrides) and a naming convention (`python-<name>` on Arch,

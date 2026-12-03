@@ -884,7 +884,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 15;
+pub const RECIPE_SCHEMA_VERSION: u32 = 16;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -5295,6 +5295,29 @@ mod tests {
             packages_from_file_database(owned, "vdb_print"),
             vec!["openvdb".to_string()]
         );
+    }
+
+    #[test]
+    fn every_curated_module_covers_all_supported_families() {
+        let defaults: HashMap<String, String> = serde_json::from_str(DEFAULT_MAPPINGS).unwrap();
+        let mut modules: HashMap<String, Vec<String>> = HashMap::new();
+        for key in defaults.keys() {
+            let Some((family, module)) = key.split_once(':') else {
+                continue;
+            };
+            modules
+                .entry(module.to_string())
+                .or_default()
+                .push(family.to_string());
+        }
+        for (module, families) in modules {
+            for family in ["arch", "debian", "fedora", "suse"] {
+                assert!(
+                    families.iter().any(|known| known == family),
+                    "curated mapping for '{module}' lacks the {family} family"
+                );
+            }
+        }
     }
 
     #[test]
