@@ -1,3 +1,15 @@
+git2pkg (0.2.0~beta.8) unstable; urgency=medium
+
+  * Heal unknown build errors from declarative rules instead of Rust code.
+  * Trial-and-verify the built-in hypotheses in the throwaway container.
+  * Store a successful hypothesis as an abstracted, verified rule.
+  * End the GUI retry chain and skip strategies that cannot run.
+  * Refresh a stale package database before the pre-install step.
+  * Learn only the package that owns the verified artifact.
+  * Rebuild the objects when compiler flags change.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Thu, 03 Dec 2026 09:30:00 +0100
+
 git2pkg (0.2.0~beta.7) unstable; urgency=medium
 
   * Reuse verified extra packages across a manual strategy retry.

@@ -703,9 +703,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.7`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.8`)
 
-Current release: `v0.2.0-beta.7`.
+Current release: `v0.2.0-beta.8`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -753,6 +753,14 @@ Current release: `v0.2.0-beta.7`.
   run reports its packages with a target key, the GUI keeps them with the
   selection (repository URL, target family, release) and hands them back as a
   pre-install list for the next attempt; a change of URL or target drops them.
+- **`v0.2.0-beta.8`:** self-healing from data. Declarative rules
+  (`assets/healing_rules.json` plus verified ones in `learned_mappings.json`)
+  replace hardcoded repairs: unknown compiler, linker, configure and CMake errors
+  are tried as hypotheses in the container, and a successful one is abstracted
+  (no paths, numbers or symbols) and stored for other projects. A retry never
+  repeats a failed strategy, strategies without their precondition are skipped,
+  the pre-install step refreshes a stale package database, only the owner of an
+  artifact is learned, and changed flags rebuild the old objects.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
