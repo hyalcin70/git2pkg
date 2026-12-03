@@ -838,6 +838,110 @@ pub struct DependencyLearning {
     pub last_seen: u64,
 }
 
+/// Declarative healing rules: the built-in hypotheses and what earlier runs
+/// proved. A rule matches a regex on the build output and carries one generic
+/// action.
+const HEALING_RULES: &str = include_str!("../../assets/healing_rules.json");
+const MAX_HEALING_RULES: usize = 128;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HealingAction {
+    EnvAppend { name: String, value: String },
+    CmakeFlag { flag: String },
+    PreConfigureCmd { command: String },
+    JobsLimit { jobs: u8 },
+}
+
+impl Default for HealingAction {
+    fn default() -> Self {
+        Self::EnvAppend {
+            name: String::new(),
+            value: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct HealingRule {
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub build_systems: Vec<String>,
+    #[serde(default)]
+    pub action: HealingAction,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub last_seen: u64,
+}
+
+impl HealingRule {
+    fn applicable(&self, build_system: &str, output: &str) -> bool {
+        if self.pattern.is_empty() {
+            return false;
+        }
+        if !self.build_systems.is_empty()
+            && !self
+                .build_systems
+                .iter()
+                .any(|system| system.eq_ignore_ascii_case(build_system))
+        {
+            return false;
+        }
+        Regex::new(&self.pattern)
+            .map(|re| re.is_match(output))
+            .unwrap_or(false)
+    }
+
+    /// Identity of the rule inside one run.
+    pub fn key(&self) -> String {
+        format!("{:?}|{:?}", self.pattern, self.action)
+    }
+}
+
+fn base_healing_rules() -> &'static Vec<HealingRule> {
+    static RULES: std::sync::OnceLock<Vec<HealingRule>> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| serde_json::from_str(HEALING_RULES).unwrap_or_default())
+}
+
+/// Pattern for a failed run: the first `error:` line with paths, numbers and
+/// quoted names replaced by placeholders. A project identifier is never stored.
+pub fn abstract_error_pattern(output: &str) -> Option<String> {
+    let line = output
+        .lines()
+        .find(|line| line.to_ascii_lowercase().contains("error:"))?;
+    let line: String = line.trim().chars().take(200).collect();
+    let start = line.to_ascii_lowercase().find("error:").unwrap_or(0);
+    Some(abstract_error_line(&line[start..]))
+}
+
+fn abstract_error_line(line: &str) -> String {
+    let mut text = line.trim().to_string();
+    for (pattern, placeholder) in [
+        (r"'[^']*'", "\u{1}"),
+        ("`[^`]*['`]", "\u{1}"),
+        ("\u{2018}[^\u{2019}]*\u{2019}", "\u{4}"),
+    ] {
+        if let Ok(re) = Regex::new(pattern) {
+            text = re.replace_all(&text, placeholder).into_owned();
+        }
+    }
+    if let Ok(re) = Regex::new(
+        r"[A-Za-z0-9_./+-]+\.(c|cc|cpp|cxx|h|hpp|hh|m|mm|rs|go|py|in)(:[0-9]+(:[0-9]+)?)?",
+    ) {
+        text = re.replace_all(&text, "\u{2}").into_owned();
+    }
+    if let Ok(re) = Regex::new(r"[0-9]+") {
+        text = re.replace_all(&text, "\u{3}").into_owned();
+    }
+    regex::escape(&text)
+        .replace('\u{1}', "'[^']+'")
+        .replace('\u{4}', "\u{2018}[^\u{2019}]+\u{2019}")
+        .replace('\u{2}', "[A-Za-z0-9_./+-]+")
+        .replace('\u{3}', "[0-9]+")
+}
+
 /// One verified flag that healed an error pattern. The pattern is a normalized
 /// fragment of the build output, the flag is a cmake `-D` switch or an
 /// environment override such as `CFLAGS=-std=gnu17`.
@@ -879,6 +983,8 @@ struct LearnedFile {
     build_fixes: HashMap<String, String>,
     #[serde(default)]
     structure: HashMap<String, StructureLearning>,
+    #[serde(default)]
+    healing_rules: Vec<HealingRule>,
     #[serde(default)]
     repo_profiles: HashMap<String, Vec<String>>,
     #[serde(default)]
@@ -954,6 +1060,7 @@ pub struct MappingStore {
     negative_cache: Vec<String>,
     build_fixes: HashMap<String, String>,
     structure: HashMap<String, StructureLearning>,
+    healing_rules: Vec<HealingRule>,
     repo_profiles: HashMap<String, Vec<String>>,
     build_recipes: HashMap<String, BuildRecipe>,
     last_used: HashMap<String, u64>,
@@ -1022,6 +1129,10 @@ impl MappingStore {
         };
 
         // New file with sections; old flat files are taken over.
+        let healing_rules: Vec<HealingRule> = value
+            .get("healing_rules")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
         let (
             learned,
             deps,
@@ -1038,6 +1149,7 @@ impl MappingStore {
             || value.get("build_recipes").is_some()
             || value.get("deps").is_some()
             || value.get("structure").is_some()
+            || value.get("healing_rules").is_some()
             || value.get("last_used").is_some()
         {
             let packages = value
@@ -1110,6 +1222,7 @@ impl MappingStore {
             negative_cache,
             build_fixes,
             structure,
+            healing_rules,
             repo_profiles,
             build_recipes,
             last_used,
@@ -1204,6 +1317,7 @@ impl MappingStore {
             negative_cache: self.negative_cache.clone(),
             build_fixes: self.build_fixes.clone(),
             structure: self.structure.clone(),
+            healing_rules: self.healing_rules.clone(),
             repo_profiles: self.repo_profiles.clone(),
             build_recipes: self.build_recipes.clone(),
             last_used: self.last_used.clone(),
@@ -1257,6 +1371,15 @@ impl MappingStore {
         }
         for (key, value) in disk.build_fixes {
             self.build_fixes.entry(key).or_insert(value);
+        }
+        for rule in disk.healing_rules {
+            if !self
+                .healing_rules
+                .iter()
+                .any(|known| known.pattern == rule.pattern && known.action == rule.action)
+            {
+                self.healing_rules.push(rule);
+            }
         }
         for (key, incoming) in disk.structure {
             let entry = self.structure.entry(key.clone()).or_default();
@@ -1676,6 +1799,54 @@ impl MappingStore {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Rule for this build system and output: verified rules first, then the
+    /// built-in hypotheses in file order.
+    pub fn healing_rule_for(&self, build_system: &str, output: &str) -> Option<HealingRule> {
+        self.healing_rules
+            .iter()
+            .rev()
+            .find(|rule| rule.verified && rule.applicable(build_system, output))
+            .cloned()
+            .or_else(|| {
+                base_healing_rules()
+                    .iter()
+                    .find(|rule| rule.applicable(build_system, output))
+                    .cloned()
+            })
+    }
+
+    /// Remembers a hypothesis that carried the build past its error.
+    pub fn learn_healing_rule(
+        &mut self,
+        pattern: &str,
+        action: &HealingAction,
+        build_systems: &[String],
+    ) -> bool {
+        let pattern = pattern.trim();
+        if pattern.is_empty() || pattern.len() > 400 {
+            return false;
+        }
+        if self
+            .healing_rules
+            .iter()
+            .any(|rule| rule.pattern == pattern && &rule.action == action)
+        {
+            return false;
+        }
+        self.healing_rules.push(HealingRule {
+            pattern: pattern.to_string(),
+            build_systems: build_systems.to_vec(),
+            action: action.clone(),
+            verified: true,
+            last_seen: now_secs(),
+        });
+        if self.healing_rules.len() > MAX_HEALING_RULES {
+            self.healing_rules.remove(0);
+        }
+        self.save();
+        true
     }
 
     /// Verified flags whose error pattern occurs in the build output.
@@ -2433,30 +2604,6 @@ pub fn missing_include_vars(output: &str) -> Vec<(String, String)> {
     found
 }
 
-/// One generic override for legacy C that newer GCC versions reject.
-///
-/// GCC 14 promoted implicit function declarations and pointer conversions to
-/// errors, and GCC 15 defaults to C23, where `void f()` no longer accepts
-/// arguments. GCC 10 also stopped merging tentative definitions (`-fno-common`).
-/// A C17 build with common symbols and relaxed diagnostics heals the class.
-pub const LEGACY_C_FLAGS: &str = "CFLAGS=-std=gnu17 -fcommon -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion";
-
-/// Does the output show legacy C rejected by newer compiler defaults?
-pub fn is_legacy_c_compiler_error(output: &str) -> bool {
-    let lower = output.to_ascii_lowercase();
-    let marker = [
-        "implicit declaration of function",
-        "incompatible pointer type",
-        "too many arguments to function",
-        "conflicting types for",
-        "makes integer from pointer",
-        "makes pointer from integer",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle));
-    marker && lower.contains("error:")
-}
-
 pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
     let lower = output.to_ascii_lowercase();
     let mut fixes = Vec::new();
@@ -2474,14 +2621,6 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
             key: "cstdint".to_string(),
             description: "Missing standard header <cstdint>".to_string(),
             value: "-include cstdint".to_string(),
-        });
-    }
-
-    if is_legacy_c_compiler_error(output) {
-        fixes.push(BuildFix {
-            key: "legacy_c".to_string(),
-            description: "Legacy C code rejected by newer compiler defaults".to_string(),
-            value: LEGACY_C_FLAGS.to_string(),
         });
     }
 
@@ -3250,6 +3389,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_builtin_healing_rules_load() {
+        let rules = base_healing_rules();
+        assert!(rules.len() >= 5);
+        for rule in rules {
+            assert!(!rule.pattern.is_empty());
+            assert!(Regex::new(&rule.pattern).is_ok(), "{}", rule.pattern);
+            assert!(!rule.verified, "a hypothesis starts unverified");
+        }
+    }
+
+    #[test]
+    fn error_patterns_drop_names_and_paths() {
+        let output = "ui.c:1180:6: error: conflicting types for \u{2018}ui_formula_entry_state\u{2019}; have \u{2018}void(gboolean)\u{2019}";
+        let pattern = abstract_error_pattern(output).expect("pattern");
+        assert!(pattern.contains("error:"), "{pattern}");
+        assert!(!pattern.contains("ui_formula_entry_state"), "{pattern}");
+        assert!(!pattern.contains("ui.c"), "{pattern}");
+        // A number that remains in the message becomes a placeholder too.
+        let numbered = abstract_error_pattern(
+            "x.c:1:2: error: too many arguments to function 'f'; expected 0, have 3",
+        )
+        .expect("pattern");
+        assert!(numbered.contains("[0-9]+"), "{numbered}");
+        let re = Regex::new(&pattern).expect("regex");
+        assert!(re.is_match(output));
+        // Another file, line and symbol: the abstracted pattern still fits.
+        assert!(re.is_match(
+            "other.cc:9:3: error: conflicting types for \u{2018}other_symbol\u{2019}; have \u{2018}int(char)\u{2019}"
+        ));
+    }
+
+    #[test]
+    fn a_hypothesis_becomes_a_verified_rule_for_other_projects() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-healing-rule-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        let mut store = MappingStore::from_path(path.clone());
+
+        // Project A fails with the built-in legacy C class: only a hypothesis.
+        let first = "proj_a.c:12:4: error: implicit declaration of function 'helper_a'";
+        let rule = store
+            .healing_rule_for("autotools", first)
+            .expect("base rule");
+        assert!(!rule.verified);
+        let pattern = abstract_error_pattern(first).expect("pattern");
+        assert!(store.learn_healing_rule(&pattern, &rule.action, &rule.build_systems));
+
+        // Project B with other names enters through the verified rule.
+        let second = "other_b.cpp:99:1: error: implicit declaration of function 'helper_b'";
+        let learned = store
+            .healing_rule_for("autotools", second)
+            .expect("learned");
+        assert!(learned.verified);
+        assert_eq!(learned.action, rule.action);
+
+        // A rule for another build system is not offered.
+        assert!(store
+            .healing_rule_for("cmake", "configure: error: cannot find install-sh")
+            .is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn packages_and_flags_combine_for_the_same_structure() {
         let dir =
             std::env::temp_dir().join(format!("git2pkg-structure-combine-{}", std::process::id()));
@@ -3955,26 +4158,6 @@ but this file does not exist"
             deps.contains(&MissingDep::PkgConfig("webkit2gtk-4.0".to_string())),
             "{deps:?}"
         );
-    }
-
-    #[test]
-    fn legacy_c_errors_are_detected() {
-        let implicit = "ui.c:436:17: error: implicit declaration of function 'set_data'";
-        assert!(is_legacy_c_compiler_error(implicit));
-        let pointer = "ui.c:177:38: error: initialization of 'void (*)(void)' from incompatible pointer type 'void (*)(GtkWidget *)'";
-        assert!(is_legacy_c_compiler_error(pointer));
-        let arguments =
-            "ui.c:436:17: error: too many arguments to function 'set_data'; expected 0, have 1";
-        assert!(is_legacy_c_compiler_error(arguments));
-        // A plain failure is not this class.
-        assert!(!is_legacy_c_compiler_error("error: cannot find -lfoo"));
-        assert!(!is_legacy_c_compiler_error(
-            "note: implicit declaration of function 'f'"
-        ));
-        let fixes = detect_build_fixes(implicit);
-        assert!(fixes
-            .iter()
-            .any(|fix| fix.key == "legacy_c" && fix.value == LEGACY_C_FLAGS));
     }
 
     #[test]

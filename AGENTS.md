@@ -59,6 +59,14 @@ the repository structure or the workflow changes.
   them with an empty store. All sections are bounded by deterministic LRU eviction
   (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
   `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
+- Declarative healing: repair rules are data, not Rust code. The built-in
+  hypotheses live in `assets/healing_rules.json`; a run that fails on an unknown
+  compiler/linker/configure/CMake error tries them one by one in the throwaway
+  container (dropping the old objects when flags change). When a hypothesis
+  carries the build past its error, the first `error:` line is abstracted - file
+  paths, numbers and quoted names become regex placeholders - and stored as a
+  verified rule in `learned_mappings.json`. The next project applies it on the
+  first failure, and old files without the section still load.
 - Structure learning: `learned_mappings.json` also keeps verified healing
   blocks per technical signature (`family|build system|traits|pkg-config
   modules`, for example `arch|cmake|deps_dir+submodules|gtk+-3.0`). A block holds
@@ -486,6 +494,7 @@ for them.
   official OpenCode mark and the DeepSeek wordmark)
 - `assets/default_mappings.json`
 - `assets/python_packages.json` — Python distribution → distro package overrides, optional/heavy names and extras; generic library metadata
+- `assets/healing_rules.json` — declarative healing hypotheses (regex `pattern`, optional `build_systems`, one generic `action`: env append, cmake flag, pre-configure command, job limit); generic, no project names
 - `assets/stub_libraries.json` — build-only stub candidates per family
   (`family:linker_name` → archive name); generic library metadata.
 - `assets/NotoSans-Regular.ttf`

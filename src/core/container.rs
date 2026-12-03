@@ -464,6 +464,61 @@ fn retry_state_changed(before: &RetryState, after: &RetryState) -> bool {
     before != after
 }
 
+/// Apply one declarative healing action. Returns true when it changed the build.
+fn apply_healing_rule(
+    config: &mut BuildConfig,
+    container: &BuildContainer,
+    cmake_flags: &mut Vec<String>,
+    rule: &crate::core::resolver::HealingRule,
+    tx: &Sender<BuildEvent>,
+) -> bool {
+    use crate::core::resolver::HealingAction;
+    match &rule.action {
+        HealingAction::EnvAppend { name, value } => {
+            let entry = format!("{name}={value}");
+            if name.is_empty() || value.is_empty() || config.extra_env.contains(&entry) {
+                return false;
+            }
+            config.extra_env.push(entry);
+            true
+        }
+        HealingAction::CmakeFlag { flag } => {
+            if flag.is_empty() || cmake_flags.contains(flag) {
+                return false;
+            }
+            cmake_flags.push(flag.clone());
+            true
+        }
+        HealingAction::PreConfigureCmd { command } => {
+            if command.is_empty() {
+                return false;
+            }
+            // The command rewrites generated files in the source tree; the next
+            // attempt then configures with the fresh setup.
+            let _ = container.exec(&format!("cd /work/src && {command}"), tx);
+            true
+        }
+        HealingAction::JobsLimit { jobs } => {
+            let jobs = (*jobs).max(1);
+            if config.jobs == Some(jobs) {
+                return false;
+            }
+            config.jobs = Some(jobs);
+            true
+        }
+    }
+}
+
+fn healing_action_label(action: &crate::core::resolver::HealingAction) -> String {
+    use crate::core::resolver::HealingAction;
+    match action {
+        HealingAction::EnvAppend { name, value } => format!("{name}={value}"),
+        HealingAction::CmakeFlag { flag } => flag.clone(),
+        HealingAction::PreConfigureCmd { command } => command.clone(),
+        HealingAction::JobsLimit { jobs } => format!("-j{jobs}"),
+    }
+}
+
 /// `NAME=VALUE` becomes an export that keeps an existing value working.
 ///
 /// Only plain values are accepted: the learning file is user-editable and must
@@ -3554,6 +3609,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut verified_packages: Vec<String> = Vec::new();
     // Learned flags that were applied in this run, with their error pattern.
     let mut applied_structure_flags: Vec<(String, String)> = Vec::new();
+    // Declarative healing rules already tried in this run, and the unverified
+    // hypothesis whose success would make it a learned rule.
+    let mut applied_healing: Vec<String> = Vec::new();
+    let mut pending_healing: Option<(String, crate::core::resolver::HealingAction, Vec<String>)> =
+        None;
     let mut pending_flag_fixes: Vec<(String, String)> = Vec::new();
     let mut extra_packages = carry_over_packages(
         learned_packages,
@@ -4029,6 +4089,17 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             {
                 mappings.learn_structure_flag(&signature_key, pattern, flag);
             }
+            // A hypothesis that carried the build past its error becomes a
+            // verified rule for every later project with the same error class.
+            if let Some((pattern, action, systems)) = pending_healing.take() {
+                if mappings.learn_healing_rule(&pattern, &action, &systems) {
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[learn] verified healing rule saved: {} -> {}",
+                        pattern,
+                        healing_action_label(&action)
+                    )));
+                }
+            }
             if config.cancel_flag.load(Ordering::Relaxed) {
                 return Err(abort_running_build(&container, config, tx));
             }
@@ -4266,28 +4337,34 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 continue 'attempt;
             }
         }
-        // Legacy C code meets the defaults of a newer compiler: one override
-        // with a C17 standard and relaxed diagnostics heals the whole class.
-        if heal_round < allowed_rounds
-            && crate::core::resolver::is_legacy_c_compiler_error(&last_output)
-            && !config
-                .extra_env
-                .iter()
-                .any(|entry| entry == crate::core::resolver::LEGACY_C_FLAGS)
-        {
-            config
-                .extra_env
-                .push(crate::core::resolver::LEGACY_C_FLAGS.to_string());
-            pending_flag_fixes.push((
-                "legacy_c".to_string(),
-                crate::core::resolver::LEGACY_C_FLAGS.to_string(),
-            ));
-            let _ = tx.send(BuildEvent::Log(
-                "[heal] legacy C code meets newer compiler defaults - retrying with a C17 override"
-                    .to_string(),
-            ));
-            heal_round += 1;
-            continue 'attempt;
+        // Declarative healing: a rule learned from an earlier run first, then
+        // the built-in hypotheses from the asset. Every action is tried once.
+        if heal_round < allowed_rounds {
+            if let Some(rule) = mappings.healing_rule_for(system.label(), &last_output) {
+                let key = rule.key();
+                if !applied_healing.contains(&key)
+                    && apply_healing_rule(config, &container, &mut cmake_flags, &rule, tx)
+                {
+                    applied_healing.push(key);
+                    if !rule.verified {
+                        pending_healing = crate::core::resolver::abstract_error_pattern(
+                            &last_output,
+                        )
+                        .map(|pattern| (pattern, rule.action.clone(), rule.build_systems.clone()));
+                    }
+                    let _ = tx.send(BuildEvent::Log(format!(
+                        "[heal] applying a {} healing rule for this error: {}",
+                        if rule.verified {
+                            "verified"
+                        } else {
+                            "candidate"
+                        },
+                        healing_action_label(&rule.action)
+                    )));
+                    heal_round += 1;
+                    continue 'attempt;
+                }
+            }
         }
         for fix in detect_build_fixes(&last_output) {
             if let Some(flag) = flag_from_fix(&fix) {
