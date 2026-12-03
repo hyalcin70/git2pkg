@@ -136,6 +136,10 @@ simple interface graphique.
   en saisissant un chemin.
 - Actions de résultat : ouvrir le dossier de sortie, enregistrer la recette de
   compilation et voir la commande d'installation exacte avant toute exécution.
+  L'installation depuis l'interface actualise d'abord l'index des paquets
+  (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) pour que
+  des miroirs obsolètes ne bloquent pas le téléchargement des dépendances ; une
+  erreur de miroir restante est signalée avec une indication.
 - Mode headless optionnel : `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   L'interface compile toujours la branche par défaut du dépôt ; `--ref` n'est disponible que dans la CLI headless.
   `--release` supprime le suffixe d'instantané Git de la version du paquet (`2.2.4.g14e6df0` devient `2.2.4`) ; un marqueur de développement final comme `devel` est également retiré (`2.1.5devel` devient `2.1.5`). L'interface propose le même réglage via la case « Version du paquet sans hash Git ».

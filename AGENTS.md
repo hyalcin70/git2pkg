@@ -755,9 +755,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.11`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.12`)
 
-Current release: `v0.2.0-beta.11`.
+Current release: `v0.2.0-beta.12`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -844,6 +844,17 @@ Current release: `v0.2.0-beta.11`.
   for that even with a prebuilt builder image) and copies its `dist`/`build`
   output into `<package>/static/frontend/` or
   `usr/share/<package>/frontend/`.
+- **`v0.2.0-beta.12`:** install and recipe safety. The GUI "Install now" action
+  refreshes the package index before the install (`pacman -Sy`, `apt-get
+  update`, `dnf --refresh`, `zypper refresh`), logs a failed refresh but keeps
+  going, and turns a remaining mirror/404 failure into a readable hint in all
+  five languages. Build recipes carry `recipe_schema_version`
+  (`RECIPE_SCHEMA_VERSION`): a recipe from an older or missing version is
+  ignored, logged as `[learn] refreshing outdated recipe for '<key>'` and
+  rewritten by the next successful build, so an update never needs a manual
+  reset. Python dependencies drop a doubled distribution prefix, are checked
+  against the configured repositories before the metadata is written, and a
+  Django-style app gets the built frontend in its own `static/frontend/`.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable

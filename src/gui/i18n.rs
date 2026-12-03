@@ -1160,6 +1160,18 @@ impl Texts {
             "Installation réussie.",
         )
     }
+    /// Shown when a failed install names a download or mirror problem, even
+    /// after the index was refreshed.
+    pub fn install_mirror_error(&self) -> &'static str {
+        self.get(
+            "The package index could not be fetched completely - a mirror may be stale or unreachable. Refresh the mirror list and try again.",
+            "Der Paketindex konnte nicht vollständig geladen werden - ein Mirror ist eventuell veraltet oder nicht erreichbar. Mirror-Liste aktualisieren und erneut versuchen.",
+            "Paket dizini tamamen alınamadı - bir yansı güncel olmayabilir veya erişilemiyor. Yansı listesini yenileyip tekrar deneyin.",
+            "No se pudo obtener el índice de paquetes por completo: un espejo puede estar desactualizado o inaccesible. Actualiza la lista de espejos e inténtalo de nuevo.",
+            "L'index des paquets n'a pas pu être récupéré complètement : un miroir est peut-être obsolète ou inaccessible. Actualisez la liste des miroirs et réessayez.",
+        )
+    }
+
     pub fn install_failed(&self) -> &'static str {
         self.get(
             "Installation failed:",

@@ -126,7 +126,11 @@ per GUI nutzbar.
   `~/Downloads/git2pkg`. Die GUI bietet einen nativen Ordnerdialog (`rfd`)
   oder die direkte Eingabe eines Pfads.
 - Ergebnis-Aktionen: Ausgabeordner öffnen, Build-Rezept speichern und den
-  exakten Installationsbefehl anzeigen, bevor etwas ausgeführt wird.
+  exakten Installationsbefehl anzeigen, bevor etwas ausgeführt wird. Die
+  Installation aus der GUI aktualisiert zuerst den Paketindex (`pacman -Sy`,
+  `apt-get update`, `dnf --refresh`, `zypper refresh`), damit veraltete Mirrors
+  den Abhängigkeits-Download nicht blockieren; ein verbleibender Mirror-Fehler
+  wird mit Hinweis gemeldet.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   Die GUI baut immer den Standardbranch des Repositories; `--ref` gibt es nur im Headless-CLI.
   `--release` entfernt den Git-Snapshot-Zusatz aus der Paketversion (`2.2.4.g14e6df0` wird zu `2.2.4`); ein abschließender Entwicklungs-Marker wie `devel` fällt ebenfalls weg (`2.1.5devel` wird zu `2.1.5`). Die GUI bietet denselben Schalter als Checkbox „Paketversion ohne Git-Hash“.

@@ -128,7 +128,11 @@ utilizable desde una interfaz gráfica sencilla.
 - **Carpeta de salida**: los resultados van a `~/Downloads/git2pkg` por defecto.
   Cámbiela en la GUI con el selector nativo (`rfd`) o escribiendo una ruta.
 - Acciones de resultado: abrir la carpeta de salida, guardar la receta de
-  compilación y ver el comando exacto de instalación antes de ejecutarlo.
+  compilación y ver el comando exacto de instalación antes de ejecutarlo. La
+  instalación desde la interfaz actualiza primero el índice de paquetes
+  (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) para que
+  los espejos obsoletos no bloqueen la descarga de dependencias; un error de
+  espejo restante se informa con una pista.
 - Modo headless opcional: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   La interfaz compila siempre la rama predeterminada del repositorio; `--ref` solo está disponible en la CLI headless.
   `--release` elimina el sufijo de instantánea de Git de la versión del paquete (`2.2.4.g14e6df0` pasa a `2.2.4`); también se quita un marcador de desarrollo final como `devel` (`2.1.5devel` pasa a `2.1.5`). La interfaz ofrece el mismo ajuste como casilla «Versión del paquete sin hash de Git».

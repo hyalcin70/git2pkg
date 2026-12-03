@@ -1,3 +1,13 @@
+git2pkg (0.2.0~beta.12) unstable; urgency=medium
+
+  * Refresh the package index before a GUI install on all four families.
+  * Report a remaining mirror or 404 failure with a readable hint.
+  * Version build recipes and refresh outdated ones automatically.
+  * Normalize Python distribution prefixes and verify them in the repositories.
+  * Stage frontend assets for Django-style packages without static/.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Thu, 03 Dec 2026 13:30:00 +0100
+
 git2pkg (0.2.0~beta.11) unstable; urgency=medium
 
   * Add a multi-track repository profile with a primary and side tracks.

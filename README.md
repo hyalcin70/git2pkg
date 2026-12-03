@@ -120,7 +120,10 @@ simple GUI.
 - **Output folder**: finished artifacts land in `~/Downloads/git2pkg` by default.
   Change it in the GUI with the native folder picker (`rfd`) or type a path.
 - Result actions: open the output folder, save the build recipe, and see the
-  exact install command before anything is executed.
+  exact install command before anything is executed. Installing from the GUI
+  refreshes the package index first (`pacman -Sy`, `apt-get update`,
+  `dnf --refresh`, `zypper refresh`), so stale mirrors do not break the
+  dependency download; a remaining mirror error is reported with a hint.
 - Optional headless mode: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   The GUI always builds the repository's default branch; `--ref` is available in the headless CLI only.
   `--release` drops the Git snapshot suffix from the package version (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the same switch as the checkbox "Package version without Git hash".

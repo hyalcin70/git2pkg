@@ -1089,44 +1089,10 @@ impl Default for Git2PkgApp {
 
 impl Git2PkgApp {
     /// Distribution-specific install command behind `pkexec`.
-    fn install_args(&self, path: &Path) -> Vec<String> {
-        let package = path.to_string_lossy().into_owned();
-        let name = path
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let mut args = vec!["pkexec".to_string()];
-        if name.ends_with(".pkg.tar.zst") {
-            args.extend([
-                "pacman".to_string(),
-                "-U".to_string(),
-                "--noconfirm".to_string(),
-                package,
-            ]);
-        } else if name.ends_with(".deb") {
-            args.extend([
-                "apt-get".to_string(),
-                "install".to_string(),
-                "-y".to_string(),
-                package,
-            ]);
-        } else if self.distro.family == DistroFamily::Suse {
-            args.extend([
-                "zypper".to_string(),
-                "--non-interactive".to_string(),
-                "install".to_string(),
-                "--allow-unsigned-rpm".to_string(),
-                package,
-            ]);
-        } else {
-            args.extend([
-                "dnf".to_string(),
-                "install".to_string(),
-                "-y".to_string(),
-                package,
-            ]);
-        }
-        args
+    /// Commands that install a built package, in order: the package index is
+    /// refreshed first so stale mirror metadata cannot break the install.
+    fn install_args(&self, path: &Path) -> Vec<Vec<String>> {
+        install_commands(&self.distro.family, path)
     }
 
     /// Runs the installation and writes the result to the live log.
@@ -1135,38 +1101,138 @@ impl Git2PkgApp {
         let running = texts.install_running().to_string();
         let ok = texts.install_ok().to_string();
         let failed = texts.install_failed().to_string();
-        let args = self.install_args(path);
+        let mirror_hint = texts.install_mirror_error().to_string();
+        let commands = self.install_args(path);
         self.log.push_str(&format!("[install] {}\n", running));
-        match Command::new(&args[0]).args(&args[1..]).output() {
-            Ok(output) => {
-                for line in String::from_utf8_lossy(&output.stdout).lines() {
-                    self.log.push_str(&format!("[out] {}\n", line));
-                }
-                for line in String::from_utf8_lossy(&output.stderr).lines() {
-                    self.log.push_str(&format!("[err] {}\n", line));
-                }
-                if output.status.success() {
-                    self.log.push_str(&format!("[install] {}\n", ok));
-                } else {
+        let last = commands.len().saturating_sub(1);
+        for (index, command) in commands.iter().enumerate() {
+            let mut full = vec!["pkexec".to_string()];
+            full.extend(command.iter().cloned());
+            self.log
+                .push_str(&format!("[install] $ {}\n", full.join(" ")));
+            let output = match Command::new(&full[0]).args(&full[1..]).output() {
+                Ok(output) => output,
+                Err(error) => {
                     self.log.push_str(&format!(
                         "[install] {} {} {}\n",
                         failed,
-                        output.status,
+                        error,
                         path.display()
                     ));
+                    self.install_dialog = None;
+                    return;
                 }
+            };
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            for line in stdout.lines() {
+                self.log.push_str(&format!("[out] {}\n", line));
             }
-            Err(error) => {
+            for line in stderr.lines() {
+                self.log.push_str(&format!("[err] {}\n", line));
+            }
+            if !output.status.success() {
+                if index < last {
+                    // A failed index refresh must not block installing a local
+                    // package; the install below still gets its chance.
+                    self.log.push_str(&format!(
+                        "[install] index refresh failed ({}) - continuing\n",
+                        output.status
+                    ));
+                    continue;
+                }
                 self.log.push_str(&format!(
                     "[install] {} {} {}\n",
                     failed,
-                    error,
+                    output.status,
                     path.display()
                 ));
+                if looks_like_mirror_error(&format!("{stdout}\n{stderr}")) {
+                    self.log.push_str(&format!("[install] {}\n", mirror_hint));
+                    self.error = Some(mirror_hint.clone());
+                }
+                self.install_dialog = None;
+                return;
             }
+            self.log.push_str(&format!("[install] {}\n", ok));
         }
         self.install_dialog = None;
     }
+}
+
+/// Commands that install a built package, in order. The package index is
+/// refreshed first: a stale mirror cache otherwise turns the dependency
+/// downloads of the install into 404 responses.
+fn install_commands(family: &DistroFamily, path: &Path) -> Vec<Vec<String>> {
+    let package = path.to_string_lossy().into_owned();
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.ends_with(".pkg.tar.zst") {
+        return vec![
+            vec![
+                "pacman".to_string(),
+                "-Sy".to_string(),
+                "--noconfirm".to_string(),
+            ],
+            vec![
+                "pacman".to_string(),
+                "-U".to_string(),
+                "--noconfirm".to_string(),
+                package,
+            ],
+        ];
+    }
+    if name.ends_with(".deb") {
+        return vec![
+            vec!["apt-get".to_string(), "update".to_string()],
+            vec![
+                "apt-get".to_string(),
+                "install".to_string(),
+                "-y".to_string(),
+                package,
+            ],
+        ];
+    }
+    if *family == DistroFamily::Suse {
+        return vec![
+            vec![
+                "zypper".to_string(),
+                "--non-interactive".to_string(),
+                "refresh".to_string(),
+            ],
+            vec![
+                "zypper".to_string(),
+                "--non-interactive".to_string(),
+                "install".to_string(),
+                "--allow-unsigned-rpm".to_string(),
+                package,
+            ],
+        ];
+    }
+    vec![vec![
+        "dnf".to_string(),
+        "install".to_string(),
+        "-y".to_string(),
+        "--refresh".to_string(),
+        package,
+    ]]
+}
+
+/// A failed install whose output names a download or mirror problem.
+fn looks_like_mirror_error(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    [
+        "404",
+        "failed to retrieve",
+        "failed to download",
+        "could not resolve",
+        "cannot download",
+        "mirror",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// One form row with a fixed label column and a control column. Whatever the
@@ -2791,6 +2857,51 @@ mod install_launcher_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_commands_refresh_the_index_first() {
+        let arch = install_commands(&DistroFamily::Arch, Path::new("/tmp/example.pkg.tar.zst"));
+        assert_eq!(arch.len(), 2);
+        assert_eq!(arch[0].join(" "), "pacman -Sy --noconfirm");
+        assert_eq!(
+            arch[1].join(" "),
+            "pacman -U --noconfirm /tmp/example.pkg.tar.zst"
+        );
+
+        let debian = install_commands(&DistroFamily::Debian, Path::new("/tmp/example.deb"));
+        assert_eq!(debian.len(), 2);
+        assert_eq!(debian[0].join(" "), "apt-get update");
+        assert_eq!(debian[1].join(" "), "apt-get install -y /tmp/example.deb");
+
+        let fedora = install_commands(&DistroFamily::Fedora, Path::new("/tmp/example.rpm"));
+        assert_eq!(fedora.len(), 1);
+        assert_eq!(
+            fedora[0].join(" "),
+            "dnf install -y --refresh /tmp/example.rpm"
+        );
+
+        let suse = install_commands(&DistroFamily::Suse, Path::new("/tmp/example.rpm"));
+        assert_eq!(suse.len(), 2);
+        assert_eq!(suse[0].join(" "), "zypper --non-interactive refresh");
+        assert_eq!(
+            suse[1].join(" "),
+            "zypper --non-interactive install --allow-unsigned-rpm /tmp/example.rpm"
+        );
+    }
+
+    #[test]
+    fn a_download_failure_is_recognized_as_mirror_error() {
+        assert!(looks_like_mirror_error(
+            "error: failed retrieving file 'pkg' from mirror.example: 404"
+        ));
+        assert!(looks_like_mirror_error("Err:1 http://x 404 Not Found"));
+        assert!(looks_like_mirror_error(
+            "Could not resolve host: mirror.example"
+        ));
+        assert!(!looks_like_mirror_error(
+            "error: failed to commit transaction (conflicting files)"
+        ));
+    }
 
     #[test]
     fn log_filename_contains_repository_and_attempt() {
