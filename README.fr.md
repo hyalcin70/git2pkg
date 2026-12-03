@@ -156,7 +156,7 @@ simple interface graphique.
   version ou un format d'une session précédente n'est pas restauré. Un
   `cargo build` échoué dont l'erreur nomme `--features …` est retenté une fois
   avec ces indicateurs.
-- Comment git2pkg fonctionne, étape par étape : [`docs/how-it-works.md`](docs/how-it-works.md).
+- Comment git2pkg fonctionne, étape par étape : [`docs/how-it-works.fr.md`](docs/how-it-works.fr.md).
 - Réinitialisez les correspondances apprises avec `git2pkg --reset-learning` (le cache du dépôt Git est conservé).
 - Affichez les correspondances de dépendances apprises avec `git2pkg --explain-learning`.
 - Intègre les fichiers `.desktop`, icônes, pages de manuel et fichiers standardisés `packaging/` du projet (udev, polkit, systemd, sysusers, modprobe) ; les unités systemd dont le chemin `Exec` manque sont ignorées.

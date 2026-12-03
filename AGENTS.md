@@ -10,7 +10,10 @@ the repository structure or the workflow changes.
 
 > User-facing documentation is maintained in five languages: `README.md`
 > (EN), `README.de.md` (DE), `README.tr.md` (TR), `README.es.md` (ES) and
-> `README.fr.md` (FR). This agent guide is intentionally written in English.
+> `README.fr.md` (FR), plus the technical guide `docs/how-it-works.md` (EN),
+> `docs/how-it-works.de.md` (DE), `docs/how-it-works.tr.md` (TR),
+> `docs/how-it-works.es.md` (ES) and `docs/how-it-works.fr.md` (FR). This agent
+> guide is intentionally written in English.
 
 > **Repository.** `git2pkg` is maintained at
 > [`hyalcin70/git2pkg`](https://github.com/hyalcin70/git2pkg); `origin` is the
@@ -608,8 +611,9 @@ for them.
 ### User documentation
 
 - `README.md`, `README.de.md`, `README.tr.md`, `README.es.md`, `README.fr.md`
-- `docs/how-it-works.md` — the step-by-step technical guide; English only, like
-  every file outside the five READMEs (rule 8)
+- `docs/how-it-works.md` — the step-by-step technical guide (EN), plus
+  `docs/how-it-works.{de,tr,es,fr}.md` with the same text. A change to the guide
+  updates all five files (rule 4), like the READMEs
 - `CONTRIBUTING.md`
 - `LICENSE` (GPL-3.0-or-later)
 
@@ -675,9 +679,11 @@ for them.
 8. **English-only repository.** Every file is written in English: code comments,
    doc comments, generated shell snippets, scripts, packaging files, CI
    configuration and release notes. The only exceptions are the five
-   `README*.md` files (their translations) and `src/gui/i18n.rs`, which *is* the
-   five-language UI catalog. Build logs, diagnostics and test function names are
-   English as well. A German string in a log line or a CLI message is a bug.
+   `README*.md` files, the four translated technical guides
+   `docs/how-it-works.{de,tr,es,fr}.md` (the English `docs/how-it-works.md` is
+   the source) and `src/gui/i18n.rs`, which *is* the five-language UI catalog.
+   Build logs, diagnostics and test function names are English as well. A German
+   string in a log line or a CLI message is a bug.
 
 Additional practical rules:
 

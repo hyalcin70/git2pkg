@@ -1,3 +1,5 @@
+Languages: **English** · [German](how-it-works.de.md) · [Turkish](how-it-works.tr.md) · [Spanish](how-it-works.es.md) · [French](how-it-works.fr.md)
+
 # How git2pkg works
 
 `git2pkg` builds a native Linux package (`.pkg.tar.zst`, `.deb`, `.rpm`) or a
