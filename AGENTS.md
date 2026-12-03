@@ -228,6 +228,27 @@ the repository structure or the workflow changes.
   nevertheless inspects a static archive with `GetPrerequisites`/`ldd`, the
   relaxed switches are restored and the build retried - a static-only prefix
   cannot satisfy a shared request.
+- Every run writes its complete log to
+  `~/.cache/git2pkg/logs/build-<millis>-<pid>.log`, from the very first line on.
+  The forwarding thread writes a line before the GUI/CLI receives it, so the
+  file is always at least as complete as the live view. The GUI keeps only a
+  bounded live buffer (8 MiB, whole lines from the front); "Save log", "Copy
+  log" and the automatic save before a retry read the run file. The CLI copies
+  the run file into its workspace log when the workspace is known. The ten
+  newest run logs stay, older ones are removed.
+- Compiled build output is kept in `~/.cache/git2pkg/objects/<key>/` for
+  `(URL, commit, family, image, strategy)`: `src/build`, `src/target`,
+  `src/deps/build`, `cargo-target`, `cargo-home`, `ccache`, `go-cache`,
+  `node_modules`/`.pnpm-store` of the project and of frontend side tracks. A
+  following run restores them before the build, so it continues with existing
+  objects instead of starting at zero; configuration retries still delete only
+  `CMakeCache.txt`. The engine schema is never part of the key. The guard saves
+  before a successful workspace cleanup and on failure/cancel, and keeps the
+  three newest entries within 8 GB.
+- The dependency cache key is built from URL, commit, family, image and the
+  project's effective deps flags (`project_cmake_flags` plus `cmake_compat`,
+  `cstdint_fix`, `skip_deps`). `RECIPE_SCHEMA_VERSION` is not part of it, so an
+  engine update never discards built superbuild dependencies.
 - Cargo feature recovery: when a Cargo build fails and an `error:` line itself
   names a command such as `cargo build --features sqlite` (or
   `--all-features`), the run retries once with exactly those flags and stores
@@ -489,7 +510,10 @@ the repository structure or the workflow changes.
   14 days are removed, and the clone cache is capped at 2 GB / 20 entries (oldest
   first, the newest entry always stays). A used clone gets a fresh
   `.git/git2pkg-used` marker, and one `[cache] auto-cleaned N stale cache
-  entries (X freed)` line reports the result.
+  entries (X freed)` line reports the result. Complete run logs live in
+  `~/.cache/git2pkg/logs/` (ten newest) and compiled objects in
+  `~/.cache/git2pkg/objects/` (three newest, 8 GB, 14 days); both are removed by
+  the "Delete everything" exit option.
   Learned mappings in `~/.config/git2pkg/learned_mappings.json` are never
   touched by cache cleanup; only verified build recipes are reused. Recipes and
   their saved package names are scoped to the target distro family, so an Arch

@@ -18,6 +18,7 @@ use arboard::{LinuxClipboardKind, SetExtLinux};
 use eframe::egui;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,6 +89,8 @@ pub struct Git2PkgApp {
     distro: DistroInfo,
     log: String,
     log_snapshot: String,
+    /// Complete run log on the host, written from the first line on.
+    current_log_file: Option<PathBuf>,
     log_hovered: bool,
     log_at_bottom: bool,
     log_jump_to_end: bool,
@@ -193,6 +196,23 @@ fn save_log_to(dir: &Path, attempt: u32, url: &str, log: &str) -> Result<PathBuf
     fs::write(&path, log.as_bytes())
         .map_err(|error| error.to_string())
         .map(|_| path)
+}
+
+/// Keeps the live view bounded so huge builds stay responsive. Only whole
+/// lines are dropped from the front; the complete run log keeps everything.
+fn trim_live_log_buffer(log: &mut String) {
+    const MAX_LIVE_LOG_BYTES: usize = 8 * 1024 * 1024;
+    while log.len() > MAX_LIVE_LOG_BYTES {
+        match log.find('\n') {
+            Some(index) => {
+                log.drain(..=index);
+            }
+            None => {
+                log.clear();
+                break;
+            }
+        }
+    }
 }
 
 fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
@@ -396,6 +416,7 @@ impl Git2PkgApp {
             distro: detect_distro(),
             log: String::new(),
             log_snapshot: String::new(),
+            current_log_file: None,
             log_hovered: false,
             log_at_bottom: true,
             log_jump_to_end: false,
@@ -656,12 +677,50 @@ impl Git2PkgApp {
             .last_failed_url
             .clone()
             .unwrap_or_else(|| self.url.clone());
-        let result = save_log_to(&dir, self.build_attempt, &url, &self.log);
+        let result = save_log_to(&dir, self.build_attempt, &url, &self.full_log_text());
         if result.is_ok() {
             self.last_log_dir = Some(dir);
             self.persist_settings();
         }
         Some(result)
+    }
+
+    /// Complete log for saving: the run file when it exists, otherwise the
+    /// live view. The file is never truncated, no matter how long the build ran.
+    fn full_log_text(&self) -> String {
+        if let Some(path) = &self.current_log_file {
+            if let Ok(text) = fs::read_to_string(path) {
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+        }
+        self.log.clone()
+    }
+
+    /// Appends a line to the bounded live view only (the core already wrote it
+    /// to the complete run log).
+    fn append_live_log(&mut self, text: &str) {
+        self.log.push_str(text);
+        self.log.push('\n');
+        self.trim_live_log();
+    }
+
+    /// Appends a line to the live view and to the complete run log. Used for
+    /// messages produced by the GUI itself (install output, cache notes).
+    fn note_log(&mut self, text: &str) {
+        self.append_live_log(text);
+        if let Some(path) = self.current_log_file.clone() {
+            if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(file, "{text}");
+            }
+        }
+    }
+
+    /// Keeps the live view bounded so huge builds stay responsive. Only whole
+    /// lines are dropped from the front; the run log keeps everything.
+    fn trim_live_log(&mut self) {
+        trim_live_log_buffer(&mut self.log);
     }
 
     /// Drops the remembered packages and the strategy history as soon as the
@@ -830,12 +889,9 @@ impl Git2PkgApp {
         self.cache_prompt = None;
         self.failed_cache = None;
         self.log.clear();
+        self.current_log_file = None;
         self.step = texts.starting().to_string();
-        self.log.push_str(&format!(
-            "$ git2pkg build {} ({})\n",
-            url,
-            self.target.key()
-        ));
+        self.note_log(&format!("$ git2pkg build {} ({})", url, self.target.key()));
 
         let (tx, rx) = mpsc::channel();
         // Only the same selection may reuse the earlier packages: another URL
@@ -904,7 +960,7 @@ impl Git2PkgApp {
         self.build_cancelled = true;
         self.retry_dialog = false;
         self.install_dialog = None;
-        self.log.push_str("[warn] build cancelled by the user.\n");
+        self.note_log("[warn] build cancelled by the user.");
     }
 
     /// Quit with cache deletion: stop the build thread and container first,
@@ -956,6 +1012,10 @@ impl Git2PkgApp {
                         self.last_workspace = Some(path);
                         changed = true;
                     }
+                    Ok(BuildEvent::LogFile(path)) => {
+                        self.current_log_file = Some(path);
+                        changed = true;
+                    }
                     Ok(BuildEvent::Cancelled) => {
                         self.building = false;
                         self.last_build_failed = true;
@@ -969,6 +1029,7 @@ impl Git2PkgApp {
                     Ok(BuildEvent::Log(text)) => {
                         self.log.push_str(&text);
                         self.log.push('\n');
+                        trim_live_log_buffer(&mut self.log);
                         changed = true;
                     }
                     Ok(BuildEvent::ResolvedPackages { target, packages }) => {
@@ -1033,6 +1094,7 @@ impl Git2PkgApp {
                     Ok(text) => {
                         self.log.push_str(&text);
                         self.log.push('\n');
+                        trim_live_log_buffer(&mut self.log);
                         changed = true;
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
@@ -1049,7 +1111,7 @@ impl Git2PkgApp {
             match rx.try_recv() {
                 Ok(summary) => {
                     if !summary.is_empty() {
-                        self.log.push_str(&format!("{}\n", summary.message()));
+                        self.note_log(&summary.message());
                     }
                     changed = true;
                 }
@@ -1078,7 +1140,7 @@ impl Git2PkgApp {
     }
 
     fn run_confirmed_install(&mut self, command: String) {
-        self.log.push_str(&format!("[install] $ {}\n", command));
+        self.note_log(&format!("[install] $ {}", command));
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(
             move || match Command::new("sh").arg("-c").arg(&command).output() {
@@ -1123,18 +1185,17 @@ impl Git2PkgApp {
         let failed = texts.install_failed().to_string();
         let mirror_hint = texts.install_mirror_error().to_string();
         let commands = self.install_args(path);
-        self.log.push_str(&format!("[install] {}\n", running));
+        self.note_log(&format!("[install] {}", running));
         let last = commands.len().saturating_sub(1);
         for (index, command) in commands.iter().enumerate() {
             let mut full = vec!["pkexec".to_string()];
             full.extend(command.iter().cloned());
-            self.log
-                .push_str(&format!("[install] $ {}\n", full.join(" ")));
+            self.note_log(&format!("[install] $ {}", full.join(" ")));
             let output = match Command::new(&full[0]).args(&full[1..]).output() {
                 Ok(output) => output,
                 Err(error) => {
-                    self.log.push_str(&format!(
-                        "[install] {} {} {}\n",
+                    self.note_log(&format!(
+                        "[install] {} {} {}",
                         failed,
                         error,
                         path.display()
@@ -1146,35 +1207,35 @@ impl Git2PkgApp {
             let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
             let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
             for line in stdout.lines() {
-                self.log.push_str(&format!("[out] {}\n", line));
+                self.note_log(&format!("[out] {}", line));
             }
             for line in stderr.lines() {
-                self.log.push_str(&format!("[err] {}\n", line));
+                self.note_log(&format!("[err] {}", line));
             }
             if !output.status.success() {
                 if index < last {
                     // A failed index refresh must not block installing a local
                     // package; the install below still gets its chance.
-                    self.log.push_str(&format!(
-                        "[install] index refresh failed ({}) - continuing\n",
+                    self.note_log(&format!(
+                        "[install] index refresh failed ({}) - continuing",
                         output.status
                     ));
                     continue;
                 }
-                self.log.push_str(&format!(
-                    "[install] {} {} {}\n",
+                self.note_log(&format!(
+                    "[install] {} {} {}",
                     failed,
                     output.status,
                     path.display()
                 ));
                 if looks_like_mirror_error(&format!("{stdout}\n{stderr}")) {
-                    self.log.push_str(&format!("[install] {}\n", mirror_hint));
+                    self.note_log(&format!("[install] {}", mirror_hint));
                     self.error = Some(mirror_hint.clone());
                 }
                 self.install_dialog = None;
                 return;
             }
-            self.log.push_str(&format!("[install] {}\n", ok));
+            self.note_log(&format!("[install] {}", ok));
         }
         self.install_dialog = None;
     }
@@ -1669,7 +1730,7 @@ impl eframe::App for Git2PkgApp {
                             self.cache_prompt = None;
                             match remove_repo_cache(&url) {
                                 Ok(true) => {
-                                    self.log.push_str("[cache] repository cache removed\n");
+                                    self.note_log("[cache] repository cache removed");
                                     self.hint = Some(self.texts().cache_removed(&size_text));
                                 }
                                 Ok(false) => {
@@ -1786,7 +1847,7 @@ impl eframe::App for Git2PkgApp {
                     match remove_repo_cache(&url) {
                         Ok(removed) => {
                             if removed {
-                                self.log.push_str("[cache] repository cache removed\n");
+                                self.note_log("[cache] repository cache removed");
                             }
                             self.hint = Some(
                                 self.texts()
@@ -2569,13 +2630,13 @@ impl eframe::App for Git2PkgApp {
             ui.horizontal(|ui| {
                 ui.strong(texts.live_log());
                 if ui.button(texts.copy_log()).clicked() {
-                    ctx.copy_text(self.log.clone());
+                    ctx.copy_text(self.full_log_text());
                 }
                 if ui
                     .add_enabled(!self.log.is_empty(), egui::Button::new(texts.save_log()))
                     .clicked()
                 {
-                    let log_text = self.log.clone();
+                    let log_text = self.full_log_text();
                     let mut dialog = rfd::FileDialog::new()
                         .set_file_name(suggested_log_filename(self.build_attempt, &self.url))
                         .add_filter("Log files", &["log", "txt"]);
@@ -2595,7 +2656,7 @@ impl eframe::App for Git2PkgApp {
                             Err(error) => {
                                 let message =
                                     texts.log_save_failed().replace("{}", &error.to_string());
-                                self.log.push_str(&format!("[warn] {message}\n"));
+                                self.note_log(&format!("[warn] {message}"));
                                 self.error = Some(message);
                             }
                         }

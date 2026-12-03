@@ -20,7 +20,7 @@ use regex::Regex;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
@@ -1027,6 +1027,11 @@ const REPO_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const REPO_CACHE_MAX_REPOS: usize = 20;
 /// Marker inside `.git` that records the last real use of a clone.
 const REPO_USED_MARKER: &str = "git2pkg-used";
+/// Complete run logs kept next to each other.
+const MAX_RUN_LOGS: usize = 10;
+/// Compiled objects of earlier runs: entries and total size.
+const MAX_COMPILED_CACHE_ENTRIES: usize = 3;
+const MAX_COMPILED_CACHE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 /// Limits of the automatic cleanup. Tests use smaller values.
 #[derive(Debug, Clone, Copy)]
@@ -2033,6 +2038,9 @@ pub enum BuildEvent {
     Failed(String),
     ContainerStarted(String),
     Workspace(PathBuf),
+    /// Complete run log, written from the very first line on. The GUI uses it
+    /// for "Save log" so a bounded live view never truncates the file.
+    LogFile(PathBuf),
     /// Verified packages of the running container and the target they belong
     /// to. The GUI keeps them for the next attempt; one run keeps them itself.
     ResolvedPackages {
@@ -2095,17 +2103,120 @@ fn tail_lines(text: &str, count: usize) -> String {
 }
 
 pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
-    match execute(&mut config, &tx) {
-        Ok(outcome) => {
-            let _ = tx.send(BuildEvent::Finished(outcome));
+    // Every run gets a complete log file on the host, written line by line from
+    // the first to the last message. The live view may keep only a window, the
+    // saved log never loses its beginning.
+    let log_path = new_build_log_path();
+    if let Some(path) = &log_path {
+        let _ = tx.send(BuildEvent::LogFile(path.clone()));
+    }
+    let removed = prune_compiled_cache(MAX_COMPILED_CACHE_ENTRIES, MAX_COMPILED_CACHE_BYTES);
+    if removed > 0 {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[cache] removed {} older compiled build cache(s)",
+            removed
+        )));
+    }
+
+    // A forwarding thread keeps the ordering: write first, then hand the event
+    // to the GUI/CLI, so the file always contains at least what the view shows.
+    let (inner_tx, inner_rx) = std::sync::mpsc::channel();
+    let forward_tx = tx.clone();
+    let header = format!("$ git2pkg build {} ({})", config.url, config.target.key());
+    let forwarder = std::thread::spawn(move || {
+        let mut file = log_path.and_then(|path| {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .ok()
+        });
+        if let Some(file) = file.as_mut() {
+            let _ = writeln!(file, "{header}");
+            let _ = file.flush();
         }
-        Err(err) if err == CANCEL_TOKEN => {
-            let _ = tx.send(BuildEvent::Cancelled);
+        for event in inner_rx {
+            if let (Some(file), Some(line)) = (file.as_mut(), build_log_line(&event)) {
+                if writeln!(file, "{line}").is_ok() {
+                    let _ = file.flush();
+                }
+            }
+            let terminal = matches!(
+                event,
+                BuildEvent::Finished(_) | BuildEvent::Failed(_) | BuildEvent::Cancelled
+            );
+            let _ = forward_tx.send(event);
+            if terminal {
+                break;
+            }
         }
-        Err(err) => {
-            let _ = tx.send(BuildEvent::Failed(err));
+    });
+
+    let terminal = match execute(&mut config, &inner_tx) {
+        Ok(outcome) => BuildEvent::Finished(outcome),
+        Err(err) if err == CANCEL_TOKEN => BuildEvent::Cancelled,
+        Err(err) => BuildEvent::Failed(err),
+    };
+    let _ = inner_tx.send(terminal);
+    drop(inner_tx);
+    let _ = forwarder.join();
+}
+
+/// Directory of the complete per-run build logs.
+pub fn build_log_dir() -> PathBuf {
+    git2pkg_cache_root().join("logs")
+}
+
+/// Complete log line of a build event (everything the live view shows).
+fn build_log_line(event: &BuildEvent) -> Option<String> {
+    match event {
+        BuildEvent::Log(line) => Some(line.clone()),
+        BuildEvent::Step(step) => Some(format!("==> {step}")),
+        BuildEvent::ContainerStarted(id) => Some(format!("==> container {id}")),
+        BuildEvent::Workspace(path) => Some(format!("[cache] workspace: {}", path.display())),
+        BuildEvent::Failed(error) => Some(format!("[err] {error}")),
+        BuildEvent::Cancelled => Some("[warn] build cancelled by the user.".to_string()),
+        BuildEvent::Finished(_) => Some("[done] build finished".to_string()),
+        BuildEvent::ResolvedPackages { .. } | BuildEvent::LogFile(_) => None,
+    }
+}
+
+/// Fresh log file for this run. Only the newest files are kept, so a long
+/// series of builds cannot fill the cache with old logs.
+fn new_build_log_path() -> Option<PathBuf> {
+    let dir = build_log_dir();
+    fs::create_dir_all(&dir).ok()?;
+    prune_build_logs(&dir, MAX_RUN_LOGS);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    Some(dir.join(format!("build-{millis}-{}.log", std::process::id())))
+}
+
+fn prune_build_logs(dir: &Path, keep: usize) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut logs: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    logs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    let mut removed = 0;
+    for (_, path) in logs.into_iter().skip(keep) {
+        if fs::remove_file(&path).is_ok() {
+            removed += 1;
         }
     }
+    removed
 }
 
 /// Variants of a package name for a distribution. `webkit2gtk-4.1` is
@@ -3814,11 +3925,24 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
     let family = family_key(&resolved_target_info(config).family);
+    let commit = workspace_commit(&src);
     // Reuse the dependency build from an earlier run: the container always
     // sees /work/deps-build, so the paths inside remain valid.
     let deps_target = resolved_target_info(config);
-    let deps_key = workspace_commit(&src)
-        .map(|commit| deps_cache_key(&config.url, &commit, family, &deps_target.base_image));
+    let deps_flags = if has_local_dependencies(&src) {
+        deps_cache_flags(&src, family, config)
+    } else {
+        String::new()
+    };
+    let deps_key = commit.as_deref().map(|commit| {
+        deps_cache_key(
+            &config.url,
+            commit,
+            family,
+            &deps_target.base_image,
+            &deps_flags,
+        )
+    });
     let deps_cached = match deps_key.as_deref() {
         Some(key) => restore_deps_cache(&work, key, tx),
         None => false,
@@ -3826,10 +3950,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // A reused workspace may already contain the deps build (GUI retry); it
     // counts for a recipe just like a cache hit.
     let deps_available = deps_cached || work.join("deps-build").is_dir();
-    let _deps_cache_guard = DepsCacheGuard {
+    let mut deps_cache_guard = DepsCacheGuard {
         key: deps_key,
         work: work.clone(),
         tx: tx.clone(),
+        saved: false,
     };
 
     let mut repo_script = config
@@ -3905,6 +4030,29 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             )));
         }
     }
+
+    // Reuse the compiler output of an earlier run: a repeated build after a fix
+    // then continues with the objects that already exist instead of starting at
+    // zero. The key never contains the engine schema version.
+    let compiled_target = resolved_target_info(config);
+    let compiled_key = commit.as_deref().map(|commit| {
+        compiled_cache_key(
+            &config.url,
+            commit,
+            family,
+            &compiled_target.base_image,
+            config.strategy.key(),
+        )
+    });
+    if let Some(key) = compiled_key.as_deref() {
+        restore_compiled_cache(&work, key, tx);
+    }
+    let mut compiled_cache_guard = CompiledCacheGuard {
+        key: compiled_key,
+        work: work.clone(),
+        tx: tx.clone(),
+        saved: false,
+    };
 
     if config.strategy == BuildStrategy::RepoScript {
         let _ = tx.send(BuildEvent::Log(format!(
@@ -4621,6 +4769,10 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
             }
             let outcome = package_result(config, &work, &identity, &last_output, tx)?;
+            // Keep the built dependencies and compiled objects before the
+            // workspace disappears.
+            deps_cache_guard.save();
+            compiled_cache_guard.save();
             cleanup_successful_build(&work, tx);
             return Ok(outcome);
         }
@@ -7895,10 +8047,7 @@ esac"#
     );
     // Root-owned build folders must be removed inside the container; /work/dist
     // stays until the host copied the artifacts.
-    lines.push(
-        "rm -rf /work/cargo-target /work/cargo-home /work/ccache /work/build /work/deps-build /work/out /work/pkg 2>/dev/null || true"
-            .to_string(),
-    );
+    lines.push("rm -rf /work/out /work/pkg 2>/dev/null || true".to_string());
     // The host must be able to delete the mounted folder completely afterwards.
     lines.push("chown -R --reference=/work /work 2>/dev/null || true".to_string());
     lines.push("chmod -R u+rwX /work 2>/dev/null || true".to_string());
@@ -7913,11 +8062,10 @@ fn deps_cache_root() -> PathBuf {
     git2pkg_cache_root().join("deps")
 }
 
-/// Key of a dependency build: project state, target family and image.
-/// If one of them changes, the entry is invalid.
-fn deps_cache_key(url: &str, commit: &str, family: &str, image: &str) -> String {
+/// Stable key from a list of parts (FNV-1a). The order is part of the key.
+fn cache_key(parts: &[&str]) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for part in [url, commit, family, image] {
+    for part in parts {
         for byte in part.as_bytes() {
             hash ^= *byte as u64;
             hash = hash.wrapping_mul(0x100000001b3);
@@ -7926,6 +8074,32 @@ fn deps_cache_key(url: &str, commit: &str, family: &str, image: &str) -> String 
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{:016x}", hash)
+}
+
+/// Key of a dependency build: project state, target family, image and the
+/// effective deps flags. The engine schema is intentionally not part of it -
+/// an update must never throw away already built superbuild dependencies.
+fn deps_cache_key(url: &str, commit: &str, family: &str, image: &str, flags: &str) -> String {
+    cache_key(&["deps", url, commit, family, image, flags])
+}
+
+/// Flags that change how the bundled `deps/` superbuild is configured. Only
+/// the project's own switches count, never the healing flags that vary per
+/// round inside one run.
+fn deps_cache_flags(src: &Path, family: &str, config: &BuildConfig) -> String {
+    let mut flags = crate::core::detector::project_cmake_flags(src, family);
+    if config.cmake_compat {
+        flags.push("cmake_compat".to_string());
+    }
+    if config.cstdint_fix {
+        flags.push("cstdint_fix".to_string());
+    }
+    if config.skip_deps {
+        flags.push("skip_deps".to_string());
+    }
+    flags.sort();
+    flags.dedup();
+    flags.join(" ")
 }
 
 /// Commit of the cloned project (empty when not determinable).
@@ -7979,15 +8153,241 @@ fn prune_deps_cache(max_entries: usize) -> usize {
     removed
 }
 
+/// Key of a compiled main build: project state, target family, image and the
+/// strategy. The engine schema is not part of it, so an update keeps the
+/// objects. A different strategy compiles against other libraries and must
+/// not share the directory.
+fn compiled_cache_key(
+    url: &str,
+    commit: &str,
+    family: &str,
+    image: &str,
+    strategy: &str,
+) -> String {
+    cache_key(&["objects", url, commit, family, image, strategy])
+}
+
+fn compiled_cache_root() -> PathBuf {
+    git2pkg_cache_root().join("objects")
+}
+
+/// A directory that really contains compiler output, not a source tree that
+/// merely happens to be called `build` or `target`.
+fn looks_like_build_dir(path: &Path) -> bool {
+    [
+        "CMakeCache.txt",
+        "build.ninja",
+        "meson-info",
+        "CACHEDIR.TAG",
+        "debug",
+        "release",
+    ]
+    .iter()
+    .any(|marker| path.join(marker).exists())
+}
+
+/// Build directories that are worth keeping across runs. Everything else is
+/// regenerated quickly; these hold the expensive compiler output.
+fn collect_compiled_dirs(work: &Path) -> Vec<String> {
+    let mut dirs: Vec<String> = Vec::new();
+    for rel in [
+        "cargo-home",
+        "ccache",
+        "go-cache",
+        "src/node_modules",
+        "src/.pnpm-store",
+    ] {
+        if work.join(rel).is_dir() {
+            dirs.push(rel.to_string());
+        }
+    }
+    for rel in ["cargo-target", "src/build", "src/target", "src/deps/build"] {
+        let path = work.join(rel);
+        if path.is_dir() && looks_like_build_dir(&path) {
+            dirs.push(rel.to_string());
+        }
+    }
+    // Frontend dependencies of a side track (`src-ui`, `frontend`, ...).
+    if let Ok(entries) = fs::read_dir(work.join("src")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.')
+                || name == "node_modules"
+                || name == "target"
+                || name == "build"
+                || name == "deps"
+            {
+                continue;
+            }
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            for sub in ["node_modules", ".pnpm-store"] {
+                if path.join(sub).is_dir() {
+                    dirs.push(format!("src/{name}/{sub}"));
+                }
+            }
+        }
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+/// Saves the compiled build directories when the run ends (success, failure or
+/// cancellation) and prunes the oldest entries.
+struct CompiledCacheGuard {
+    key: Option<String>,
+    work: PathBuf,
+    tx: Sender<BuildEvent>,
+    saved: bool,
+}
+
+impl CompiledCacheGuard {
+    fn save(&mut self) {
+        if self.saved {
+            return;
+        }
+        self.saved = true;
+        let Some(key) = self.key.as_deref() else {
+            return;
+        };
+        let dirs = collect_compiled_dirs(&self.work);
+        if dirs.is_empty() {
+            return;
+        }
+        let root = compiled_cache_root();
+        let target = root.join(key);
+        if target.join("dirs.txt").is_file() {
+            return;
+        }
+        let staging = root.join(format!("{key}.{}.tmp", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
+        if fs::create_dir_all(&staging).is_err() {
+            return;
+        }
+        let manifest = dirs.join("\n") + "\n";
+        if fs::write(staging.join("dirs.txt"), manifest).is_err() {
+            let _ = fs::remove_dir_all(&staging);
+            return;
+        }
+        let mut copied = 0usize;
+        for rel in &dirs {
+            if copy_tree_fast(&self.work.join(rel), &staging.join(rel)) {
+                copied += 1;
+            }
+        }
+        if copied == 0 || fs::rename(&staging, &target).is_err() {
+            let _ = fs::remove_dir_all(&staging);
+            return;
+        }
+        let _ = self.tx.send(BuildEvent::Log(format!(
+            "[cache] compiled build output kept for the next run ({} director{}, {})",
+            copied,
+            if copied == 1 { "y" } else { "ies" },
+            key
+        )));
+        let removed = prune_compiled_cache(MAX_COMPILED_CACHE_ENTRIES, MAX_COMPILED_CACHE_BYTES);
+        if removed > 0 {
+            let _ = self.tx.send(BuildEvent::Log(format!(
+                "[cache] removed {} older compiled build cache(s)",
+                removed
+            )));
+        }
+    }
+}
+
+impl Drop for CompiledCacheGuard {
+    fn drop(&mut self) {
+        self.save();
+    }
+}
+
+/// Restores the compiled build directories of a matching earlier run. Existing
+/// paths win: a GUI retry already carries newer objects and must keep them.
+fn restore_compiled_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bool {
+    let entry = compiled_cache_root().join(key);
+    let Ok(manifest) = fs::read_to_string(entry.join("dirs.txt")) else {
+        return false;
+    };
+    let mut restored = 0usize;
+    for rel in manifest.lines().filter(|line| !line.trim().is_empty()) {
+        let cached = entry.join(rel);
+        let target = work.join(rel);
+        if cached.is_dir() && !target.exists() && copy_tree_fast(&cached, &target) {
+            restored += 1;
+        }
+    }
+    if restored == 0 {
+        return false;
+    }
+    let _ = tx.send(BuildEvent::Log(format!(
+        "[cache] reusing compiled build output from an earlier run ({} director{}, {})",
+        restored,
+        if restored == 1 { "y" } else { "ies" },
+        key
+    )));
+    true
+}
+
+/// Keeps only the newest compiled build caches, bounded by count and size.
+fn prune_compiled_cache(max_entries: usize, max_bytes: u64) -> usize {
+    const STALE_OBJECT_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+    let root = compiled_cache_root();
+    let Ok(entries) = fs::read_dir(&root) else {
+        return 0;
+    };
+    let now = SystemTime::now();
+    let mut items: Vec<(SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, directory_size(&path), path))
+        })
+        .collect();
+    items.sort_by_key(|(modified, _, _)| std::cmp::Reverse(*modified));
+    let mut removed = 0usize;
+    let mut kept_bytes: u64 = 0;
+    for (index, (modified, bytes, path)) in items.into_iter().enumerate() {
+        let stale = now
+            .duration_since(modified)
+            .map(|age| age >= STALE_OBJECT_AGE)
+            .unwrap_or(false);
+        let over_limit =
+            index >= max_entries || (index > 0 && kept_bytes.saturating_add(bytes) > max_bytes);
+        if stale || over_limit {
+            if fs::remove_dir_all(&path).is_ok() {
+                removed += 1;
+            }
+        } else {
+            kept_bytes = kept_bytes.saturating_add(bytes);
+        }
+    }
+    removed
+}
+
 /// Stores the dependency build in the cache when the run ends.
 struct DepsCacheGuard {
     key: Option<String>,
     work: PathBuf,
     tx: Sender<BuildEvent>,
+    saved: bool,
 }
 
-impl Drop for DepsCacheGuard {
-    fn drop(&mut self) {
+impl DepsCacheGuard {
+    /// Copies the built dependencies into the cache. Called explicitly before
+    /// the workspace is removed after a successful build, and from `Drop` for
+    /// a failed or cancelled run.
+    fn save(&mut self) {
+        if self.saved {
+            return;
+        }
+        self.saved = true;
         let Some(key) = self.key.as_deref() else {
             return;
         };
@@ -8020,6 +8420,12 @@ impl Drop for DepsCacheGuard {
                 removed
             )));
         }
+    }
+}
+
+impl Drop for DepsCacheGuard {
+    fn drop(&mut self) {
+        self.save();
     }
 }
 
@@ -11461,6 +11867,87 @@ mod tests {
     }
 
     #[test]
+    fn the_complete_run_log_line_covers_every_event() {
+        assert_eq!(
+            build_log_line(&BuildEvent::Log("[cmake] configure".to_string())).as_deref(),
+            Some("[cmake] configure")
+        );
+        assert_eq!(
+            build_log_line(&BuildEvent::Step("Compiling".to_string())).as_deref(),
+            Some("==> Compiling")
+        );
+        assert_eq!(
+            build_log_line(&BuildEvent::Failed("boom".to_string())).as_deref(),
+            Some("[err] boom")
+        );
+        assert!(build_log_line(&BuildEvent::Cancelled).is_some());
+        assert!(build_log_line(&BuildEvent::ResolvedPackages {
+            target: "arch|pacman|arch:latest".to_string(),
+            packages: vec!["example".to_string()],
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn cache_keys_depend_on_state_and_flags_but_not_on_the_engine_schema() {
+        let url = "https://example.invalid/sample-tool.git";
+        let deps = deps_cache_key(url, "abc123", "arch", "arch:latest", "-DEXAMPLE_STATIC=1");
+        assert_eq!(
+            deps,
+            deps_cache_key(url, "abc123", "arch", "arch:latest", "-DEXAMPLE_STATIC=1")
+        );
+        assert_ne!(
+            deps,
+            deps_cache_key(url, "abc123", "arch", "arch:latest", "-DEXAMPLE_STATIC=0")
+        );
+        assert_ne!(
+            deps,
+            deps_cache_key(url, "def456", "arch", "arch:latest", "-DEXAMPLE_STATIC=1")
+        );
+        let objects = compiled_cache_key(url, "abc123", "debian", "debian:13", "Default");
+        assert_eq!(
+            objects,
+            compiled_cache_key(url, "abc123", "debian", "debian:13", "Default")
+        );
+        assert_ne!(
+            objects,
+            compiled_cache_key(url, "abc123", "debian", "debian:12", "Default")
+        );
+        assert_ne!(
+            objects,
+            compiled_cache_key(url, "abc123", "debian", "debian:13", "SystemLibsOnly")
+        );
+    }
+
+    #[test]
+    fn compiled_build_directories_are_collected_generically() {
+        let root = cleanup_root("compiled-dirs");
+        for rel in [
+            "src/build",
+            "cargo-target",
+            "src/frontend/node_modules",
+            "src/node_modules",
+        ] {
+            fs::create_dir_all(root.join(rel)).unwrap();
+        }
+        // Real compiler output carries a marker; a source tree named `build`
+        // or `target` does not.
+        fs::write(root.join("src/build/CMakeCache.txt"), "").unwrap();
+        fs::write(root.join("cargo-target/CACHEDIR.TAG"), "").unwrap();
+        fs::create_dir_all(root.join("src/target")).unwrap();
+        // A source directory that merely looks like a build tree stays out.
+        fs::create_dir_all(root.join("src/.git/objects")).unwrap();
+        let dirs = collect_compiled_dirs(&root);
+        assert!(dirs.contains(&"src/build".to_string()));
+        assert!(dirs.contains(&"cargo-target".to_string()));
+        assert!(dirs.contains(&"src/frontend/node_modules".to_string()));
+        assert!(dirs.contains(&"src/node_modules".to_string()));
+        assert!(!dirs.contains(&"src/target".to_string()));
+        assert!(!dirs.iter().any(|dir| dir.contains(".git")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn cache_key_and_strategies_are_stable() {
         assert_eq!(
             source_cache_key("sample-tool/y.git"),
@@ -11611,6 +12098,7 @@ mod tests {
             "abc123",
             "arch",
             "archlinux:latest",
+            "",
         );
         assert_eq!(
             base,
@@ -11618,7 +12106,8 @@ mod tests {
                 "https://example.invalid/app",
                 "abc123",
                 "arch",
-                "archlinux:latest"
+                "archlinux:latest",
+                ""
             )
         );
         // New commit, other family or other image yield a new key.
@@ -11628,7 +12117,8 @@ mod tests {
                 "https://example.invalid/app",
                 "def456",
                 "arch",
-                "archlinux:latest"
+                "archlinux:latest",
+                ""
             )
         );
         assert_ne!(
@@ -11637,7 +12127,8 @@ mod tests {
                 "https://example.invalid/app",
                 "abc123",
                 "debian",
-                "archlinux:latest"
+                "archlinux:latest",
+                ""
             )
         );
         assert_ne!(
@@ -11646,7 +12137,8 @@ mod tests {
                 "https://example.invalid/app",
                 "abc123",
                 "arch",
-                "archlinux:2026.01"
+                "archlinux:2026.01",
+                ""
             )
         );
     }
@@ -12023,7 +12515,9 @@ mod tests {
         assert!(script.contains("bsdtar --zstd"));
         assert!(script.contains("pkgname = example-app"));
         assert!(script.contains(OK_MARKER));
-        assert!(script.contains("rm -rf /work/cargo-target /work/cargo-home"));
+        // Reusable build trees stay for the host-side object cache.
+        assert!(script.contains("rm -rf /work/out /work/pkg"));
+        assert!(!script.contains("rm -rf /work/cargo-target"));
         assert!(script.contains("chown -R --reference=/work /work"));
         assert!(script.contains("chmod -R u+rwX /work"));
     }

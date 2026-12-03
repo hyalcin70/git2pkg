@@ -56,6 +56,8 @@ struct BuildLog {
     file: Option<std::fs::File>,
     pending: Vec<String>,
     warned: bool,
+    /// Complete run log written by the engine; it already starts at line one.
+    run_log: Option<std::path::PathBuf>,
 }
 
 impl BuildLog {
@@ -84,7 +86,20 @@ impl BuildLog {
             "git2pkg-build-{}-1.log",
             crate::core::container::repository_slug(url)
         ));
-        let mut file = match std::fs::File::create(&target) {
+        // The engine wrote every line into its own run log from the first
+        // message on. Copying that file is more complete than the buffered
+        // view; later lines are appended below.
+        let copied = self
+            .run_log
+            .as_ref()
+            .filter(|path| path.is_file())
+            .and_then(|path| std::fs::copy(path, &target).ok())
+            .is_some();
+        let mut file = match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&target)
+        {
             Ok(file) => file,
             Err(error) => {
                 self.warn(format_args!(
@@ -94,12 +109,16 @@ impl BuildLog {
                 return;
             }
         };
-        let pending = std::mem::take(&mut self.pending);
-        for line in pending {
-            if let Err(error) = writeln!(file, "{line}") {
-                self.warn(format_args!("cannot write the build log: {error}"));
-                break;
+        if !copied {
+            let pending = std::mem::take(&mut self.pending);
+            for line in pending {
+                if let Err(error) = writeln!(file, "{line}") {
+                    self.warn(format_args!("cannot write the build log: {error}"));
+                    break;
+                }
             }
+        } else {
+            self.pending.clear();
         }
         self.file = Some(file);
     }
@@ -321,6 +340,9 @@ pub fn run_cli(url: &str) {
             BuildEvent::Workspace(path) => {
                 build_log.attach(&path, url);
             }
+            BuildEvent::LogFile(path) => {
+                build_log.run_log = Some(path);
+            }
             // One CLI run keeps the verified packages itself; only a GUI retry
             // starts a new run and needs the list.
             BuildEvent::ResolvedPackages { .. } => {}
@@ -367,6 +389,37 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.join("git2pkg-build-sample-tool-1.log")).unwrap(),
             "first line\nsecond line\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_log_copy_keeps_the_beginning_of_the_build() {
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-buildlog-copy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let run_log = dir.join("run.log");
+        fs::write(&run_log, "first line\nsecond line\n").unwrap();
+        let mut log = BuildLog {
+            run_log: Some(run_log),
+            ..BuildLog::default()
+        };
+        // The view may already have dropped or duplicated lines; the complete
+        // run log wins.
+        log.push("second line");
+        log.attach(&dir, "https://example.invalid/sample-tool.git");
+        log.push("appended after the workspace exists");
+        drop(log);
+        let saved = std::fs::read_to_string(dir.join("git2pkg-build-sample-tool-1.log")).unwrap();
+        assert_eq!(
+            saved,
+            "first line\nsecond line\nappended after the workspace exists\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
