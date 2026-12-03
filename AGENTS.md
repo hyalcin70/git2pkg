@@ -156,8 +156,11 @@ the repository structure or the workflow changes.
   it; a `conftest.py` inside a package stays. A repository that ships a web
   frontend in `src-ui/` or `frontend/` (`package.json`) builds it with
   `npm ci`/`npm install` and `npm run build` before the wheel, so compiled
-  assets end up in the package; `nodejs` and `npm` are installed only when such
-  a directory exists.
+  assets end up in the package. `nodejs` and `npm` are installed only when such
+  a directory exists, and that check also runs with a prebuilt builder image
+  (the images ship no Node.js). The npm step exports `HOME=/tmp` (writable cache
+  as root) and ends with `|| exit 1`, so a failed frontend build never yields a
+  package without its assets.
 - **Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
   distribution no longer provides (`family:linker_name` → archive name). Only
   after every package attempt for that `MissingDep::Library` failed does git2pkg

@@ -5580,6 +5580,30 @@ fn bootstrap_packages(family: &DistroFamily) -> Vec<String> {
     names.iter().map(|name| (*name).to_string()).collect()
 }
 
+/// Toolchain setup at the start of every build.
+///
+/// A prebuilt builder image already ships the compiler toolchain, so the base
+/// package installation is skipped then - but it does not ship Node.js, so the
+/// frontend check runs in both cases.
+fn toolchain_setup_lines(
+    family: &DistroFamily,
+    system: &BuildSystem,
+    prebuilt: bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if prebuilt {
+        lines.push(echo_line(
+            "[build] prebuilt builder image - toolchain already installed",
+        ));
+    } else {
+        lines.push(base_dependencies(family, system));
+    }
+    if let Some(frontend) = frontend_setup_step(family, system) {
+        lines.push(frontend);
+    }
+    lines
+}
+
 /// Node.js is installed only when the project really ships a web frontend.
 /// The check runs inside the container, so a Python project without one never
 /// pays for the download.
@@ -6693,11 +6717,9 @@ for candidate in src-ui frontend; do
 done
 if [ -n "$ui_dir" ]; then
   echo "[python] building the web frontend in $ui_dir" >&2
-  if [ -f "$ui_dir/package-lock.json" ]; then
-    ( cd "$ui_dir" && npm ci && npm run build )
-  else
-    ( cd "$ui_dir" && npm install && npm run build )
-  fi
+  # npm needs a writable cache when the build runs as root; a failing build
+  # must never leave a Python package without its frontend assets.
+  ( export HOME=/tmp; cd "$ui_dir" && (npm ci || npm install) && npm run build ) || exit 1
 fi
 python3 -m pip wheel --no-deps -w /work/dist ."#
             .to_string(),
@@ -7288,18 +7310,11 @@ fn build_script_full(
             lines.push(line);
         }
     }
-    // A prebuilt builder image already ships the toolchain; then the package
-    // installation at the start of every build is omitted.
-    if choose_build_image(config, &target.base_image) != target.base_image {
-        lines.push(echo_line(
-            "[build] prebuilt builder image - toolchain already installed",
-        ));
-    } else {
-        lines.push(base_dependencies(&target.family, system));
-    }
-    if let Some(frontend) = frontend_setup_step(&target.family, system) {
-        lines.push(frontend);
-    }
+    lines.extend(toolchain_setup_lines(
+        &target.family,
+        system,
+        choose_build_image(config, &target.base_image) != target.base_image,
+    ));
     // A bundled superbuild installs its tools into /usr/local (the overlay),
     // and finders such as FindwxWidgets look for `wx-config` in PATH.
     lines.push("export PATH=\"/usr/local/bin:/usr/local/sbin:$PATH\"".to_string());
@@ -8714,6 +8729,107 @@ mod tests {
         assert!(!site.join("conftest.py").exists());
         assert!(!site.join("__pycache__/conftest.cpython-312.pyc").exists());
         assert!(site.join("sample_pkg/conftest.py").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn node_is_installed_even_with_a_prebuilt_builder_image() {
+        for prebuilt in [false, true] {
+            let lines = toolchain_setup_lines(&DistroFamily::Arch, &BuildSystem::Python, prebuilt);
+            let setup = lines.join("\n");
+            assert!(
+                setup.contains("nodejs") && setup.contains("npm"),
+                "prebuilt={prebuilt}: {setup}"
+            );
+            assert!(
+                setup.contains("src-ui/package.json") && setup.contains("frontend/package.json"),
+                "prebuilt={prebuilt}: {setup}"
+            );
+            assert!(
+                setup.contains("command -v npm"),
+                "prebuilt={prebuilt}: {setup}"
+            );
+            if prebuilt {
+                assert!(setup.contains("prebuilt builder image"), "{setup}");
+                assert!(!setup.contains("base-devel"), "{setup}");
+            } else {
+                assert!(setup.contains("base-devel"), "{setup}");
+            }
+        }
+        // No Node.js for build systems without a web frontend.
+        let cmake = toolchain_setup_lines(&DistroFamily::Arch, &BuildSystem::CMake, true);
+        assert!(!cmake.join("\n").contains("npm"), "{cmake:?}");
+    }
+
+    #[test]
+    fn a_failing_frontend_build_stops_the_python_build() {
+        let root = std::env::temp_dir().join(format!("g2p-py-ui-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        let work = root.join("work");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(work.join("src-ui")).unwrap();
+        std::fs::write(
+            work.join("src-ui/package.json"),
+            "{\"scripts\":{\"build\":\"true\"}}\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let python = bin.join("python3");
+        std::fs::write(
+            &python,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$G2P_MARKER\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let run = |npm_body: &str, marker: &str| -> bool {
+            let npm = bin.join("npm");
+            std::fs::write(
+                &npm,
+                format!("#!/bin/sh\necho \"$HOME\" > \"$G2P_HOME\"\n{npm_body}\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = std::fs::remove_file(marker);
+            let script = format!(
+                "cd {}\n{}\n",
+                work.display(),
+                binary_build_step(&BuildSystem::Python)
+            );
+            let status = std::process::Command::new("bash")
+                .arg("-eo")
+                .arg("pipefail")
+                .arg("-c")
+                .arg(&script)
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("G2P_MARKER", marker)
+                .env("G2P_HOME", root.join("home.txt"))
+                .status()
+                .expect("bash");
+            status.success()
+        };
+
+        let marker = root.join("wheel.txt");
+        // npm ci and the fallback npm install both fail.
+        assert!(!run("exit 1", marker.to_str().unwrap()));
+        assert!(!marker.exists(), "pip wheel ran although npm failed");
+
+        // Install succeeds, the build script fails.
+        assert!(!run(
+            "case \"$1\" in run) exit 1;; esac; exit 0",
+            marker.to_str().unwrap()
+        ));
+        assert!(
+            !marker.exists(),
+            "pip wheel ran although npm run build failed"
+        );
+
+        // Everything succeeds: npm sees HOME=/tmp and the wheel step runs.
+        assert!(run("exit 0", marker.to_str().unwrap()));
+        assert!(marker.exists(), "pip wheel did not run after a good build");
+        let seen = std::fs::read_to_string(root.join("home.txt")).unwrap_or_default();
+        assert_eq!(seen.trim(), "/tmp", "npm did not run with HOME=/tmp");
         let _ = std::fs::remove_dir_all(&root);
     }
 
