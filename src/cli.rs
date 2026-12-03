@@ -60,6 +60,14 @@ struct BuildLog {
     run_log: Option<std::path::PathBuf>,
 }
 
+impl Drop for BuildLog {
+    fn drop(&mut self) {
+        if let Some(path) = self.run_log.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl BuildLog {
     /// Maximum number of lines buffered before the workspace exists.
     const MAX_PENDING: usize = 5000;
@@ -406,10 +414,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let run_log = dir.join("run.log");
         fs::write(&run_log, "first line\nsecond line\n").unwrap();
-        let mut log = BuildLog {
-            run_log: Some(run_log),
-            ..BuildLog::default()
-        };
+        let mut log = BuildLog::default();
+        log.run_log = Some(run_log);
         // The view may already have dropped or duplicated lines; the complete
         // run log wins.
         log.push("second line");

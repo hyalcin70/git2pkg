@@ -1027,8 +1027,6 @@ const REPO_CACHE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const REPO_CACHE_MAX_REPOS: usize = 20;
 /// Marker inside `.git` that records the last real use of a clone.
 const REPO_USED_MARKER: &str = "git2pkg-used";
-/// Complete run logs kept next to each other.
-const MAX_RUN_LOGS: usize = 10;
 /// Compiled objects of earlier runs: entries and total size.
 const MAX_COMPILED_CACHE_ENTRIES: usize = 3;
 const MAX_COMPILED_CACHE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -2106,7 +2104,7 @@ pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
     // Every run gets a complete log file on the host, written line by line from
     // the first to the last message. The live view may keep only a window, the
     // saved log never loses its beginning.
-    let log_path = new_build_log_path();
+    let log_path = new_run_log_path();
     if let Some(path) = &log_path {
         let _ = tx.send(BuildEvent::LogFile(path.clone()));
     }
@@ -2162,11 +2160,6 @@ pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
     let _ = forwarder.join();
 }
 
-/// Directory of the complete per-run build logs.
-pub fn build_log_dir() -> PathBuf {
-    git2pkg_cache_root().join("logs")
-}
-
 /// Complete log line of a build event (everything the live view shows).
 fn build_log_line(event: &BuildEvent) -> Option<String> {
     match event {
@@ -2181,42 +2174,40 @@ fn build_log_line(event: &BuildEvent) -> Option<String> {
     }
 }
 
-/// Fresh log file for this run. Only the newest files are kept, so a long
-/// series of builds cannot fill the cache with old logs.
-fn new_build_log_path() -> Option<PathBuf> {
-    let dir = build_log_dir();
-    fs::create_dir_all(&dir).ok()?;
-    prune_build_logs(&dir, MAX_RUN_LOGS);
+/// Fresh temporary log file for this run. It lives outside the durable cache
+/// and is removed when the owning process ends; a file of a still running
+/// process is never touched.
+fn new_run_log_path() -> Option<PathBuf> {
+    prune_stale_run_logs();
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    Some(dir.join(format!("build-{millis}-{}.log", std::process::id())))
+    Some(std::env::temp_dir().join(format!("git2pkg-run-{millis}-{}.log", std::process::id())))
 }
 
-fn prune_build_logs(dir: &Path, keep: usize) -> usize {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
+/// Removes temporary run logs left behind by processes that no longer exist.
+fn prune_stale_run_logs() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
     };
-    let mut logs: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if !path.is_file() {
-                return None;
-            }
-            let modified = entry.metadata().ok()?.modified().ok()?;
-            Some((modified, path))
-        })
-        .collect();
-    logs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    let mut removed = 0;
-    for (_, path) in logs.into_iter().skip(keep) {
-        if fs::remove_file(&path).is_ok() {
-            removed += 1;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = run_log_owner(&name.to_string_lossy()) else {
+            continue;
+        };
+        if pid == std::process::id() || Path::new(&format!("/proc/{pid}")).exists() {
+            continue;
         }
+        let _ = fs::remove_file(entry.path());
     }
-    removed
+}
+
+/// Process id encoded in `git2pkg-run-<millis>-<pid>.log`.
+fn run_log_owner(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("git2pkg-run-")?;
+    let (_, pid) = rest.rsplit_once('-')?;
+    pid.strip_suffix(".log").unwrap_or(pid).parse().ok()
 }
 
 /// Variants of a package name for a distribution. `webkit2gtk-4.1` is
@@ -11939,6 +11930,35 @@ mod tests {
             packages: vec!["example".to_string()],
         })
         .is_none());
+    }
+
+    #[test]
+    fn temporary_run_log_names_carry_the_owning_process() {
+        assert_eq!(run_log_owner("git2pkg-run-123-42.log"), Some(42));
+        assert_eq!(run_log_owner("foreign-123-42.log"), None);
+        let path = new_run_log_path().expect("temporary path");
+        assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(run_log_owner(&name), Some(std::process::id()));
+        // Run logs never belong to the durable cache.
+        assert!(!path.to_string_lossy().contains(".cache/git2pkg"));
+    }
+
+    #[test]
+    fn stale_run_logs_of_dead_processes_are_removed() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dead = std::env::temp_dir().join(format!("git2pkg-run-{stamp}-{}.log", u32::MAX));
+        let alive =
+            std::env::temp_dir().join(format!("git2pkg-run-{stamp}-{}.log", std::process::id()));
+        fs::write(&dead, "dead\n").unwrap();
+        fs::write(&alive, "alive\n").unwrap();
+        prune_stale_run_logs();
+        assert!(!dead.exists());
+        assert!(alive.exists(), "a running process keeps its log");
+        let _ = fs::remove_file(&alive);
     }
 
     #[test]

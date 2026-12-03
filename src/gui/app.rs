@@ -152,6 +152,12 @@ pub struct Git2PkgApp {
     clipboard: Option<arboard::Clipboard>,
 }
 
+impl Drop for Git2PkgApp {
+    fn drop(&mut self) {
+        self.discard_run_log_file();
+    }
+}
+
 /// Maximum content height of a dialog: the lower button area stays free.
 fn dialog_scroll_height(ctx: &egui::Context) -> f32 {
     (ctx.screen_rect().height() * 0.65).max(160.0)
@@ -685,6 +691,14 @@ impl Git2PkgApp {
         Some(result)
     }
 
+    /// Removes the temporary run log of this process. A file of another
+    /// running process is never touched.
+    fn discard_run_log_file(&mut self) {
+        if let Some(path) = self.current_log_file.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
     /// Complete log for saving: the run file when it exists, otherwise the
     /// live view. The file is never truncated, no matter how long the build ran.
     fn full_log_text(&self) -> String {
@@ -889,7 +903,9 @@ impl Git2PkgApp {
         self.cache_prompt = None;
         self.failed_cache = None;
         self.log.clear();
-        self.current_log_file = None;
+        // The previous run log is only a temporary file; a new attempt starts
+        // a fresh one.
+        self.discard_run_log_file();
         self.step = texts.starting().to_string();
         self.note_log(&format!("$ git2pkg build {} ({})", url, self.target.key()));
 
