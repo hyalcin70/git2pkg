@@ -130,6 +130,10 @@ per GUI nutzbar.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   Die GUI baut immer den Standardbranch des Repositories; `--ref` gibt es nur im Headless-CLI.
   `--release` entfernt den Git-Snapshot-Zusatz aus der Paketversion (`2.2.4.g14e6df0` wird zu `2.2.4`); ein abschließender Entwicklungs-Marker wie `devel` fällt ebenfalls weg (`2.1.5devel` wird zu `2.1.5`). Die GUI bietet denselben Schalter als Checkbox „Paketversion ohne Git-Hash“.
+- Mehrspurige Projekte: Der Scanner protokolliert das Haupt-Build-System und die gefundenen
+  Seitenspuren (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Ein Web-Frontend in
+  `src-ui/` oder `frontend/` wird mit npm, pnpm oder yarn gebaut; die kompilierten Dateien landen im
+  Paket (`<python-paket>/static/frontend/` oder `usr/share/<paket>/frontend/`).
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 - Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.

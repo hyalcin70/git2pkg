@@ -63,6 +63,167 @@ impl BuildSystem {
     }
 }
 
+/// One build track next to the primary system, for example a web frontend or
+/// a documentation generator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BuildTrack {
+    /// What the track produces, for example `web-frontend` or `docs`.
+    #[serde(default)]
+    pub kind: String,
+    /// Detail within the kind, for example the package manager or generator.
+    #[serde(default)]
+    pub detail: String,
+}
+
+impl BuildTrack {
+    fn new(kind: &str, detail: &str) -> Self {
+        Self {
+            kind: kind.to_string(),
+            detail: detail.to_string(),
+        }
+    }
+
+    /// One stable label: `web-frontend:pnpm` or `systemd-units`.
+    pub fn label(&self) -> String {
+        if self.detail.is_empty() {
+            self.kind.clone()
+        } else {
+            format!("{}:{}", self.kind, self.detail)
+        }
+    }
+}
+
+/// What a repository is made of: one primary build system and the side tracks
+/// that accompany it. Never contains a project or repository name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RepoProfile {
+    pub primary: String,
+    pub side_tracks: Vec<BuildTrack>,
+}
+
+impl RepoProfile {
+    pub fn from_root(root: &Path) -> Self {
+        let primary = detect_build_system(root).key().to_string();
+        let mut side_tracks = Vec::new();
+        if let Some(manager) = web_frontend_manager(root) {
+            side_tracks.push(BuildTrack::new("web-frontend", &manager));
+        }
+        if let Some(generator) = documentation_generator(root) {
+            side_tracks.push(BuildTrack::new("docs", &generator));
+        }
+        if has_systemd_units(root) {
+            side_tracks.push(BuildTrack::new("systemd-units", ""));
+        }
+        if has_shell_completions(root) {
+            side_tracks.push(BuildTrack::new("shell-completions", ""));
+        }
+        side_tracks.sort_by_key(|track| track.label());
+        Self {
+            primary,
+            side_tracks,
+        }
+    }
+
+    /// Combined key, primary first: `python+web-frontend:pnpm+docs:sphinx`.
+    pub fn key(&self) -> String {
+        let mut key = self.primary.clone();
+        for track in &self.side_tracks {
+            key.push('+');
+            key.push_str(&track.label());
+        }
+        key
+    }
+
+    /// Recipe keys from the most specific to the plain primary track, so a
+    /// project with the same primary but other side tracks still finds one.
+    pub fn recipe_keys(&self) -> Vec<String> {
+        vec![self.key(), self.primary.clone()]
+    }
+
+    /// One line for the build log.
+    pub fn log_line(&self) -> String {
+        let tracks = self
+            .side_tracks
+            .iter()
+            .map(BuildTrack::label)
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "[profile] primary={}, side_tracks=[{}]",
+            self.primary, tracks
+        )
+    }
+}
+
+/// Directory that holds a web frontend and its package manager.
+fn web_frontend_manager(root: &Path) -> Option<String> {
+    let ui = ["src-ui", "frontend"]
+        .iter()
+        .map(|dir| root.join(dir))
+        .find(|dir| dir.join("package.json").is_file())?;
+    let declared = package_manager_field(&ui);
+    if ui.join("pnpm-lock.yaml").is_file() || declared.as_deref() == Some("pnpm") {
+        return Some("pnpm".to_string());
+    }
+    if ui.join("yarn.lock").is_file() || declared.as_deref() == Some("yarn") {
+        return Some("yarn".to_string());
+    }
+    Some("npm".to_string())
+}
+
+/// `"packageManager": "pnpm@9.1.0"` from the frontend's package.json.
+fn package_manager_field(ui: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(ui.join("package.json")).ok()?;
+    let re = regex::Regex::new(r#""packageManager"\s*:\s*"([^"@]+)"#).ok()?;
+    re.captures(&text).map(|caps| caps[1].to_ascii_lowercase())
+}
+
+fn documentation_generator(root: &Path) -> Option<String> {
+    if root.join("docs/conf.py").is_file() {
+        return Some("sphinx".to_string());
+    }
+    if root.join("mkdocs.yml").is_file() || root.join("mkdocs.yaml").is_file() {
+        return Some("mkdocs".to_string());
+    }
+    for config in ["docusaurus.config.js", "docusaurus.config.ts"] {
+        if root.join(config).is_file() {
+            return Some("docusaurus".to_string());
+        }
+    }
+    None
+}
+
+fn has_systemd_units(root: &Path) -> bool {
+    std::fs::read_dir(root.join("packaging/systemd"))
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "service")
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn has_shell_completions(root: &Path) -> bool {
+    ["completions", "packaging/completions"].iter().any(|dir| {
+        std::fs::read_dir(root.join(dir))
+            .map(|entries| {
+                entries.flatten().any(|entry| {
+                    matches!(
+                        entry
+                            .path()
+                            .extension()
+                            .and_then(|extension| extension.to_str()),
+                        Some("bash" | "fish" | "zsh")
+                    )
+                })
+            })
+            .unwrap_or(false)
+    })
+}
+
 /// Generic, reproducible structure signature of a repository.
 /// Never contains the project or repository name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -953,6 +1114,76 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_profile_reports_the_primary_and_side_tracks() {
+        let root = std::env::temp_dir().join(format!("git2pkg-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src-ui")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::create_dir_all(root.join("packaging/systemd")).unwrap();
+        std::fs::create_dir_all(root.join("packaging/completions")).unwrap();
+        std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+        std::fs::write(root.join("src-ui/package.json"), "{}").unwrap();
+        std::fs::write(root.join("src-ui/pnpm-lock.yaml"), "lockfileVersion: 9\n").unwrap();
+        std::fs::write(root.join("docs/conf.py"), "").unwrap();
+        std::fs::write(root.join("packaging/systemd/example.service"), "[Unit]\n").unwrap();
+        std::fs::write(
+            root.join("packaging/completions/example.fish"),
+            "complete -c example\n",
+        )
+        .unwrap();
+
+        let profile = RepoProfile::from_root(&root);
+        assert_eq!(profile.primary, "python");
+        assert_eq!(
+            profile.key(),
+            "python+docs:sphinx+shell-completions+systemd-units+web-frontend:pnpm"
+        );
+        assert_eq!(
+            profile.recipe_keys(),
+            vec![
+                "python+docs:sphinx+shell-completions+systemd-units+web-frontend:pnpm".to_string(),
+                "python".to_string()
+            ]
+        );
+        assert_eq!(
+            profile.log_line(),
+            "[profile] primary=python, side_tracks=[docs:sphinx, shell-completions, systemd-units, web-frontend:pnpm]"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_profile_reads_the_declared_frontend_package_manager() {
+        let root = std::env::temp_dir().join(format!("git2pkg-pm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("frontend")).unwrap();
+        std::fs::write(root.join("CMakeLists.txt"), "project(sample)\n").unwrap();
+        std::fs::write(
+            root.join("frontend/package.json"),
+            "{\"packageManager\":\"yarn@4.2.2\"}",
+        )
+        .unwrap();
+
+        let profile = RepoProfile::from_root(&root);
+        assert_eq!(profile.primary, "cmake");
+        assert_eq!(profile.key(), "cmake+web-frontend:yarn");
+        assert_eq!(
+            profile.log_line(),
+            "[profile] primary=cmake, side_tracks=[web-frontend:yarn]"
+        );
+
+        // A repository without side tracks keeps the plain primary key.
+        std::fs::remove_dir_all(root.join("frontend")).unwrap();
+        let profile = RepoProfile::from_root(&root);
+        assert_eq!(profile.key(), "cmake");
+        assert_eq!(
+            profile.log_line(),
+            "[profile] primary=cmake, side_tracks=[]"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_signature_contains_no_project_or_url_information() {

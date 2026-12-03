@@ -3780,15 +3780,22 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     )));
 
     let fingerprint = ProjectFingerprint::from_root(&src);
+    // One primary build system and every side track next to it, logged so a
+    // report shows what the scanner saw.
+    let profile = crate::core::detector::RepoProfile::from_root(&src);
+    let _ = tx.send(BuildEvent::Log(profile.log_line()));
     // Learned healing blocks are stored per technical structure, not per
     // repository, so another project with the same structure can reuse them.
     let repo_signature = crate::core::detector::RepoSignature::from_root(&src, family);
     let signature_key = repo_signature.key();
     let has_deps = has_local_dependencies(&src);
     let mut learned_packages: Vec<String> = Vec::new();
-    if let Some((recipe, _exact)) =
-        mappings.apply_learned_recipe(&config.url, &fingerprint.signature, family)
-    {
+    if let Some((recipe, _exact)) = mappings.apply_learned_recipe(
+        &config.url,
+        &fingerprint.signature,
+        family,
+        &profile.recipe_keys(),
+    ) {
         if let Some(strategy) = BuildStrategy::from_key(&recipe.strategy) {
             if recipe_strategy_usable(strategy, has_deps, deps_available) {
                 config.strategy = strategy;
@@ -4452,6 +4459,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 let recipe = BuildRecipe {
                     signature: fingerprint.signature.clone(),
                     family: family.to_string(),
+                    tracks: profile.key(),
                     strategy: effective_strategy.key().to_string(),
                     skip_deps: config.skip_deps,
                     cmake_compat: config.cmake_compat,
@@ -6534,17 +6542,15 @@ fn python_frontend_stage_step(name: &str) -> String {
     let share = format!("usr/share/{name}/frontend");
     r#"frontend_src="${G2P_FRONTEND_DIR:-/work/frontend}"
 if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
-  frontend_target=""
+  frontend_copied=0
   for static_dir in "$pkgdir"/usr/lib/python3*/site-packages/*/static "$pkgdir"/usr/lib/python3*/dist-packages/*/static "$pkgdir"/usr/lib/python3/dist-packages/*/static; do
     [ -d "$static_dir" ] || continue
-    frontend_target="$static_dir/frontend"
-    break
+    mkdir -p "$static_dir/frontend"
+    cp -a "$frontend_src"/. "$static_dir/frontend"/
+    echo "[python] frontend assets copied to $static_dir/frontend" >&2
+    frontend_copied=1
   done
-  if [ -n "$frontend_target" ]; then
-    mkdir -p "$frontend_target"
-    cp -a "$frontend_src"/. "$frontend_target"/
-    echo "[python] frontend assets copied to $frontend_target" >&2
-  else
+  if [ "$frontend_copied" -eq 0 ]; then
     mkdir -p "$pkgdir/__SHARE__"
     cp -a "$frontend_src"/. "$pkgdir/__SHARE__"/
     echo "[python] frontend assets copied to $pkgdir/__SHARE__" >&2
@@ -8751,7 +8757,7 @@ mod tests {
         assert!(step.contains("if [ -n \"$wheel\" ]; then"), "{step}");
         // Frontend assets are staged into the package, never left in a marker.
         assert!(!step.contains("__GIT2PKG_FRONTEND__"), "{step}");
-        assert!(step.contains("frontend_target"), "{step}");
+        assert!(step.contains("$static_dir/frontend"), "{step}");
         assert!(step.contains("usr/share/example/frontend"), "{step}");
         let source_installs = step
             .lines()
@@ -9108,6 +9114,16 @@ mod tests {
         assert!(static_dir.join("frontend/index.html").is_file());
         assert!(static_dir.join("frontend/assets/app.js").is_file());
         assert!(!pkgdir.join("usr/share/sample-pkg").exists());
+
+        // Several packages with a static directory all receive the assets.
+        let pkgdir = root.join("pkg-multi");
+        let first = pkgdir.join("usr/lib/python3.12/site-packages/one/static");
+        let second = pkgdir.join("usr/lib/python3.12/site-packages/two/static");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        assert!(run(&pkgdir));
+        assert!(first.join("frontend/index.html").is_file());
+        assert!(second.join("frontend/index.html").is_file());
 
         // No static directory: the share path is used.
         let pkgdir = root.join("pkg-share");

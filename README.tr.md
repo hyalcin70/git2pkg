@@ -129,6 +129,10 @@ kullanılabiliyor.
 - İsteğe bağlı başsız mod: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   Arayüz her zaman deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
   `--release`, paket sürümünden Git anlık görüntü ekini kaldırır (`2.2.4.g14e6df0` -> `2.2.4`); sondaki `devel` gibi bir geliştirme işareti de kaldırılır (`2.1.5devel` -> `2.1.5`). Arayüz aynı anahtarı „Git hash olmadan paket sürümü“ onay kutusu olarak sunar.
+- Çok izli projeler: Tarayıcı, ana derleme sistemini ve bulduğu yan izleri günlüğe yazar
+  (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). `src-ui/` veya `frontend/` altındaki
+  web arayüzü npm, pnpm ya da yarn ile derlenir; derlenen dosyalar pakete eklenir
+  (`<python-paketi>/static/frontend/` veya `usr/share/<paket>/frontend/`).
 - Öğrenilen eşleştirmeleri `git2pkg --reset-learning` ile sıfırla (Git deposu önbelleği korunur).
 - Öğrenilen bağımlılık eşleştirmelerini `git2pkg --explain-learning` ile görüntüle.
 - Projenin kendi `.desktop`, simge, man sayfası ve standart `packaging/` dosyalarını (udev, polkit, systemd, sysusers, modprobe) paketler; `Exec` yolu eksik olan systemd unit'leri atlanır.

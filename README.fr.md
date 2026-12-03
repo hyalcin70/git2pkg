@@ -139,6 +139,10 @@ simple interface graphique.
 - Mode headless optionnel : `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   L'interface compile toujours la branche par défaut du dépôt ; `--ref` n'est disponible que dans la CLI headless.
   `--release` supprime le suffixe d'instantané Git de la version du paquet (`2.2.4.g14e6df0` devient `2.2.4`) ; un marqueur de développement final comme `devel` est également retiré (`2.1.5devel` devient `2.1.5`). L'interface propose le même réglage via la case « Version du paquet sans hash Git ».
+- Projets multi-pistes : le scanner journalise le système de compilation principal et les pistes
+  secondaires détectées (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Un frontend web
+  dans `src-ui/` ou `frontend/` est compilé avec npm, pnpm ou yarn, et ses fichiers compilés sont inclus
+  dans le paquet (`<paquet-python>/static/frontend/` ou `usr/share/<paquet>/frontend/`).
 - Réinitialisez les correspondances apprises avec `git2pkg --reset-learning` (le cache du dépôt Git est conservé).
 - Affichez les correspondances de dépendances apprises avec `git2pkg --explain-learning`.
 - Intègre les fichiers `.desktop`, icônes, pages de manuel et fichiers standardisés `packaging/` du projet (udev, polkit, systemd, sysusers, modprobe) ; les unités systemd dont le chemin `Exec` manque sont ignorées.

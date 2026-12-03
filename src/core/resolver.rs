@@ -818,6 +818,10 @@ pub struct BuildRecipe {
     pub submodule_fix: bool,
     #[serde(default)]
     pub packages: Vec<String>,
+    /// Combined primary and side tracks (`python+web-frontend:pnpm`), used as
+    /// a second reusable key next to the structure signature.
+    #[serde(default)]
+    pub tracks: String,
     /// Only fully verified recipes may be reused later.
     #[serde(default)]
     pub verified: bool,
@@ -2160,11 +2164,31 @@ impl MappingStore {
         // exactly the family it was learned for.
         let repo_key = format!("repo:{}:{}", repo_hash(url), recipe.family);
         let signature_key = format!("sig:{}:{}", recipe.signature, recipe.family);
+        // Track keys carry the experience to other projects: the combined key
+        // keeps the side-track composition, the primary key is the fallback.
+        let track_key = if recipe.tracks.is_empty() {
+            None
+        } else {
+            Some(format!("tracks:{}:{}", recipe.tracks, recipe.family))
+        };
+        let primary_key = recipe
+            .tracks
+            .split('+')
+            .next()
+            .filter(|primary| !primary.is_empty())
+            .map(|primary| format!("tracks:{primary}:{}", recipe.family));
         recipe.verified = true;
         let changed = self.build_recipes.get(&repo_key) != Some(&recipe)
             || self.build_recipes.get(&signature_key) != Some(&recipe);
         self.build_recipes.insert(repo_key.clone(), recipe.clone());
-        self.build_recipes.insert(signature_key.clone(), recipe);
+        self.build_recipes
+            .insert(signature_key.clone(), recipe.clone());
+        for key in track_key.iter().chain(primary_key.iter()) {
+            if key != &signature_key {
+                self.build_recipes.insert(key.clone(), recipe.clone());
+                self.touch(format!("recipes:{}", key));
+            }
+        }
         self.touch(format!("recipes:{}", repo_key));
         self.touch(format!("recipes:{}", signature_key));
         if changed {
@@ -2228,12 +2252,14 @@ impl MappingStore {
         self.save();
     }
 
-    /// First the exact repo hit, then the generic structure signature.
+    /// First the exact repo hit, then the generic structure signature, then
+    /// the track keys (combined first, plain primary last).
     pub fn apply_learned_recipe(
         &self,
         url: &str,
         signature: &str,
         family: &str,
+        track_keys: &[String],
     ) -> Option<(BuildRecipe, bool)> {
         let verified = |recipe: Option<&BuildRecipe>| recipe.filter(|r| r.verified).cloned();
         verified(
@@ -2247,6 +2273,12 @@ impl MappingStore {
                     .get(&format!("sig:{}:{}", signature, family)),
             )
             .map(|recipe| (recipe, false))
+        })
+        .or_else(|| {
+            track_keys.iter().find_map(|key| {
+                verified(self.build_recipes.get(&format!("tracks:{key}:{family}")))
+                    .map(|recipe| (recipe, false))
+            })
         })
     }
 
@@ -3930,6 +3962,69 @@ mod tests {
     }
 
     #[test]
+    fn recipes_carry_across_projects_by_track_key() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-tracks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        store.record_build_recipe(
+            "https://example.invalid/a",
+            BuildRecipe {
+                signature: "arch|python|web|".to_string(),
+                family: "arch".to_string(),
+                tracks: "python+web-frontend:pnpm".to_string(),
+                strategy: "Default".to_string(),
+                packages: vec!["pkg-a".to_string()],
+                ..BuildRecipe::default()
+            },
+        );
+
+        // Another project with the same primary and side tracks reuses it.
+        let (recipe, exact) = store
+            .apply_learned_recipe(
+                "https://example.invalid/b",
+                "unrelated-signature",
+                "arch",
+                &["python+web-frontend:pnpm".to_string(), "python".to_string()],
+            )
+            .expect("combined track recipe");
+        assert!(!exact, "a track hit is not a repository hit");
+        assert_eq!(recipe.packages, vec!["pkg-a".to_string()]);
+
+        // Other side tracks still fall back to the plain primary track.
+        let (recipe, _) = store
+            .apply_learned_recipe(
+                "https://example.invalid/c",
+                "unrelated-signature",
+                "arch",
+                &["python+docs:sphinx".to_string(), "python".to_string()],
+            )
+            .expect("primary track fallback");
+        assert_eq!(recipe.packages, vec!["pkg-a".to_string()]);
+
+        // A different primary track does not match.
+        assert!(store
+            .apply_learned_recipe(
+                "https://example.invalid/d",
+                "unrelated-signature",
+                "arch",
+                &["cmake".to_string()]
+            )
+            .is_none());
+
+        // Recipes are family-scoped: another family finds nothing.
+        assert!(store
+            .apply_learned_recipe(
+                "https://example.invalid/e",
+                "unrelated-signature",
+                "debian",
+                &["python+web-frontend:pnpm".to_string(), "python".to_string()]
+            )
+            .is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn packages_and_flags_combine_for_the_same_structure() {
         let dir =
             std::env::temp_dir().join(format!("git2pkg-structure-combine-{}", std::process::id()));
@@ -4882,14 +4977,14 @@ but this file does not exist"
             },
         );
         assert!(store
-            .apply_learned_recipe("example-app", "cmake", "arch")
+            .apply_learned_recipe("example-app", "cmake", "arch", &[])
             .is_some());
         // Debian must not reuse Arch package names.
         assert!(store
-            .apply_learned_recipe("example-app", "cmake", "debian")
+            .apply_learned_recipe("example-app", "cmake", "debian", &[])
             .is_none());
         assert!(store
-            .apply_learned_recipe("other-app", "cmake", "debian")
+            .apply_learned_recipe("other-app", "cmake", "debian", &[])
             .is_none());
         let _ = fs::remove_file(path);
     }
@@ -4918,12 +5013,12 @@ but this file does not exist"
 
         let reloaded = MappingStore::from_path(path);
         let (exact, is_exact) = reloaded
-            .apply_learned_recipe("example-app", "cmake+deps_dir+repo_script", "arch")
+            .apply_learned_recipe("example-app", "cmake+deps_dir+repo_script", "arch", &[])
             .unwrap();
         assert!(is_exact);
         assert!(exact.skip_deps);
         let (similar, by_signature) = reloaded
-            .apply_learned_recipe("sample-tool", "cmake+deps_dir+repo_script", "arch")
+            .apply_learned_recipe("sample-tool", "cmake+deps_dir+repo_script", "arch", &[])
             .unwrap();
         assert!(!by_signature);
         assert_eq!(similar.strategy, "SystemLibsOnly");
@@ -5011,7 +5106,7 @@ but this file does not exist"
 
         let reloaded = MappingStore::from_path(path);
         let (recipe, exact) = reloaded
-            .apply_learned_recipe("example-app", "cmake", "arch")
+            .apply_learned_recipe("example-app", "cmake", "arch", &[])
             .unwrap();
         assert!(exact);
         assert_eq!(recipe.signature, "cmake");
@@ -5127,7 +5222,7 @@ but this file does not exist"
         // A program entry alone is not a verified recipe.
         let unverified = MappingStore::from_path(path.clone());
         assert!(unverified
-            .apply_learned_recipe("example-app", "cmake-signature", "arch")
+            .apply_learned_recipe("example-app", "cmake-signature", "arch", &[])
             .is_none());
 
         store.record_build_recipe(
@@ -5144,7 +5239,7 @@ but this file does not exist"
         store.record_repo_packages("example-app", "cmake-signature", "arch", &packages);
         let reloaded = MappingStore::from_path(path);
         let (recipe, exact) = reloaded
-            .apply_learned_recipe("example-app", "cmake-signature", "arch")
+            .apply_learned_recipe("example-app", "cmake-signature", "arch", &[])
             .unwrap();
         assert!(exact);
         assert!(recipe.verified);

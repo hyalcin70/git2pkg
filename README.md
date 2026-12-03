@@ -124,6 +124,10 @@ simple GUI.
 - Optional headless mode: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   The GUI always builds the repository's default branch; `--ref` is available in the headless CLI only.
   `--release` drops the Git snapshot suffix from the package version (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the same switch as the checkbox "Package version without Git hash".
+- Multi-track projects: the scanner logs the primary build system and the side tracks it found
+  (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). A web frontend in `src-ui/` or
+  `frontend/` is built with npm, pnpm or yarn, and its compiled assets are shipped in the package
+  (`<python-package>/static/frontend/` or `usr/share/<package>/frontend/`).
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 - Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.
