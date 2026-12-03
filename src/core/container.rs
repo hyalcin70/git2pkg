@@ -6717,9 +6717,24 @@ for candidate in src-ui frontend; do
 done
 if [ -n "$ui_dir" ]; then
   echo "[python] building the web frontend in $ui_dir" >&2
+  ui_pm=npm
+  if [ -f "$ui_dir/pnpm-lock.yaml" ] || grep -q '"packageManager"[[:space:]]*:[[:space:]]*"pnpm' "$ui_dir/package.json"; then
+    ui_pm=pnpm
+  elif [ -f "$ui_dir/yarn.lock" ] || grep -q '"packageManager"[[:space:]]*:[[:space:]]*"yarn' "$ui_dir/package.json"; then
+    ui_pm=yarn
+  fi
+  echo "[python] frontend package manager: $ui_pm" >&2
   # npm needs a writable cache when the build runs as root; a failing build
   # must never leave a Python package without its frontend assets.
-  ( export HOME=/tmp; cd "$ui_dir" && (npm ci || npm install) && npm run build ) || exit 1
+  ( export HOME=/tmp; cd "$ui_dir"
+    case "$ui_pm" in
+      pnpm) command -v pnpm >/dev/null 2>&1 || corepack enable pnpm >/dev/null 2>&1 || npm install -g pnpm
+            ( pnpm install --frozen-lockfile || pnpm install ) && pnpm run build ;;
+      yarn) command -v yarn >/dev/null 2>&1 || corepack enable yarn >/dev/null 2>&1 || npm install -g yarn
+            ( yarn install --frozen-lockfile || yarn install ) && yarn build ;;
+      *)    ( npm ci || npm install ) && npm run build ;;
+    esac
+  ) || exit 1
 fi
 python3 -m pip wheel --no-deps -w /work/dist ."#
             .to_string(),
@@ -8761,6 +8776,156 @@ mod tests {
         assert!(!cmake.join("\n").contains("npm"), "{cmake:?}");
     }
 
+    /// Writes an executable stand-in for a tool that records its call.
+    fn fake_frontend_tool(bin: &Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Runs the Python build step for one frontend layout and returns the
+    /// commands the stand-in tools saw.
+    fn run_frontend_build(
+        root: &Path,
+        bin: &Path,
+        package_json: &str,
+        lock: Option<(&str, &str)>,
+    ) -> (bool, Vec<String>) {
+        let work = root.join("work");
+        let ui = work.join("src-ui");
+        let _ = fs::remove_dir_all(&ui);
+        fs::create_dir_all(&ui).unwrap();
+        fs::write(ui.join("package.json"), package_json).unwrap();
+        if let Some((name, content)) = lock {
+            fs::write(ui.join(name), content).unwrap();
+        }
+        let marker = root.join("calls.txt");
+        let _ = fs::remove_file(&marker);
+        let script = format!(
+            "cd {}\n{}\n",
+            work.display(),
+            binary_build_step(&BuildSystem::Python)
+        );
+        let status = std::process::Command::new("bash")
+            .arg("-eo")
+            .arg("pipefail")
+            .arg("-c")
+            .arg(&script)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("G2P_MARKER", &marker)
+            .env("G2P_BIN", bin)
+            .status()
+            .expect("bash");
+        let calls = fs::read_to_string(&marker)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        (status.success(), calls)
+    }
+
+    #[test]
+    fn frontend_package_manager_is_detected() {
+        let root = std::env::temp_dir().join(format!("g2p-py-pm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for tool in ["npm", "pnpm", "yarn", "python3"] {
+            fake_frontend_tool(
+                &bin,
+                tool,
+                &format!("echo \"{tool} $*\" >> \"$G2P_MARKER\""),
+            );
+        }
+        fs::create_dir_all(root.join("work")).unwrap();
+
+        let minimal = "{\"scripts\":{\"build\":\"true\"}}";
+        let run = |package_json: &str, lock: Option<(&str, &str)>| -> (bool, Vec<String>) {
+            run_frontend_build(&root, &bin, package_json, lock)
+        };
+
+        // npm is the default.
+        let (ok, calls) = run(minimal, None);
+        assert!(ok, "{calls:?}");
+        assert!(calls.iter().any(|call| call == "npm ci"), "{calls:?}");
+        assert!(
+            calls.iter().any(|call| call == "npm run build"),
+            "{calls:?}"
+        );
+        assert!(
+            !calls.iter().any(|call| call.starts_with("pnpm")),
+            "{calls:?}"
+        );
+        assert!(calls.last().unwrap().starts_with("python3"), "{calls:?}");
+
+        // pnpm via lock file and via the packageManager field.
+        for (package_json, lock) in [
+            (minimal, Some(("pnpm-lock.yaml", "lockfileVersion: 9\n"))),
+            ("{\"packageManager\":\"pnpm@9.1.0\"}", None),
+        ] {
+            let (ok, calls) = run(package_json, lock);
+            assert!(ok, "{calls:?}");
+            assert!(
+                calls
+                    .iter()
+                    .any(|call| call == "pnpm install --frozen-lockfile"),
+                "{calls:?}"
+            );
+            assert!(
+                calls.iter().any(|call| call == "pnpm run build"),
+                "{calls:?}"
+            );
+            assert!(!calls.iter().any(|call| call == "npm ci"), "{calls:?}");
+            assert!(calls.last().unwrap().starts_with("python3"), "{calls:?}");
+        }
+
+        // yarn via lock file and via the packageManager field.
+        for (package_json, lock) in [
+            (minimal, Some(("yarn.lock", "# yarn lockfile\n"))),
+            ("{\"packageManager\":\"yarn@4.2.2\"}", None),
+        ] {
+            let (ok, calls) = run(package_json, lock);
+            assert!(ok, "{calls:?}");
+            assert!(
+                calls
+                    .iter()
+                    .any(|call| call == "yarn install --frozen-lockfile"),
+                "{calls:?}"
+            );
+            assert!(calls.iter().any(|call| call == "yarn build"), "{calls:?}");
+            assert!(!calls.iter().any(|call| call == "npm ci"), "{calls:?}");
+        }
+
+        // pnpm is not in the image: corepack provides it before the install.
+        let bare = root.join("bin-bare");
+        fs::create_dir_all(&bare).unwrap();
+        for tool in ["npm", "yarn", "python3"] {
+            fake_frontend_tool(
+                &bare,
+                tool,
+                &format!("echo \"{tool} $*\" >> \"$G2P_MARKER\""),
+            );
+        }
+        fake_frontend_tool(
+            &bare,
+            "corepack",
+            "echo \"corepack $*\" >> \"$G2P_MARKER\"\nprintf '#!/bin/sh\\necho \"pnpm $*\" >> \"$G2P_MARKER\"\\n' > \"$G2P_BIN/pnpm\"\nchmod +x \"$G2P_BIN/pnpm\"",
+        );
+        let (ok, calls) =
+            run_frontend_build(&root, &bare, "{\"packageManager\":\"pnpm@9.1.0\"}", None);
+        assert!(ok, "{calls:?}");
+        assert!(
+            calls.iter().any(|call| call == "corepack enable pnpm"),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|call| call == "pnpm run build"),
+            "{calls:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_failing_frontend_build_stops_the_python_build() {
         let root = std::env::temp_dir().join(format!("g2p-py-ui-run-{}", std::process::id()));
@@ -8839,6 +9004,15 @@ mod tests {
         for needle in [
             "src-ui",
             "frontend",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "\"packageManager\"",
+            "corepack enable pnpm",
+            "npm install -g pnpm",
+            "corepack enable yarn",
+            "npm install -g yarn",
+            "pnpm run build",
+            "yarn build",
             "npm ci",
             "npm install",
             "npm run build",
