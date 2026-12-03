@@ -176,17 +176,17 @@ the repository structure or the workflow changes.
   it into `<python-package>/static/frontend/` when the wheel ships a `static/`
   directory, otherwise into `usr/share/<package>/frontend/`. Overrides:
   `G2P_FRONTEND_DIR` (staging path, tests use it). A Django-style app
-  (`templates/`, `apps.py` or `settings.py`+`urls.py`, no `static/`) gets
-  `<app>/static/frontend/` created as well. If it has a `templates/` directory
-  without an `index.html`, the primary entry page is copied there and an
-  existing `<base href="...">` is pointed at `/static/frontend/<locale>/` (or
-  `/static/frontend/` without a locale), so the SPA finds its bundles. Before
-  the package metadata is written, every `python-*`/`python3-*` runtime
-  dependency is checked against the configured repositories (`pacman -Si`,
-  `apt-cache show`, `dnf repoquery`, `zypper search`); unavailable ones are
-  dropped and logged as `[python] skipped unavailable distro dependencies: ...`
-  (on Arch they become `optdepend`), so the installer never fails on a package
-  the distribution does not ship.
+  (`templates/`, `apps.py`, `urls.py` or `views.py`, no `static/`) gets
+  `<app>/static/frontend/` created as well. When no `templates/index.html`
+  exists yet - the directory is created when missing - the primary entry page is
+  copied there and an existing `<base href="...">` is pointed at
+  `/static/frontend/<locale>/` (or `/static/frontend/` without a locale), so the
+  SPA finds its bundles. Before the package metadata is written, every
+  `python-*`/`python3-*` runtime dependency is checked against the configured
+  repositories (`pacman -Si`, `apt-cache show`, `dnf repoquery`, `zypper
+  search`); unavailable ones are dropped and logged as `[python] skipped
+  unavailable distro dependencies: ...` (on Arch they become `optdepend`), so
+  the installer never fails on a package the distribution does not ship.
 - **Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
   distribution no longer provides (`family:linker_name` → archive name). Only
   after every package attempt for that `MissingDep::Library` failed does git2pkg

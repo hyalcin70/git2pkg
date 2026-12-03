@@ -6574,7 +6574,7 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
   for app_dir in "$pkgdir"/usr/lib/python3*/site-packages/* "$pkgdir"/usr/lib/python3*/dist-packages/* "$pkgdir"/usr/lib/python3/dist-packages/*; do
     [ -d "$app_dir" ] || continue
     case "$app_dir" in *.dist-info|*.egg-info|*/__pycache__) continue ;; esac
-    if [ -d "$app_dir/templates" ] || [ -f "$app_dir/apps.py" ] || { [ -f "$app_dir/settings.py" ] && [ -f "$app_dir/urls.py" ]; }; then
+    if [ -d "$app_dir/templates" ] || [ -f "$app_dir/apps.py" ] || [ -f "$app_dir/urls.py" ] || [ -f "$app_dir/views.py" ]; then
       if [ ! -d "$app_dir/static" ]; then
         mkdir -p "$app_dir/static/frontend"
         cp -a "$frontend_src"/. "$app_dir/static/frontend"/
@@ -6583,7 +6583,8 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
       fi
       # The SPA entry page belongs into the app's templates; its base tag must
       # point at the staged assets, with the locale folder when there is one.
-      if [ -d "$app_dir/templates" ] && [ ! -f "$app_dir/templates/index.html" ]; then
+      if [ ! -f "$app_dir/templates/index.html" ]; then
+        mkdir -p "$app_dir/templates"
         ui_index="$frontend_src/index.html"
         ui_base="/static/frontend/"
         if [ ! -f "$ui_index" ]; then
@@ -9321,6 +9322,21 @@ mod tests {
             index.contains("<base href=\"/static/frontend/en-US/\">"),
             "{index}"
         );
+
+        // A web app subpackage with urls.py and no templates/ directory gets
+        // the entry page and the directory created.
+        let pkgdir = root.join("pkg-django-urls");
+        let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("urls.py"), "urlpatterns = []\n").unwrap();
+        fs::write(app.join("views.py"), "").unwrap();
+        assert!(run_with(&pkgdir, &root.join("staged-index")));
+        let index = fs::read_to_string(app.join("templates/index.html")).unwrap();
+        assert!(
+            index.contains("<base href=\"/static/frontend/\">"),
+            "{index}"
+        );
+        assert!(app.join("static/frontend/index.html").is_file());
 
         // Nothing staged: no directory is created.
         let pkgdir = root.join("pkg-empty");
