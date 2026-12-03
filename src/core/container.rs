@@ -4033,6 +4033,15 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 return Err(abort_running_build(&container, config, tx));
             }
             if config.target == TargetFormat::NativePackage {
+                // The recipe names what this build really verified. Packages it
+                // only inherited (a candidate that pulled the provider, or an
+                // older recipe) are not part of it.
+                let mut recipe_packages = from_structure.clone();
+                for package in &verified_packages {
+                    if !recipe_packages.contains(package) {
+                        recipe_packages.push(package.clone());
+                    }
+                }
                 let recipe = BuildRecipe {
                     signature: fingerprint.signature.clone(),
                     family: family.to_string(),
@@ -4041,7 +4050,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     cmake_compat: config.cmake_compat,
                     cstdint_fix: config.cstdint_fix,
                     submodule_fix: config.submodule_fix,
-                    packages: extra_packages.clone(),
+                    packages: recipe_packages.clone(),
                     verified: false,
                 };
                 mappings.record_build_recipe(&config.url, recipe);
@@ -4049,7 +4058,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     &config.url,
                     &fingerprint.signature,
                     family,
-                    &extra_packages,
+                    &recipe_packages,
                 );
                 mappings.clear_incomplete_strategy(&config.url, strategy_name);
                 let _ = tx.send(BuildEvent::Log(format!(
