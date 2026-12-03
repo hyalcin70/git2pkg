@@ -884,7 +884,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 13;
+pub const RECIPE_SCHEMA_VERSION: u32 = 14;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1182,6 +1182,27 @@ fn abstract_error_line(line: &str) -> String {
 ///
 /// Only an explicit example command inside an error line counts: guessing
 /// features is dangerous because many crates have mutually exclusive ones.
+/// Module names from `CMake Error at .../Find<Pkg>.cmake` lines.
+///
+/// Only the project's own finder can fail here; a standard module lives below
+/// `/usr/share/cmake` and is never a project dependency.
+pub fn failed_finder_modules(output: &str) -> Vec<String> {
+    let regex = compiled_regex(r"(?i)cmake error at ([^\n]*?Find([A-Za-z0-9_+\-]+)\.cmake)");
+    let mut modules: Vec<String> = Vec::new();
+    for captures in regex.captures_iter(output) {
+        // CMake's own module collection is never a project finder.
+        let path = captures[1].to_ascii_lowercase();
+        if path.contains("/usr/share/cmake") || path.contains("/usr/local/share/cmake") {
+            continue;
+        }
+        let module = captures[2].to_string();
+        if !modules.contains(&module) {
+            modules.push(module);
+        }
+    }
+    modules
+}
+
 /// Namespaces from CMake's generate-time error
 /// `Target "..." links to: <Ns>::<Target> but the target was not found`.
 ///
@@ -4319,6 +4340,29 @@ mod tests {
             .expect("recipe");
         assert_eq!(recipe.cargo_features, "--features sqlite");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_project_finders_are_read_from_cmake_errors() {
+        let output = "CMake Error at cmake/modules/FindExampleModule.cmake:42 (message):\n  Cannot find ExampleModule library 'example_cxx'\n";
+        assert_eq!(
+            failed_finder_modules(output),
+            vec!["ExampleModule".to_string()]
+        );
+        let multiple = "CMake Error at /work/src/CMake/FindFoo.cmake:3 (find_package):\n  nope\nCMake Error at cmake/modules/FindBar.cmake:9 (message):\n  nope\n";
+        assert_eq!(
+            failed_finder_modules(multiple),
+            vec!["Foo".to_string(), "Bar".to_string()]
+        );
+        // A standard CMake module in a search path is not a project finder.
+        assert!(failed_finder_modules(
+            "CMake Error at /usr/share/cmake-3.28/Modules/FindZLIB.cmake:1 (message): nope"
+        )
+        .is_empty());
+        assert!(
+            failed_finder_modules("CMake Error at CMakeLists.txt:10 (find_package): nope")
+                .is_empty()
+        );
     }
 
     #[test]

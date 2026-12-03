@@ -9,11 +9,11 @@ use crate::core::resolver::{
     analyze_output, candidate_names, classify_failure, cmake_alternative_flags,
     cmake_option_flags_from_text, dependency_id, detect_abi_mismatch, detect_build_fixes,
     detect_repo_script_distro_rejection, detect_source_group_error, dso_missing_libraries,
-    family_key, file_database_packages, is_cmake_policy_error, is_compiled_build_system,
-    is_compiler_too_old, is_transient_network_error, last_build_error, missing_imported_namespaces,
-    packages_from_file_database, packages_from_search, probe_commands, search_command,
-    should_penalize_mapping, tool_file_database_commands, valid_package_name, BuildRecipe,
-    FailureKind, HealingRule, MappingStore, MissingDep, SourceGroupError,
+    failed_finder_modules, family_key, file_database_packages, is_cmake_policy_error,
+    is_compiled_build_system, is_compiler_too_old, is_transient_network_error, last_build_error,
+    missing_imported_namespaces, packages_from_file_database, packages_from_search, probe_commands,
+    search_command, should_penalize_mapping, tool_file_database_commands, valid_package_name,
+    BuildRecipe, FailureKind, HealingRule, MappingStore, MissingDep, SourceGroupError,
 };
 use crate::gui::i18n::{Language, Texts};
 use regex::Regex;
@@ -2746,6 +2746,19 @@ fn cmake_verification_probe(safe: &str) -> String {
     )
 }
 
+/// Config search roots for a bundled build, local superbuild first.
+const CMAKE_CONFIG_ROOTS_BUNDLED: &str =
+    "/work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local";
+const CMAKE_CONFIG_ROOTS_SYSTEM: &str = "/usr /usr/local";
+
+fn cmake_config_roots(use_bundled: bool) -> &'static str {
+    if use_bundled {
+        CMAKE_CONFIG_ROOTS_BUNDLED
+    } else {
+        CMAKE_CONFIG_ROOTS_SYSTEM
+    }
+}
+
 fn find_cmake_config(
     container: &BuildContainer,
     safe: &str,
@@ -2758,8 +2771,11 @@ fn find_cmake_config(
     // the marker file behind, and then only system paths are searched - the
     // bundled tree ships static libraries and must not be used there.
     let command = format!(
-        "if [ -f /work/.g2p_no_bundled ]; then roots='/usr /usr/local'; else roots='/work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local'; fi; find $roots -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
-        safe, lower
+        "if [ -f /work/.g2p_no_bundled ]; then roots='{}'; else roots='{}'; fi; find $roots -maxdepth 7 \\( -name '{}Config.cmake' -o -name '{}-config.cmake' \\) -print -quit 2>/dev/null",
+        cmake_config_roots(false),
+        cmake_config_roots(true),
+        safe,
+        lower
     );
     container
         .exec(&command, tx)
@@ -2778,6 +2794,22 @@ fn find_cmake_finder_module(
     );
     let path = first_line(container.exec(&command, tx).ok()?)?;
     finder_is_evidence(&path, safe).then_some(path)
+}
+
+/// Flags for the deliberate config-mode fallback of a failed project finder.
+/// The config directory itself becomes `<Pkg>_DIR`; CMake must prefer config
+/// mode so the broken `Find<Pkg>.cmake` is not called again.
+fn config_fallback_flags(module: &str, config: Option<&str>) -> Vec<String> {
+    let Some(config) = config else {
+        return Vec::new();
+    };
+    let Some(dir) = Path::new(config).parent() else {
+        return Vec::new();
+    };
+    vec![
+        shell_quote(&format!("-D{}_DIR={}", module, dir.display())),
+        "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string(),
+    ]
 }
 
 /// Is this name one of CMake's own standard find modules (`Find<Pkg>.cmake`
@@ -2899,11 +2931,27 @@ fn finder_config_dir_override(flag: &str, finders: &HashSet<String>) -> bool {
     value.contains("/cmake/") || value.ends_with("/cmake")
 }
 
+/// Module name of a `-D<Module>_DIR=...` flag, lowercased.
+fn dir_flag_module(flag: &str) -> Option<String> {
+    let (name, _) = dir_flag_parts(flag)?;
+    Some(name.strip_suffix("_DIR")?.to_ascii_lowercase())
+}
+
 /// Removes config-directory overrides that the project's own finder would
-/// misread. Returns the number of dropped flags.
-fn drop_finder_config_dir_flags(flags: &mut Vec<String>, finders: &HashSet<String>) -> usize {
+/// misread. Modules in `exempt` deliberately use config mode after their finder
+/// failed, so their pointer must stay. Returns the number of dropped flags.
+fn drop_finder_config_dir_flags(
+    flags: &mut Vec<String>,
+    finders: &HashSet<String>,
+    exempt: &HashSet<String>,
+) -> usize {
     let before = flags.len();
-    flags.retain(|flag| !finder_config_dir_override(flag, finders));
+    flags.retain(|flag| {
+        if dir_flag_module(flag).is_some_and(|module| exempt.contains(&module)) {
+            return true;
+        }
+        !finder_config_dir_override(flag, finders)
+    });
     before - flags.len()
 }
 
@@ -2951,9 +2999,15 @@ fn redundant_standard_dir_flag(flag: &str) -> bool {
 }
 
 /// Removes redundant config-directory overrides under standard prefixes.
-fn drop_standard_prefix_dir_flags(flags: &mut Vec<String>) -> usize {
+/// Modules in `exempt` keep their pointer (deliberate config fallback).
+fn drop_standard_prefix_dir_flags(flags: &mut Vec<String>, exempt: &HashSet<String>) -> usize {
     let before = flags.len();
-    flags.retain(|flag| !redundant_standard_dir_flag(flag));
+    flags.retain(|flag| {
+        if dir_flag_module(flag).is_some_and(|module| exempt.contains(&module)) {
+            return true;
+        }
+        !redundant_standard_dir_flag(flag)
+    });
     before - flags.len()
 }
 
@@ -4391,6 +4445,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut rejected_modules: HashSet<String> = HashSet::new();
     // Namespaces whose forced <Ns>_DIR was already dropped once.
     let mut dropped_imported_namespaces: HashSet<String> = HashSet::new();
+    // Project finders that already switched to the installed config mode.
+    let mut config_fallback_modules: HashSet<String> = HashSet::new();
     // The MSRV healing is applied at most once per run.
     let mut toolchain_healed = false;
     // Cargo feature recovery is applied at most once per run.
@@ -4608,8 +4664,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // Learned or script-supplied flags may still carry a config directory
         // for a package whose finder belongs to the project. Such a value can
         // only fail; drop it and let the finder use CMAKE_PREFIX_PATH.
-        let dropped = drop_finder_config_dir_flags(&mut cmake_flags, &project_finders)
-            + drop_standard_prefix_dir_flags(&mut cmake_flags);
+        let dropped =
+            drop_finder_config_dir_flags(
+                &mut cmake_flags,
+                &project_finders,
+                &config_fallback_modules,
+            ) + drop_standard_prefix_dir_flags(&mut cmake_flags, &config_fallback_modules);
         if dropped > 0 {
             let _ = tx.send(BuildEvent::Log(format!(
                 "[cmake] dropped {} redundant <Pkg>_DIR override(s) - resolving through CMAKE_PREFIX_PATH",
@@ -4727,6 +4787,43 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 restored.join(" ")
             )));
             continue 'attempt;
+        }
+
+        // The project's own Find<Pkg>.cmake really failed (CMake Error at
+        // .../Find<Pkg>.cmake). When a modern config exists, enable config mode
+        // for exactly this package; the broken finder is then not called again.
+        // find_cmake_config prefers the built deps prefix over /usr.
+        let failed_finders: Vec<String> = failed_finder_modules(&last_output)
+            .into_iter()
+            .filter(|module| project_finders.contains(&module.to_ascii_lowercase()))
+            .filter(|module| !config_fallback_modules.contains(&module.to_ascii_lowercase()))
+            .collect();
+        if !failed_finders.is_empty() {
+            let mut activated: Vec<String> = Vec::new();
+            for module in failed_finders {
+                let Some(safe) = sanitized_cmake_name(&module) else {
+                    continue;
+                };
+                if !safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let Some(config) = find_cmake_config(&container, &safe, tx) else {
+                    continue;
+                };
+                for flag in config_fallback_flags(&safe, Some(&config)) {
+                    push_unique_string(&mut cmake_flags, flag);
+                }
+                config_fallback_modules.insert(safe.to_ascii_lowercase());
+                activated.push(format!("{} ({})", safe, config));
+            }
+            if !activated.is_empty() {
+                let _ = reset_cmake_caches(&work);
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[cmake] project finder failed - using the installed config mode: {}",
+                    activated.join(", ")
+                )));
+                continue 'attempt;
+            }
         }
 
         // A forced <Ns>_DIR made CMake use a config file that does not define
@@ -11805,7 +11902,11 @@ mod tests {
             "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
             "-DEXAMPLEMODULE_INCLUDE_DIR=/usr/include".to_string(),
         ];
-        assert_eq!(drop_finder_config_dir_flags(&mut flags, &finders), 2);
+        let exempt = HashSet::new();
+        assert_eq!(
+            drop_finder_config_dir_flags(&mut flags, &finders, &exempt),
+            2
+        );
         assert_eq!(
             flags,
             vec![
@@ -11829,7 +11930,8 @@ mod tests {
             "-DEXAMPLE_DIR=/usr/local".to_string(),
             "-DEXAMPLE_INCLUDE_DIR=/usr/include".to_string(),
         ];
-        assert_eq!(drop_standard_prefix_dir_flags(&mut flags), 3);
+        let exempt = HashSet::new();
+        assert_eq!(drop_standard_prefix_dir_flags(&mut flags, &exempt), 3);
         assert_eq!(
             flags,
             vec![
@@ -11838,6 +11940,68 @@ mod tests {
                 "-DEXAMPLE_INCLUDE_DIR=/usr/include".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_project_finder_switches_to_the_installed_config() {
+        let config = "/work/deps-build/destdir/usr/local/lib/cmake/example/ExampleConfig.cmake";
+        let flags = config_fallback_flags("Example", Some(config));
+        assert_eq!(
+            flags,
+            vec![
+                "'-DExample_DIR=/work/deps-build/destdir/usr/local/lib/cmake/example'".to_string(),
+                "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string(),
+            ]
+        );
+        // Without an installed config there is nothing to fall back to.
+        assert!(config_fallback_flags("Example", None).is_empty());
+    }
+
+    #[test]
+    fn bundled_config_roots_are_searched_before_system_roots() {
+        let bundled = cmake_config_roots(true);
+        let deps = bundled.find("/work/deps-build/destdir").unwrap();
+        let usr = bundled.find("/usr").unwrap();
+        assert!(deps < usr, "{bundled}");
+        assert!(!cmake_config_roots(false).contains("/work/"));
+    }
+
+    #[test]
+    fn a_deliberate_config_fallback_keeps_its_dir_pointer() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-config-fallback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("cmake/modules")).unwrap();
+        fs::write(root.join("cmake/modules/FindExample.cmake"), "").unwrap();
+        let finders = project_finder_modules(&root);
+        let mut exempt = HashSet::new();
+        exempt.insert("example".to_string());
+        let mut flags = vec![
+            "-DEXAMPLE_DIR=/usr/lib/cmake/example".to_string(),
+            "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
+        ];
+        // The fallback module stays; the redundant unrelated pointer goes.
+        assert_eq!(
+            drop_finder_config_dir_flags(&mut flags, &finders, &exempt),
+            0
+        );
+        assert_eq!(drop_standard_prefix_dir_flags(&mut flags, &exempt), 1);
+        assert_eq!(
+            flags,
+            vec!["-DEXAMPLE_DIR=/usr/lib/cmake/example".to_string()]
+        );
+        // Without the exemption the project-finder rule removes it.
+        let mut flags = vec!["-DEXAMPLE_DIR=/usr/lib/cmake/example".to_string()];
+        assert_eq!(
+            drop_finder_config_dir_flags(&mut flags, &finders, &HashSet::new()),
+            1
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

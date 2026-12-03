@@ -125,7 +125,11 @@ the repository structure or the workflow changes.
   still reports `Target "..." links to: <Ns>::<Target> but the target was not
   found`, the active `<Ns>_DIR` flag is dropped, `CMakeCache.txt` is deleted
   (compiled objects stay) and the attempt repeats so `Find<Ns>.cmake` can create
-  the target. A
+  the target. If the project's own `Find<Pkg>.cmake` itself fails and a real
+  `PkgConfig.cmake` exists, config mode is enabled for exactly that package
+  (`-D<Pkg>_DIR=<config dir>` plus `CMAKE_FIND_PACKAGE_PREFER_CONFIG=ON`, with
+  the `deps-build/destdir` config preferred over `/usr`). That deliberate
+  pointer is exempt from the cleanup rules so it survives the next attempt. A
   `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
   missing dependency; a finder installed by a package is valid evidence only
   when it sits in a directory named after the module (OpenVDB installs
@@ -535,7 +539,9 @@ the repository structure or the workflow changes.
   separately for the shallow clone. Build workspaces use the separate prefix
   `~/.cache/git2pkg/builds/build-<unix_millis>-<pid>/src/` and are complete
   independent copies (no symlink or shared clone). The exit dialog option
-  "Delete everything" first cancels the active build and stops build
+  "Delete everything" first asks for confirmation (it removes stored
+  dependencies and compiled objects, so the next build starts from scratch),
+  then cancels the active build and stops build
   containers, then wipes the complete `~/.cache/git2pkg/` tree (including
   `repos/`), using a short-lived container if root-owned artifacts remain.
   After a successful build the GUI asks once whether to keep or delete the clone

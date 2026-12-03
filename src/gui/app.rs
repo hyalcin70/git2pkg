@@ -145,6 +145,9 @@ pub struct Git2PkgApp {
     /// The user cancelled the running build.
     build_cancelled: bool,
     show_cleanup_dialog: bool,
+    /// Pending destructive cache choice (1 = everything, 2 = build cache)
+    /// while the safety question is open.
+    confirm_cache_delete: Option<u8>,
     force_close: bool,
     logo: Option<egui::TextureHandle>,
     app_icon: Option<egui::TextureHandle>,
@@ -463,6 +466,7 @@ impl Git2PkgApp {
             had_build_in_session: false,
             build_cancelled: false,
             show_cleanup_dialog: false,
+            confirm_cache_delete: None,
             force_close: false,
             logo: None,
             app_icon: None,
@@ -903,6 +907,7 @@ impl Git2PkgApp {
         self.cache_prompt = None;
         self.failed_cache = None;
         self.log.clear();
+        self.confirm_cache_delete = None;
         // The previous run log is only a temporary file; a new attempt starts
         // a fresh one.
         self.discard_run_log_file();
@@ -1886,7 +1891,7 @@ impl eframe::App for Git2PkgApp {
         }
 
         // Cleanup prompt on exit after a failed build.
-        if self.show_cleanup_dialog {
+        if self.show_cleanup_dialog && self.confirm_cache_delete.is_none() {
             let title = self.texts().cleanup_title().to_string();
             let body = self.texts().cleanup_body().to_string();
             let all = self.texts().cleanup_delete_all().to_string();
@@ -1918,23 +1923,71 @@ impl eframe::App for Git2PkgApp {
                         choice = 3;
                     }
                 });
-            if choice > 0 {
-                match choice {
-                    1 => {
-                        self.stop_active_build_for_exit();
-                        cleanup_all_cache_with(self.engine.clone(), &self.distro.base_image);
-                        self.last_build_failed = false;
-                    }
-                    2 => {
-                        self.stop_active_build_for_exit();
-                        cleanup_all_builds_with(self.engine.clone(), &self.distro.base_image);
-                        self.last_build_failed = false;
-                    }
-                    _ => {}
+            match choice {
+                1 | 2 => self.confirm_cache_delete = Some(choice),
+                3 => {
+                    self.show_cleanup_dialog = false;
+                    self.force_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+                _ => {}
+            }
+        }
+
+        // A cache deletion removes built dependencies and compiler output.
+        // Ask once before touching them; normal operation stays warning-free.
+        if let Some(choice) = self.confirm_cache_delete {
+            let title = self.texts().cache_delete_confirm_title().to_string();
+            let body = self
+                .texts()
+                .cache_delete_confirm_body(choice == 1)
+                .to_string();
+            let confirm = if choice == 1 {
+                self.texts().cleanup_delete_all().to_string()
+            } else {
+                self.texts().cleanup_delete_artifacts().to_string()
+            };
+            let cancel = self.texts().cache_keep().to_string();
+            let mut confirmed = false;
+            let mut cancelled = false;
+            egui::Window::new(&title)
+                .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 130.0))
+                .resizable(false)
+                .collapsible(false)
+                .movable(true)
+                .constrain(true)
+                .frame(dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.set_max_width(460.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(dialog_scroll_height(ctx))
+                        .show(ui, |ui| {
+                            ui.label(&body);
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button(&confirm).clicked() {
+                            confirmed = true;
+                        }
+                        if ui.button(&cancel).clicked() {
+                            cancelled = true;
+                        }
+                    });
+                });
+            if confirmed {
+                self.stop_active_build_for_exit();
+                if choice == 1 {
+                    cleanup_all_cache_with(self.engine.clone(), &self.distro.base_image);
+                } else {
+                    cleanup_all_builds_with(self.engine.clone(), &self.distro.base_image);
+                }
+                self.last_build_failed = false;
+                self.confirm_cache_delete = None;
                 self.show_cleanup_dialog = false;
                 self.force_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if cancelled {
+                self.confirm_cache_delete = None;
             }
         }
 

@@ -1481,6 +1481,38 @@ impl Texts {
         )
     }
 
+    /// Safety question before a destructive cache deletion.
+    pub fn cache_delete_confirm_title(&self) -> &'static str {
+        self.get(
+            "Delete cache?",
+            "Cache löschen?",
+            "Önbellek silinsin mi?",
+            "¿Eliminar la caché?",
+            "Supprimer le cache ?",
+        )
+    }
+
+    /// Names what a cache deletion really removes.
+    pub fn cache_delete_confirm_body(&self, everything: bool) -> &'static str {
+        if everything {
+            self.get(
+                "This deletes the stored dependencies (deps) and the compiled build objects. The next build must create everything again from scratch.",
+                "Dabei werden gespeicherte Abhängigkeiten (deps) und bereits kompilierte Build-Objekte gelöscht. Der nächste Build muss alles komplett neu erstellen.",
+                "Bu, saklanan bağımlılıkları (deps) ve derlenmiş derleme nesnelerini siler. Sonraki derleme her şeyi sıfırdan yeniden oluşturmalıdır.",
+                "Esto elimina las dependencias almacenadas (deps) y los objetos de compilación ya compilados. La próxima compilación debe crearlo todo de nuevo desde cero.",
+                "Cela supprime les dépendances stockées (deps) et les objets de compilation déjà compilés. La prochaine compilation devra tout recréer depuis zéro.",
+            )
+        } else {
+            self.get(
+                "This deletes the build cache and the compiled build objects. The next build must compile everything again.",
+                "Dabei werden der Build-Cache und die kompilierten Build-Objekte gelöscht. Der nächste Build muss alles neu kompilieren.",
+                "Bu, derleme önbelleğini ve derlenmiş derleme nesnelerini siler. Sonraki derleme her şeyi yeniden derlemelidir.",
+                "Esto elimina la caché de compilación y los objetos de compilación ya compilados. La próxima compilación debe compilarlo todo de nuevo.",
+                "Cela supprime le cache de compilation et les objets de compilation déjà compilés. La prochaine compilation devra tout recompiler.",
+            )
+        }
+    }
+
     pub fn cache_kept(&self) -> &'static str {
         self.get(
             "Repository cache kept.",
