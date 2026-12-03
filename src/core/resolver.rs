@@ -780,6 +780,26 @@ pub fn repo_hash(url: &str) -> String {
     repo_profile_key(url)
 }
 
+/// Storage keys for a project, from the most specific to the most general.
+fn recipe_key_chain(
+    url: &str,
+    signature: &str,
+    family: &str,
+    track_keys: &[String],
+) -> Vec<String> {
+    let mut keys = vec![
+        format!("repo:{}:{}", repo_hash(url), family),
+        format!("sig:{}:{}", signature, family),
+    ];
+    for key in track_keys {
+        let track = format!("tracks:{key}:{family}");
+        if !keys.contains(&track) {
+            keys.push(track);
+        }
+    }
+    keys
+}
+
 /// Only compiled build systems are profiled for incomplete packages.
 pub fn is_compiled_build_system(label: &str) -> bool {
     let value = label.to_ascii_lowercase();
@@ -797,6 +817,12 @@ pub fn is_compiled_build_system(label: &str) -> bool {
     .iter()
     .any(|name| value.contains(name))
 }
+
+/// Schema of stored build recipes. Bump it whenever the build or packaging
+/// logic changes in a way that invalidates earlier recipes: every stored
+/// recipe with another value is ignored once and rewritten by the next
+/// successful build.
+pub const RECIPE_SCHEMA_VERSION: u32 = 1;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -822,6 +848,10 @@ pub struct BuildRecipe {
     /// a second reusable key next to the structure signature.
     #[serde(default)]
     pub tracks: String,
+    /// Schema version of the engine that wrote this recipe. A missing value
+    /// marks a recipe from before versioning.
+    #[serde(default)]
+    pub recipe_schema_version: u32,
     /// Only fully verified recipes may be reused later.
     #[serde(default)]
     pub verified: bool,
@@ -2178,6 +2208,7 @@ impl MappingStore {
             .filter(|primary| !primary.is_empty())
             .map(|primary| format!("tracks:{primary}:{}", recipe.family));
         recipe.verified = true;
+        recipe.recipe_schema_version = RECIPE_SCHEMA_VERSION;
         let changed = self.build_recipes.get(&repo_key) != Some(&recipe)
             || self.build_recipes.get(&signature_key) != Some(&recipe);
         self.build_recipes.insert(repo_key.clone(), recipe.clone());
@@ -2243,6 +2274,7 @@ impl MappingStore {
             .unwrap_or_else(|| BuildRecipe {
                 signature: signature.to_string(),
                 family: family.to_string(),
+                recipe_schema_version: RECIPE_SCHEMA_VERSION,
                 ..BuildRecipe::default()
             });
         recipe.packages = packages.to_vec();
@@ -2253,7 +2285,8 @@ impl MappingStore {
     }
 
     /// First the exact repo hit, then the generic structure signature, then
-    /// the track keys (combined first, plain primary last).
+    /// the track keys (combined first, plain primary last). Only recipes that
+    /// the current engine schema wrote are reused.
     pub fn apply_learned_recipe(
         &self,
         url: &str,
@@ -2261,25 +2294,38 @@ impl MappingStore {
         family: &str,
         track_keys: &[String],
     ) -> Option<(BuildRecipe, bool)> {
-        let verified = |recipe: Option<&BuildRecipe>| recipe.filter(|r| r.verified).cloned();
-        verified(
-            self.build_recipes
-                .get(&format!("repo:{}:{}", repo_hash(url), family)),
-        )
-        .map(|recipe| (recipe, true))
-        .or_else(|| {
-            verified(
+        recipe_key_chain(url, signature, family, track_keys)
+            .into_iter()
+            .enumerate()
+            .find_map(|(index, key)| {
                 self.build_recipes
-                    .get(&format!("sig:{}:{}", signature, family)),
-            )
-            .map(|recipe| (recipe, false))
-        })
-        .or_else(|| {
-            track_keys.iter().find_map(|key| {
-                verified(self.build_recipes.get(&format!("tracks:{key}:{family}")))
-                    .map(|recipe| (recipe, false))
+                    .get(&key)
+                    .filter(|recipe| {
+                        recipe.verified && recipe.recipe_schema_version == RECIPE_SCHEMA_VERSION
+                    })
+                    .cloned()
+                    .map(|recipe| (recipe, index == 0))
             })
-        })
+    }
+
+    /// Matching recipes that an older engine wrote. They are ignored by
+    /// [`apply_learned_recipe`] until the next successful build replaces them;
+    /// the caller logs them so the refresh is visible.
+    pub fn outdated_recipe_keys(
+        &self,
+        url: &str,
+        signature: &str,
+        family: &str,
+        track_keys: &[String],
+    ) -> Vec<String> {
+        recipe_key_chain(url, signature, family, track_keys)
+            .into_iter()
+            .filter(|key| {
+                self.build_recipes.get(key).is_some_and(|recipe| {
+                    recipe.verified && recipe.recipe_schema_version != RECIPE_SCHEMA_VERSION
+                })
+            })
+            .collect()
     }
 
     pub fn build_recipe_count(&self) -> usize {
@@ -3958,6 +4004,100 @@ mod tests {
 
         // A rule for another build system is not offered.
         assert!(first_rule(&store, "cmake", "configure: error: cannot find install-sh").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recipes_from_an_older_schema_are_refreshed() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-schema-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+
+        // A recipe written before the engine recorded its schema.
+        let legacy = BuildRecipe {
+            signature: "arch|python|web|".to_string(),
+            family: "arch".to_string(),
+            tracks: "python+web-frontend:pnpm".to_string(),
+            strategy: "Default".to_string(),
+            packages: vec!["pkg-old".to_string()],
+            recipe_schema_version: 0,
+            verified: true,
+            ..BuildRecipe::default()
+        };
+        store
+            .build_recipes
+            .insert("sig:arch|python|web|:arch".to_string(), legacy);
+
+        let keys = store.outdated_recipe_keys(
+            "https://example.invalid/a",
+            "arch|python|web|",
+            "arch",
+            &["python".to_string()],
+        );
+        assert_eq!(keys, vec!["sig:arch|python|web|:arch".to_string()]);
+        assert!(store
+            .apply_learned_recipe(
+                "https://example.invalid/a",
+                "arch|python|web|",
+                "arch",
+                &["python".to_string()]
+            )
+            .is_none());
+
+        // The next successful build writes a recipe with the current schema.
+        store.record_build_recipe(
+            "https://example.invalid/a",
+            BuildRecipe {
+                signature: "arch|python|web|".to_string(),
+                family: "arch".to_string(),
+                tracks: "python+web-frontend:pnpm".to_string(),
+                strategy: "Default".to_string(),
+                packages: vec!["pkg-new".to_string()],
+                ..BuildRecipe::default()
+            },
+        );
+        let (recipe, _) = store
+            .apply_learned_recipe(
+                "https://example.invalid/a",
+                "arch|python|web|",
+                "arch",
+                &["python+web-frontend:pnpm".to_string(), "python".to_string()],
+            )
+            .expect("fresh recipe");
+        assert_eq!(recipe.packages, vec!["pkg-new".to_string()]);
+        assert_eq!(recipe.recipe_schema_version, RECIPE_SCHEMA_VERSION);
+        assert!(store
+            .outdated_recipe_keys(
+                "https://example.invalid/a",
+                "arch|python|web|",
+                "arch",
+                &["python".to_string()]
+            )
+            .is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recipe_file_without_a_schema_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-schema-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        fs::write(
+            &path,
+            r#"{"build_recipes":{"sig:sample:arch":{"signature":"sample","family":"arch","strategy":"Default","packages":["pkg-old"],"verified":true}}}"#,
+        )
+        .unwrap();
+
+        let store = MappingStore::from_path(path);
+        assert!(store
+            .apply_learned_recipe("https://example.invalid/a", "sample", "arch", &[])
+            .is_none());
+        assert_eq!(
+            store.outdated_recipe_keys("https://example.invalid/a", "sample", "arch", &[]),
+            vec!["sig:sample:arch".to_string()]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

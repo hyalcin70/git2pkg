@@ -3790,6 +3790,18 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let signature_key = repo_signature.key();
     let has_deps = has_local_dependencies(&src);
     let mut learned_packages: Vec<String> = Vec::new();
+    // Recipes from an older engine are not trusted: the next successful build
+    // rewrites them, and the log names what is being refreshed.
+    for key in mappings.outdated_recipe_keys(
+        &config.url,
+        &fingerprint.signature,
+        family,
+        &profile.recipe_keys(),
+    ) {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[learn] refreshing outdated recipe for '{key}'"
+        )));
+    }
     if let Some((recipe, _exact)) = mappings.apply_learned_recipe(
         &config.url,
         &fingerprint.signature,
@@ -4466,6 +4478,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     cstdint_fix: config.cstdint_fix,
                     submodule_fix: config.submodule_fix,
                     packages: recipe_packages.clone(),
+                    recipe_schema_version: crate::core::resolver::RECIPE_SCHEMA_VERSION,
                     verified: false,
                 };
                 mappings.record_build_recipe(&config.url, recipe);

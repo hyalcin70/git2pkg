@@ -445,7 +445,11 @@ the repository structure or the workflow changes.
   Learned mappings in `~/.config/git2pkg/learned_mappings.json` are never
   touched by cache cleanup; only verified build recipes are reused. Recipes and
   their saved package names are scoped to the target distro family, so an Arch
-  recipe never leaks into a Debian build.
+  recipe never leaks into a Debian build. Every recipe carries
+  `recipe_schema_version` (`RECIPE_SCHEMA_VERSION`); a recipe from another or a
+  missing version is ignored on lookup, logged as
+  `[learn] refreshing outdated recipe for '<key>'` and rewritten by the next
+  successful build, so an engine update never needs a manual reset.
 - Learned rules and recipes are deleted by the CLI flag `--reset-learning` and by
   the "Reset…" button next to export/import in the main view. The GUI asks first
   and keeps the repository cache; a failed removal is reported instead of being
