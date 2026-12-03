@@ -1208,6 +1208,61 @@ impl Texts {
     }
     /// Shown when every applicable strategy has already failed for this
     /// repository and target; the retry offer disappears with it.
+    pub fn export_rules(&self) -> &'static str {
+        self.get(
+            "Export rules…",
+            "Regeln exportieren…",
+            "Kuralları dışa aktar…",
+            "Exportar reglas…",
+            "Exporter les règles…",
+        )
+    }
+
+    pub fn import_rules(&self) -> &'static str {
+        self.get(
+            "Import rules…",
+            "Regeln importieren…",
+            "Kuralları içe aktar…",
+            "Importar reglas…",
+            "Importer les règles…",
+        )
+    }
+
+    pub fn rules_exported(&self, path: &str) -> String {
+        self.get(
+            "Rules exported to {}",
+            "Regeln exportiert nach {}",
+            "Kurallar şuraya aktarıldı: {}",
+            "Reglas exportadas a {}",
+            "Règles exportées vers {}",
+        )
+        .replace("{}", path)
+    }
+
+    pub fn rules_imported(&self, imported: usize, existing: usize, rejected: usize) -> String {
+        self.get(
+            "Rules imported: {} new, {} already present, {} rejected",
+            "Regeln importiert: {} neu, {} bereits vorhanden, {} abgelehnt",
+            "Kurallar içe aktarıldı: {} yeni, {} zaten var, {} reddedildi",
+            "Reglas importadas: {} nuevas, {} ya presentes, {} rechazadas",
+            "Règles importées : {} nouvelles, {} déjà présentes, {} rejetées",
+        )
+        .replace("{}", &imported.to_string())
+        .replacen("{}", &existing.to_string(), 1)
+        .replacen("{}", &rejected.to_string(), 1)
+    }
+
+    pub fn rules_file_error(&self, error: &str) -> String {
+        self.get(
+            "Rule file error: {}",
+            "Fehler in der Regeldatei: {}",
+            "Kural dosyası hatası: {}",
+            "Error en el archivo de reglas: {}",
+            "Erreur du fichier de règles : {}",
+        )
+        .replace("{}", error)
+    }
+
     pub fn retry_exhausted(&self) -> &'static str {
         self.get(
             "Every build strategy has already failed for this repository and target. Change the repository or the target, or close this dialog.",

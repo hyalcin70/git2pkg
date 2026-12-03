@@ -106,6 +106,8 @@ fn print_usage() {
     say("  --binary                        Alias for --format=binary");
     say("  --explain-learning              Show learned dependency mappings and exit");
     say("  --reset-learning                Delete learned mappings and exit");
+    say("  --export-learning <file.json>   Write the generic learned rules to a file and exit");
+    say("  --import-learning <file.json>   Merge a shared rule file into the local store and exit");
     say("  -V, --version                   Show the version");
     say("  -h, --help                      Show this help");
 }
@@ -130,6 +132,38 @@ fn main() -> eframe::Result<()> {
     }
     if args.iter().skip(1).any(|arg| arg == "--explain-learning") {
         cli::explain_learning();
+        return Ok(());
+    }
+    for (flag, action) in [
+        (
+            "--export-learning",
+            cli::export_learning as fn(&std::path::Path),
+        ),
+        (
+            "--import-learning",
+            cli::import_learning as fn(&std::path::Path),
+        ),
+    ] {
+        let Some(index) = args
+            .iter()
+            .position(|arg| arg == flag || arg.starts_with(&format!("{flag}=")))
+        else {
+            continue;
+        };
+        let path = args[index]
+            .strip_prefix(&format!("{flag}="))
+            .map(str::to_string)
+            .or_else(|| {
+                args.get(index + 1)
+                    .filter(|value| !value.starts_with('-'))
+                    .cloned()
+            });
+        let Some(path) = path.filter(|value| !value.trim().is_empty()) else {
+            say_err(&format!("git2pkg: {flag} requires a file path"));
+            print_usage();
+            std::process::exit(2);
+        };
+        action(std::path::Path::new(&path));
         return Ok(());
     }
     if args.iter().skip(1).any(|arg| arg == "--reset-learning") {

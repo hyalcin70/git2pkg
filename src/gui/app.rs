@@ -616,6 +616,44 @@ impl Git2PkgApp {
         self.state_selection = None;
     }
 
+    /// Writes the generic rules to the chosen file.
+    fn export_rules_to(&mut self, path: &std::path::Path) {
+        let store = MappingStore::load();
+        let result = store
+            .export_portable_rules()
+            .and_then(|text| fs::write(path, text).map_err(|error| error.to_string()));
+        match result {
+            Ok(()) => {
+                self.hint = Some(self.texts().rules_exported(&path.display().to_string()));
+            }
+            Err(error) => {
+                self.error = Some(self.texts().rules_file_error(&error));
+            }
+        }
+    }
+
+    /// Merges a shared rule file into the local store.
+    fn import_rules_from(&mut self, path: &std::path::Path) {
+        let result = fs::read_to_string(path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                let mut store = MappingStore::load();
+                store.import_portable_rules(&text)
+            });
+        match result {
+            Ok(summary) => {
+                self.hint = Some(self.texts().rules_imported(
+                    summary.imported,
+                    summary.skipped_existing,
+                    summary.rejected,
+                ));
+            }
+            Err(error) => {
+                self.error = Some(self.texts().rules_file_error(&error));
+            }
+        }
+    }
+
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
         if self.building || !self.engine_available {
             return;
@@ -1132,6 +1170,8 @@ impl eframe::App for Git2PkgApp {
         // About / info dialog, centered and in all five languages.
         let mut about_open = self.show_info;
         let mut close_clicked = false;
+        let mut export_rules = false;
+        let mut import_rules = false;
         egui::Window::new(texts.info_title())
             .open(&mut about_open)
             .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 140.0))
@@ -1181,6 +1221,15 @@ impl eframe::App for Git2PkgApp {
                         if ui.link(texts.link_support()).clicked() {
                             let _ = open::that("https://ko-fi.com");
                         }
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button(texts.export_rules()).clicked() {
+                                export_rules = true;
+                            }
+                            if ui.button(texts.import_rules()).clicked() {
+                                import_rules = true;
+                            }
+                        });
                     });
                 ui.separator();
                 if ui.button(texts.close()).clicked() {
@@ -1191,6 +1240,23 @@ impl eframe::App for Git2PkgApp {
             about_open = false;
         }
         self.show_info = about_open;
+        if export_rules {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_file_name("git2pkg-rules-export.json")
+                .add_filter("JSON", &["json"])
+                .save_file()
+            {
+                self.export_rules_to(&path);
+            }
+        }
+        if import_rules {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("JSON", &["json"])
+                .pick_file()
+            {
+                self.import_rules_from(&path);
+            }
+        }
 
         // Automatic install dialog after a successful package build.
         if let Some(package) = self.install_dialog.clone() {

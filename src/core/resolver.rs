@@ -838,6 +838,33 @@ pub struct DependencyLearning {
     pub last_seen: u64,
 }
 
+/// Portable rule file: only generic knowledge, no repository hashes, URLs or
+/// local paths. The schema string and version guard the format.
+pub const PORTABLE_SCHEMA: &str = "git2pkg-rules";
+pub const PORTABLE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct PortableRules {
+    #[serde(default)]
+    pub schema: String,
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub packages: HashMap<String, String>,
+    #[serde(default)]
+    pub healing_rules: Vec<HealingRule>,
+    #[serde(default)]
+    pub structure: HashMap<String, StructureLearning>,
+}
+
+/// Result of merging a rule file into the local store.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImportSummary {
+    pub imported: usize,
+    pub skipped_existing: usize,
+    pub rejected: usize,
+}
+
 /// Declarative healing rules: the built-in hypotheses and what earlier runs
 /// proved. A rule matches a regex on the build output and carries one generic
 /// action.
@@ -898,6 +925,115 @@ impl HealingRule {
     pub fn key(&self) -> String {
         format!("{:?}|{:?}", self.pattern, self.action)
     }
+}
+
+/// Is this string free of shell syntax and URLs?
+fn portable_value_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || " ._+=:/,-".contains(ch))
+        && !portable_contains_url(value)
+}
+
+fn portable_contains_url(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("http://") || lower.contains("https://") || lower.contains("git@")
+}
+
+fn portable_key_ok(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 200
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "|+.,_:-".contains(ch))
+}
+
+fn portable_build_system_ok(name: &str) -> bool {
+    [
+        "autotools",
+        "cmake",
+        "meson",
+        "make",
+        "cargo",
+        "go",
+        "python",
+        "qmake",
+    ]
+    .iter()
+    .any(|system| system.eq_ignore_ascii_case(name))
+}
+
+/// Only commands that configure the tree are accepted from a shared file.
+fn portable_command_ok(command: &str) -> bool {
+    if !portable_value_ok(command) {
+        return false;
+    }
+    matches!(
+        command.split_whitespace().next(),
+        Some("autoreconf" | "autoconf" | "aclocal" | "automake" | "libtoolize")
+            | Some("make" | "cmake" | "meson" | "ninja")
+    )
+}
+
+fn portable_healing_rule_ok(rule: &HealingRule) -> bool {
+    if rule.pattern.is_empty() || rule.pattern.len() > 300 || Regex::new(&rule.pattern).is_err() {
+        return false;
+    }
+    if !rule
+        .build_systems
+        .iter()
+        .all(|system| portable_build_system_ok(system))
+    {
+        return false;
+    }
+    match &rule.action {
+        HealingAction::EnvAppend { name, value } => {
+            !name.is_empty()
+                && name.len() <= 40
+                && !name.starts_with(|ch: char| ch.is_ascii_digit())
+                && name
+                    .chars()
+                    .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+                && portable_value_ok(value)
+        }
+        HealingAction::CmakeFlag { flag } => flag.starts_with("-D") && portable_value_ok(flag),
+        HealingAction::PreConfigureCmd { command } => portable_command_ok(command),
+        HealingAction::JobsLimit { jobs } => (1..=64).contains(jobs),
+    }
+}
+
+fn portable_structure_ok(key: &str, block: &StructureLearning) -> bool {
+    if !portable_key_ok(key) || block.packages.len() > 64 || block.flag_fixes.len() > 64 {
+        return false;
+    }
+    block
+        .packages
+        .iter()
+        .all(|package| valid_package_name(package))
+        && block.flag_fixes.iter().all(|fix| {
+            !fix.pattern.is_empty()
+                && fix.pattern.len() <= 300
+                && Regex::new(&fix.pattern).is_ok()
+                && portable_flag_ok(&fix.flag)
+        })
+}
+
+/// A structure flag is either a cmake switch or one environment assignment.
+fn portable_flag_ok(flag: &str) -> bool {
+    if flag.starts_with("-D") {
+        return portable_value_ok(flag);
+    }
+    let Some((name, value)) = flag.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && !name.starts_with(|ch: char| ch.is_ascii_digit())
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+        && portable_value_ok(value)
 }
 
 fn base_healing_rules() -> &'static Vec<HealingRule> {
@@ -1847,6 +1983,109 @@ impl MappingStore {
         }
         self.save();
         true
+    }
+
+    /// Serialise the generic knowledge for sharing. Repository hashes, URLs and
+    /// local paths never leave the machine because they are not part of it.
+    pub fn export_portable_rules(&self) -> Result<String, String> {
+        let portable = PortableRules {
+            schema: PORTABLE_SCHEMA.to_string(),
+            version: PORTABLE_VERSION,
+            packages: self.learned.clone(),
+            healing_rules: self
+                .healing_rules
+                .iter()
+                .filter(|rule| rule.verified)
+                .cloned()
+                .collect(),
+            structure: self.structure.clone(),
+        };
+        serde_json::to_string_pretty(&portable).map_err(|error| error.to_string())
+    }
+
+    /// Merge a portable rule file. Every entry is validated; unsafe values,
+    /// URLs and unknown commands are rejected instead of trusted.
+    pub fn import_portable_rules(&mut self, text: &str) -> Result<ImportSummary, String> {
+        let portable: PortableRules =
+            serde_json::from_str(text).map_err(|error| format!("invalid rule file: {error}"))?;
+        if portable.schema != PORTABLE_SCHEMA {
+            return Err(format!("unsupported rule file: {}", portable.schema));
+        }
+        if portable.version > PORTABLE_VERSION {
+            return Err(format!(
+                "rule file version {} is newer than {}",
+                portable.version, PORTABLE_VERSION
+            ));
+        }
+        let mut summary = ImportSummary::default();
+        for (key, package) in portable.packages {
+            if !portable_key_ok(&key) || !valid_package_name(&package) {
+                summary.rejected += 1;
+                continue;
+            }
+            if self.learned.contains_key(&key) {
+                summary.skipped_existing += 1;
+                continue;
+            }
+            self.learned.insert(key, package);
+            summary.imported += 1;
+        }
+        for rule in portable.healing_rules {
+            if !portable_healing_rule_ok(&rule) {
+                summary.rejected += 1;
+                continue;
+            }
+            if self
+                .healing_rules
+                .iter()
+                .any(|known| known.pattern == rule.pattern && known.action == rule.action)
+            {
+                summary.skipped_existing += 1;
+                continue;
+            }
+            let mut rule = rule;
+            rule.verified = true;
+            rule.last_seen = now_secs();
+            self.healing_rules.push(rule);
+            summary.imported += 1;
+        }
+        for (key, block) in portable.structure {
+            if !portable_structure_ok(&key, &block) {
+                summary.rejected += 1;
+                continue;
+            }
+            let entry = self.structure.entry(key).or_default();
+            let mut added = false;
+            for package in block.packages {
+                if !entry.packages.contains(&package) {
+                    entry.packages.push(package);
+                    added = true;
+                }
+            }
+            for fix in block.flag_fixes {
+                if !fix.verified {
+                    continue;
+                }
+                if !entry
+                    .flag_fixes
+                    .iter()
+                    .any(|known| known.pattern == fix.pattern && known.flag == fix.flag)
+                {
+                    entry.flag_fixes.push(fix);
+                    added = true;
+                }
+            }
+            entry.last_seen = entry.last_seen.max(block.last_seen);
+            if added {
+                summary.imported += 1;
+            } else {
+                summary.skipped_existing += 1;
+            }
+        }
+        if summary.imported > 0 {
+            self.save();
+        }
+        Ok(summary)
     }
 
     /// Verified flags whose error pattern occurs in the build output.
@@ -3387,6 +3626,130 @@ pub fn search_command(package_manager: &str, dep: &MissingDep) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_export_contains_no_repository_data() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        store
+            .learned
+            .insert("arch:sample-library".to_string(), "pkg-a".to_string());
+        store.learn_structure_packages("arch|cmake|deps_dir|", &["pkg-b".to_string()]);
+        store.learn_healing_rule(
+            "error: unusual class",
+            &HealingAction::EnvAppend {
+                name: "CFLAGS".to_string(),
+                value: "-O2".to_string(),
+            },
+            &["autotools".to_string()],
+        );
+
+        let text = store.export_portable_rules().expect("export");
+        assert!(text.contains(PORTABLE_SCHEMA), "{text}");
+        assert!(text.contains("pkg-a"));
+        assert!(!text.contains("repo:"), "{text}");
+        assert!(!text.to_ascii_lowercase().contains("http"), "{text}");
+        assert!(!text.contains("/home"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_import_accepts_safe_rules_and_rejects_unsafe_ones() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-import-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+
+        let portable = serde_json::json!({
+            "schema": PORTABLE_SCHEMA,
+            "version": PORTABLE_VERSION,
+            "packages": {
+                "arch:sample-library": "pkg-a",
+                "arch:bad-library": "http://evil.example/pkg"
+            },
+            "healing_rules": [
+                {
+                    "pattern": "error: sample class",
+                    "build_systems": ["autotools"],
+                    "action": {"kind": "env_append", "name": "CFLAGS", "value": "-O2"},
+                    "verified": true
+                },
+                {
+                    "pattern": "error: unsafe class",
+                    "action": {"kind": "env_append", "name": "CFLAGS", "value": "$(id)"}
+                },
+                {
+                    "pattern": "error: url class",
+                    "action": {"kind": "env_append", "name": "CFLAGS", "value": "http://example.invalid"}
+                },
+                {
+                    "pattern": "error: command class",
+                    "action": {"kind": "pre_configure_cmd", "command": "curl http://example.invalid"}
+                },
+                {
+                    "pattern": "error: safe command",
+                    "action": {"kind": "pre_configure_cmd", "command": "autoreconf -fi"}
+                }
+            ],
+            "structure": {
+                "arch|cmake|deps_dir|": {
+                    "packages": ["pkg-b"],
+                    "flag_fixes": [
+                        {"pattern": "error: sample class", "flag": "CFLAGS=-O2", "verified": true}
+                    ],
+                    "last_seen": 1
+                }
+            }
+        });
+        let summary = store
+            .import_portable_rules(&portable.to_string())
+            .expect("import");
+        assert_eq!(summary.imported, 4, "{summary:?}");
+        assert_eq!(summary.rejected, 4, "{summary:?}");
+        assert_eq!(summary.skipped_existing, 0, "{summary:?}");
+        assert!(store
+            .structure_packages("arch|cmake|deps_dir|")
+            .contains(&"pkg-b".to_string()));
+        let rule = store
+            .healing_rule_for("autotools", "error: sample class in output")
+            .expect("imported rule");
+        assert!(rule.verified);
+
+        // A second import changes nothing and reports the duplicates.
+        let again = store
+            .import_portable_rules(&portable.to_string())
+            .expect("import");
+        assert_eq!(again.imported, 0, "{again:?}");
+        assert_eq!(again.skipped_existing, 4, "{again:?}");
+        assert_eq!(again.rejected, 4, "{again:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_exported_rule_works_in_another_instance() {
+        let base = std::env::temp_dir().join(format!("git2pkg-roundtrip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("temp dir");
+        let action = HealingAction::EnvAppend {
+            name: "CXXFLAGS".to_string(),
+            value: "-O1".to_string(),
+        };
+        let mut source = MappingStore::from_path(base.join("a.json"));
+        source.learn_healing_rule("error: roundtrip class", &action, &["cmake".to_string()]);
+        let text = source.export_portable_rules().expect("export");
+
+        let mut target = MappingStore::from_path(base.join("b.json"));
+        let summary = target.import_portable_rules(&text).expect("import");
+        assert_eq!(summary.imported, 1, "{summary:?}");
+        let rule = target
+            .healing_rule_for("cmake", "some output with error: roundtrip class here")
+            .expect("imported rule");
+        assert!(rule.verified);
+        assert_eq!(rule.action, action);
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn the_builtin_healing_rules_load() {

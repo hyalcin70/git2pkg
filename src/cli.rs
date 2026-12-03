@@ -109,6 +109,43 @@ impl BuildLog {
     }
 }
 
+/// Writes the generic rule knowledge to a file for sharing.
+pub fn export_learning(path: &Path) {
+    let store = MappingStore::load();
+    let result = store
+        .export_portable_rules()
+        .and_then(|text| std::fs::write(path, text).map_err(|error| error.to_string()));
+    match result {
+        Ok(()) => say(&format!("Rules exported: {}", path.display())),
+        Err(error) => {
+            say_err(&format!("Export failed: {error}"));
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Merges a portable rule file into the local store.
+pub fn import_learning(path: &Path) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            say_err(&format!("Cannot read {}: {error}", path.display()));
+            std::process::exit(1);
+        }
+    };
+    let mut store = MappingStore::load();
+    match store.import_portable_rules(&text) {
+        Ok(summary) => say(&format!(
+            "Rules imported: {} new, {} already present, {} rejected",
+            summary.imported, summary.skipped_existing, summary.rejected
+        )),
+        Err(error) => {
+            say_err(&format!("Import failed: {error}"));
+            std::process::exit(1);
+        }
+    }
+}
+
 pub fn run_cli(url: &str) {
     // `is_supported_url` checks the trimmed form; without trimming the
     // whitespace would end up in the clone command.
