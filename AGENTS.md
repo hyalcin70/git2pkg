@@ -112,8 +112,14 @@ the repository structure or the workflow changes.
   (`S | Name | Summary | Type`) and `... not in the repository` probes never
   become package names. A broken or empty version probe (`FinderBroken`) never
   penalizes a verified mapping: it switches to CMake config mode and sets
-  `<Module>_DIR`
-  when an installed config is found, without guessing package names. A
+  `<Module>_DIR` when an installed config is found, without guessing package
+  names. When the project ships its own `Find<Pkg>.cmake`, `<Pkg>_DIR` is never
+  pointed at a CMake config directory such as `/usr/lib/cmake/<pkg>`: a classic
+  finder reads it as an installation prefix. It then gets a real prefix with
+  `include/` and `lib/` (or `lib64/`), or the variable stays unset so the finder
+  searches `CMAKE_PREFIX_PATH`. Learned or script-supplied
+  `-D<Pkg>_DIR=.../cmake/...` flags for such a module are dropped before the
+  script is generated. A
   `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
   missing dependency; a finder installed by a package is valid evidence only
   when it sits in a directory named after the module (OpenVDB installs
@@ -122,9 +128,12 @@ the repository structure or the workflow changes.
   `/usr/share/ECM/find-modules/FindWayland.cmake` exists while the Wayland
   client libraries are missing, so a finder alone proves nothing. CMake object
   kinds (`TARGET`, `VARIABLE`, ...) are never dependency names.
-  `CMAKE_PREFIX_PATH` is assembled at
-  configure time from existing superbuild prefixes only; a nonexistent path
-  must never be passed to CMake. An install counts as successful when the
+  `CMAKE_PREFIX_PATH` is assembled at configure time from existing superbuild
+  prefixes only; a nonexistent path must never be passed to CMake. The freshly
+  built `deps-build/destdir` prefixes (`destdir`, `destdir/usr`,
+  `destdir/usr/local`) come first, so `find_package` sees the local static
+  dependencies before `/usr`/`/usr/local`; the system prefixes stay at the end
+  as a fallback. An install counts as successful when the
   package is in the package database afterwards, even if a post-transaction
   hook returned a non-zero exit code.
 - **Generic include fallback:** when a compiler reports a missing header, the
@@ -321,11 +330,14 @@ the repository structure or the workflow changes.
   `CMakeFiles/`: the cache holds "not found" results, while `CMakeFiles/` holds
   the compiled objects, so deleting it would rebuild every dependency from
   scratch. Those paths are handed to the main project as `CMAKE_PREFIX_PATH`,
-  and a `destdir` staging tree is additionally overlaid onto the container root,
-  because the generated CMake package files reference absolute `/usr/local/...`
-  paths. Without this the main project silently falls back to system libraries
-  and then fails on its own `Find` module, while the correctly built library
-  lies unused next to it.
+  with the `deps-build/destdir` prefixes first and `/usr`/`/usr/local` last,
+  and a `destdir` staging tree is additionally overlaid onto the container
+  root, because the generated CMake package files reference absolute
+  `/usr/local/...` paths. Without this the main project silently falls back to
+  system libraries and then fails on its own `Find` module, while the correctly
+  built library lies unused next to it. A project-owned `Find<Pkg>.cmake` is
+  never handed a config directory as `<Pkg>_DIR`; it uses the prefix or
+  `CMAKE_PREFIX_PATH` instead.
 - Autotools projects without a pre-generated `configure` run their own
   `./bootstrap` or `./autogen.sh` first (GNU projects fetch gnulib there), then
   `autoreconf -fi`. The rustup healing only applies to Cargo projects - learned

@@ -2842,12 +2842,110 @@ fn finder_is_evidence(path: &str, module: &str) -> bool {
     !module.is_empty() && parent.contains(&module)
 }
 
+/// Directories that never contain a project's own `Find<Pkg>.cmake`.
+const FINDER_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "build",
+    "target",
+    "dist",
+    "cmakefiles",
+    "node_modules",
+    "vendor",
+    "third_party",
+    "deps",
+    "destdir",
+    "staging",
+    "test",
+    "tests",
+];
+
+/// Module names (lowercase) of the project's own `Find<Pkg>.cmake` files.
+///
+/// Such a classic finder reads `<Pkg>_DIR` as an installation prefix with
+/// `include/` and `lib/`, not as a CMake config directory. The resolver must
+/// therefore never point it at `/usr/lib/cmake/<pkg>`.
+fn project_finder_modules(src: &Path) -> HashSet<String> {
+    let mut modules = HashSet::new();
+    collect_finder_modules(src, 0, &mut modules);
+    modules
+}
+
+fn collect_finder_modules(dir: &Path, depth: usize, modules: &mut HashSet<String>) {
+    if depth > 10 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if FINDER_SKIP_DIRS.contains(&lower.as_str()) {
+                continue;
+            }
+            collect_finder_modules(&entry.path(), depth + 1, modules);
+        } else if kind.is_file()
+            && lower.starts_with("find")
+            && lower.ends_with(".cmake")
+            && name.len() > "find.cmake".len()
+        {
+            let module = &name["find".len()..name.len() - ".cmake".len()];
+            if !module.is_empty() {
+                modules.insert(module.to_ascii_lowercase());
+            }
+        }
+    }
+}
+
+/// Is this `-D<Pkg>_DIR=...` a CMake config directory for a package whose
+/// finder belongs to the project?
+fn finder_config_dir_override(flag: &str, finders: &HashSet<String>) -> bool {
+    let trimmed = flag.trim().trim_matches('\'');
+    let Some(rest) = trimmed.strip_prefix("-D") else {
+        return false;
+    };
+    let Some((name, value)) = rest.split_once('=') else {
+        return false;
+    };
+    let Some(module) = name.strip_suffix("_DIR") else {
+        return false;
+    };
+    if module.is_empty() || !finders.contains(&module.to_ascii_lowercase()) {
+        return false;
+    }
+    let value = value.trim().trim_matches('\'').to_ascii_lowercase();
+    value.contains("/cmake/") || value.ends_with("/cmake")
+}
+
+/// Removes config-directory overrides that the project's own finder would
+/// misread. Returns the number of dropped flags.
+fn drop_finder_config_dir_flags(flags: &mut Vec<String>, finders: &HashSet<String>) -> usize {
+    let before = flags.len();
+    flags.retain(|flag| !finder_config_dir_override(flag, finders));
+    before - flags.len()
+}
+
+/// First instalment prefix in the container that has both headers and
+/// libraries. The freshly built superbuild comes before the system paths.
+fn install_prefix_for_finder(
+    container: &BuildContainer,
+    tx: &Sender<BuildEvent>,
+) -> Option<String> {
+    let command = r#"for p in /work/deps-build/destdir/usr/local /work/deps-build/destdir/usr /work/deps-build/destdir /work/deps-install /usr/local /usr; do if [ -d "$p/include" ] && { [ -d "$p/lib" ] || [ -d "$p/lib64" ]; }; then printf '%s\n' "$p"; break; fi; done"#;
+    first_line(container.exec(command, tx).ok()?)
+}
+
 /// Generically redirects a broken version finder to the installed CMake
 /// config mode. No package names are guessed
 /// from the module name.
 fn finder_broken_flags(
     container: &BuildContainer,
     module: &str,
+    project_finder: bool,
     tx: &Sender<BuildEvent>,
 ) -> Vec<String> {
     // No global PREFER_CONFIG: that would switch every find_package to a
@@ -2859,23 +2957,36 @@ fn finder_broken_flags(
     let Some(safe) = sanitized_cmake_name(module) else {
         return flags;
     };
-    if let Some(config) = find_cmake_config(container, &safe, tx) {
-        if let Some(dir) = Path::new(&config).parent() {
-            // CMake expects <PackageName>_DIR; set it only for simple names.
-            if safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    let config = find_cmake_config(container, &safe, tx);
+    if config.is_some() {
+        if safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if project_finder {
+                // A classic Find<Pkg>.cmake reads <Pkg>_DIR as an installation
+                // prefix, not as a config directory. Point it at the prefix
+                // with headers and libraries; when there is none, leave the
+                // variable unset so the finder searches CMAKE_PREFIX_PATH.
+                if let Some(prefix) = install_prefix_for_finder(container, tx) {
+                    flags.push(shell_quote(&format!("-D{}_DIR={}", safe, prefix)));
+                }
+            } else if let Some(dir) = config
+                .as_deref()
+                .and_then(|config| Path::new(config).parent())
+            {
+                // CMake expects <PackageName>_DIR; set it only for simple names.
                 flags.push(shell_quote(&format!("-D{}_DIR={}", safe, dir.display())));
             }
-            // The project may ship an outdated Find<Name>.cmake that checks
-            // paths the distribution no longer uses. Preferring the installed
-            // config for this retry makes CMake use the distribution's file.
-            // Only set here, for a module whose own finder already failed -
-            // never for the whole build.
-            flags.push("-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string());
-            let _ = tx.send(BuildEvent::Log(format!(
-                "[cmake] installed config for '{}' found at {}",
-                safe, config
-            )));
         }
+        // The project may ship an outdated Find<Name>.cmake that checks
+        // paths the distribution no longer uses. Preferring the installed
+        // config for this retry makes CMake use the distribution's file.
+        // Only set here, for a module whose own finder already failed -
+        // never for the whole build.
+        flags.push("-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string());
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[cmake] installed config for '{}' found at {}",
+            safe,
+            config.unwrap_or_default()
+        )));
     }
     flags
 }
@@ -3915,6 +4026,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), tx, &texts)?;
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
+    // The project's own classic finders read <Pkg>_DIR as an install prefix.
+    // Computed once: the source tree does not change during the run.
+    let project_finders = project_finder_modules(&src);
     let family = family_key(&resolved_target_info(config).family);
     let commit = workspace_commit(&src);
     // Reuse the dependency build from an earlier run: the container always
@@ -4404,6 +4518,12 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 if !safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                     continue;
                 }
+                // A project-owned Find<Pkg>.cmake interprets <Pkg>_DIR as an
+                // installation prefix. Never hand it a config directory; it
+                // finds the library through CMAKE_PREFIX_PATH instead.
+                if project_finders.contains(&safe.to_ascii_lowercase()) {
+                    continue;
+                }
                 let Some(config) = find_cmake_config(&container, &safe, tx) else {
                     continue;
                 };
@@ -4490,6 +4610,16 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         }
         for flag in cmake_option_flags(&src, effective_strategy) {
             push_unique_string(&mut cmake_flags, flag);
+        }
+        // Learned or script-supplied flags may still carry a config directory
+        // for a package whose finder belongs to the project. Such a value can
+        // only fail; drop it and let the finder use CMAKE_PREFIX_PATH.
+        let dropped = drop_finder_config_dir_flags(&mut cmake_flags, &project_finders);
+        if dropped > 0 {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] dropped {} config-directory override(s) for the project's own find module",
+                dropped
+            )));
         }
         let mut script = build_script_full(
             config,
@@ -4843,7 +4973,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // "Could NOT find TBB (missing: TBB_DIR)" with /usr/lib64/cmake/TBB.
         let mut dir_flags: Vec<String> = Vec::new();
         for module in missing_dir_modules(&last_output) {
-            for flag in finder_broken_flags(&container, &module, tx) {
+            let project_finder = project_finders.contains(&module.to_ascii_lowercase());
+            for flag in finder_broken_flags(&container, &module, project_finder, tx) {
                 push_unique_string(&mut dir_flags, flag);
             }
         }
@@ -5268,7 +5399,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 // Do not guess a package: the project's finder parses the version
                 // incorrectly. Instead force the installed config mode.
                 let before = cmake_flags.len();
-                for flag in finder_broken_flags(&container, module, tx) {
+                let project_finder = project_finders.contains(&module.to_ascii_lowercase());
+                for flag in finder_broken_flags(&container, module, project_finder, tx) {
                     push_unique_string(&mut cmake_flags, flag);
                 }
                 if cmake_flags.len() > before {
@@ -5294,7 +5426,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     .as_ref()
                     .is_some_and(|marker| cmake_flags.iter().any(|flag| flag.contains(marker)));
                 if !already_set {
-                    let flags = finder_broken_flags(&container, module, tx);
+                    let project_finder = project_finders.contains(&module.to_ascii_lowercase());
+                    let flags = finder_broken_flags(&container, module, project_finder, tx);
                     if flags.iter().any(|flag| flag.contains("_DIR=")) {
                         for flag in flags {
                             push_unique_string(&mut cmake_flags, flag);
@@ -5759,21 +5892,28 @@ g2p_cmake_prefix_flag() {
   if [ "${G2P_USE_DEPS_PREFIX:-1}" = "0" ]; then printf '%s' "-DCMAKE_PREFIX_PATH=/usr;/usr/local"; return 0; fi
   local out=""
   local base
-  local sub
-  # Classic install prefixes of a superbuild.
-  for base in /work/deps-install /work/src/deps-install /work/install /work/src/install; do
+  local root="${G2P_PREFIX_ROOT:-/work}"
+  # The freshly built superbuild comes first: find_package must see the local
+  # static dependencies before any system package in /usr.
+  for base in "$root/deps-build/destdir" "$root/deps-build" "$root/deps-install" "$root/src/deps-install" "$root/install" "$root/src/install"; do
     g2p_cmake_prefix_add "$base"
+    g2p_cmake_prefix_add "$base/usr/local"
+    g2p_cmake_prefix_add "$base/usr"
   done
-  # Staging trees are found, not enumerated: projects create them under
+  # Other staging trees are found, not enumerated: projects create them under
   # arbitrary names (destdir, staging, install) and append usr/usr/local.
   while IFS= read -r base; do
     [ -n "$base" ] || continue
-    for sub in /usr/local /usr; do
-      g2p_cmake_prefix_add "$base$sub"
-    done
+    g2p_cmake_prefix_add "$base"
+    g2p_cmake_prefix_add "$base/usr/local"
+    g2p_cmake_prefix_add "$base/usr"
   done <<G2P_PREFIX_EOF
-$(find /work -maxdepth 5 -type d \( -name destdir -o -name staging -o -name install \) -not -path '*/CMakeFiles/*' -print 2>/dev/null | sort)
+$(find "$root" -maxdepth 5 -type d \( -name destdir -o -name staging -o -name install \) -not -path "$root/deps-build/*" -not -path '*/CMakeFiles/*' -print 2>/dev/null | sort)
 G2P_PREFIX_EOF
+  # System prefixes stay visible, but only after the local superbuild.
+  g2p_cmake_prefix_add /usr
+  g2p_cmake_prefix_add /usr/local
+  if [ -z "$out" ]; then out="-DCMAKE_PREFIX_PATH=/usr;/usr/local"; fi
   printf '%s' "$out"
 }
 "#
@@ -11545,7 +11685,7 @@ mod tests {
         // Superbuilds install to DESTDIR/usr/local; without this path the main
         // project falls back to system libraries.
         // Staging trees are found instead of enumerated.
-        assert!(script.contains("find /work -maxdepth 5"), "{script}");
+        assert!(script.contains("find \"$root\" -maxdepth 5"), "{script}");
         assert!(script.contains("-name destdir"), "{script}");
         assert!(script.contains("g2p_cmake_prefix_add"), "{script}");
         // A directory without lib/include is no prefix (destdir/usr).
@@ -11567,6 +11707,91 @@ mod tests {
             !script.contains("export CMAKE_PREFIX_PATH=/work/deps-install"),
             "{script}"
         );
+    }
+
+    #[test]
+    fn bundled_deps_prefixes_precede_the_system_paths() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-prefix-order-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("deps-build/destdir/usr/local/include")).unwrap();
+        fs::create_dir_all(root.join("deps-build/destdir/usr/local/lib")).unwrap();
+        let script = format!(
+            "{}\nG2P_PREFIX_ROOT={}\ng2p_cmake_prefix_flag\n",
+            cmake_prefix_flag_function(),
+            shell_quote(&root.to_string_lossy())
+        );
+        let output = Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("bash");
+        assert!(output.status.success());
+        let value = String::from_utf8_lossy(&output.stdout);
+        let value = value.trim();
+        let entries: Vec<&str> = value
+            .strip_prefix("-DCMAKE_PREFIX_PATH=")
+            .expect("prefix value")
+            .split(';')
+            .collect();
+        let deps = root.join("deps-build/destdir/usr/local");
+        let deps = deps.to_string_lossy();
+        let deps_index = entries
+            .iter()
+            .position(|entry| *entry == deps)
+            .unwrap_or_else(|| panic!("deps prefix missing: {entries:?}"));
+        let system_index = entries
+            .iter()
+            .position(|entry| *entry == "/usr")
+            .unwrap_or_else(|| panic!("system prefix missing: {entries:?}"));
+        assert!(
+            deps_index < system_index,
+            "local deps must come first: {entries:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_finders_do_not_get_a_config_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-project-finders-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("cmake/modules")).unwrap();
+        fs::write(root.join("cmake/modules/FindExampleModule.cmake"), "").unwrap();
+        // Build output is no project source and contributes no finder.
+        fs::create_dir_all(root.join("build/cmake")).unwrap();
+        fs::write(root.join("build/cmake/FindIgnored.cmake"), "").unwrap();
+        let finders = project_finder_modules(&root);
+        assert!(finders.contains("examplemodule"), "{finders:?}");
+        assert!(!finders.contains("ignored"), "{finders:?}");
+
+        let mut flags = vec![
+            "-DEXAMPLEMODULE_DIR=/usr/lib/cmake/examplemodule".to_string(),
+            "'-DEXAMPLEMODULE_DIR=/usr/lib64/cmake/examplemodule'".to_string(),
+            "-DEXAMPLEMODULE_DIR=/usr/local".to_string(),
+            "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
+            "-DEXAMPLEMODULE_INCLUDE_DIR=/usr/include".to_string(),
+        ];
+        assert_eq!(drop_finder_config_dir_flags(&mut flags, &finders), 2);
+        assert_eq!(
+            flags,
+            vec![
+                "-DEXAMPLEMODULE_DIR=/usr/local".to_string(),
+                "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
+                "-DEXAMPLEMODULE_INCLUDE_DIR=/usr/include".to_string(),
+            ]
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
