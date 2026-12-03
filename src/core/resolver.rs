@@ -849,7 +849,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 6;
+pub const RECIPE_SCHEMA_VERSION: u32 = 7;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1167,9 +1167,23 @@ pub struct StructureLearning {
     pub last_seen: u64,
 }
 
+/// Obvious parser artifacts that must never become package learnings.
+fn learned_package_name_ok(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    valid_package_name(&lower)
+        && !matches!(
+            lower.as_str(),
+            "s" | "i" | "v" | "name" | "summary" | "type" | "package" | "loading" | "reading"
+        )
+}
+
 /// Local, persistent package mappings ("live learning" without AI).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct LearnedFile {
+    /// Schema of the data below. A different value triggers the migration in
+    /// `MappingStore::migrate_from_schema`.
+    #[serde(default)]
+    schema_version: u32,
     #[serde(default)]
     packages: HashMap<String, String>,
     #[serde(default)]
@@ -1267,6 +1281,10 @@ pub struct MappingStore {
     /// Likewise for downgraded dependency and legacy mappings.
     cleared_deps: HashSet<String>,
     cleared_learned: HashSet<String>,
+    /// Schema version the loaded file was written with.
+    schema_version: u32,
+    /// One line about a performed migration, handed to the GUI/CLI log once.
+    migration_note: Option<String>,
     defaults: HashMap<String, String>,
     /// A damaged file was preserved under `<file>.corrupt`. Nothing may be
     /// written in this run, otherwise the damage would be replaced by an
@@ -1340,6 +1358,10 @@ impl MappingStore {
             .get("healing_rules")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
+        let stored_schema = value
+            .get("schema_version")
+            .and_then(|version| version.as_u64())
+            .unwrap_or(0) as u32;
         let (
             learned,
             deps,
@@ -1433,6 +1455,8 @@ impl MappingStore {
             repo_profiles,
             build_recipes,
             last_used,
+            schema_version: stored_schema,
+            migration_note: None,
             cleared_profiles: HashSet::new(),
             cleared_deps: HashSet::new(),
             cleared_learned: HashSet::new(),
@@ -1458,8 +1482,50 @@ impl MappingStore {
         store
             .build_recipes
             .retain(|_, recipe| !recipe.family.is_empty());
-        store.save();
+        // An older engine keeps its verified knowledge, not its recipes or
+        // failed-strategy locks.
+        let migrated =
+            !read_only && !text.trim().is_empty() && store.schema_version != RECIPE_SCHEMA_VERSION;
+        if migrated {
+            store.migrate_from_schema();
+            store.persist_migrated();
+        } else {
+            store.save();
+        }
         store
+    }
+
+    /// Drops schema-dependent state from an older file: build recipes, failed
+    /// strategy markers and the negative cache. Verified dependency knowledge
+    /// and verified healing rules stay; unverified or invalid entries go.
+    fn migrate_from_schema(&mut self) {
+        self.build_recipes.clear();
+        self.repo_profiles.clear();
+        self.negative_cache.clear();
+        self.learned
+            .retain(|_, package| learned_package_name_ok(package));
+        self.deps
+            .retain(|_, entry| entry.verified && learned_package_name_ok(&entry.package));
+        self.healing_rules.retain(|rule| rule.verified);
+        self.structure.retain(|_, block| {
+            block
+                .packages
+                .retain(|package| learned_package_name_ok(package));
+            block.flag_fixes.retain(|fix| fix.verified);
+            !block.packages.is_empty() || !block.flag_fixes.is_empty()
+        });
+        let kept = self.deps.len() + self.healing_rules.len();
+        self.schema_version = RECIPE_SCHEMA_VERSION;
+        self.migration_note = Some(format!(
+            "[learn] migrated learned state to schema v{} (kept {} verified rules, cleared stale recipes/failures)",
+            RECIPE_SCHEMA_VERSION, kept
+        ));
+    }
+
+    /// One-time note about a performed schema migration. The GUI and CLI show
+    /// it in their log; a later load has nothing left to migrate.
+    pub fn take_migration_note(&mut self) -> Option<String> {
+        self.migration_note.take()
     }
 
     /// Removes legacy entries without a kind when the same mapping already
@@ -1518,7 +1584,26 @@ impl MappingStore {
             return;
         }
         self.prune();
+        self.schema_version = RECIPE_SCHEMA_VERSION;
+        self.write_state_locked();
+    }
+
+    /// Writes the state after a schema migration. The old file still contains
+    /// the entries the migration dropped, so this must not merge them back.
+    fn persist_migrated(&self) {
+        if self.read_only {
+            return;
+        }
+        if let Some(parent) = self.path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _lock = FileLock::acquire(&lock_path_for(&self.path));
+        self.write_state_locked();
+    }
+
+    fn write_state_locked(&self) {
         let file = LearnedFile {
+            schema_version: self.schema_version,
             packages: self.learned.clone(),
             deps: self.deps.clone(),
             negative_cache: self.negative_cache.clone(),
@@ -4035,6 +4120,80 @@ mod tests {
     }
 
     #[test]
+    fn an_older_learned_file_keeps_only_verified_knowledge() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-migrate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        fs::write(
+            &path,
+            r#"{
+  "schema_version": 1,
+  "deps": {
+    "arch|tool|cc": {"package": "pkg-a", "verified": true, "evidence": "build", "score": 5, "last_seen": 1},
+    "arch|tool|ld": {"package": "pkg-b", "verified": false, "evidence": "guess", "score": 0, "last_seen": 1},
+    "arch|header|noise.h": {"package": "loading", "verified": true, "evidence": "build", "score": 5, "last_seen": 1}
+  },
+  "build_recipes": {"sig:sample:arch": {"signature": "sample", "family": "arch", "packages": ["pkg-old"], "verified": true, "recipe_schema_version": 1}},
+  "repo_profiles": {"repo:abc": ["Default"]},
+  "negative_cache": ["arch|pkg-missing"],
+  "healing_rules": [
+    {"pattern": "error: verified class", "action": {"kind": "jobs_limit", "jobs": 1}, "verified": true},
+    {"pattern": "error: guess class", "action": {"kind": "jobs_limit", "jobs": 2}, "verified": false}
+  ]
+}"#,
+        )
+        .unwrap();
+
+        let mut store = MappingStore::from_path(path.clone());
+        let note = store.take_migration_note().expect("migration note");
+        assert!(
+            note.contains(&format!("schema v{RECIPE_SCHEMA_VERSION}")),
+            "{note}"
+        );
+        assert!(note.contains("kept 2 verified rules"), "{note}");
+        assert_eq!(store.deps.len(), 1, "{:?}", store.deps);
+        assert!(store.deps.contains_key("arch|tool|cc"));
+        assert!(store.build_recipes.is_empty(), "{:?}", store.build_recipes);
+        assert!(store.repo_profiles.is_empty(), "{:?}", store.repo_profiles);
+        assert!(
+            store.negative_cache.is_empty(),
+            "{:?}",
+            store.negative_cache
+        );
+        assert_eq!(store.healing_rules.len(), 1);
+        assert!(store.healing_rules[0].verified);
+
+        // The file is rewritten with the current schema; a second load has
+        // nothing left to migrate.
+        let text = fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["schema_version"], RECIPE_SCHEMA_VERSION);
+        let mut again = MappingStore::from_path(path);
+        assert!(again.take_migration_note().is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_current_schema_file_keeps_its_recipes() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-migrate-now-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        fs::write(
+            &path,
+            format!(
+                r#"{{"schema_version": {RECIPE_SCHEMA_VERSION}, "build_recipes": {{"sig:sample:arch": {{"signature": "sample", "family": "arch", "packages": ["pkg-a"], "verified": true, "recipe_schema_version": {RECIPE_SCHEMA_VERSION}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let mut store = MappingStore::from_path(path);
+        assert!(store.take_migration_note().is_none());
+        assert!(store.build_recipes.contains_key("sig:sample:arch"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn recipes_from_an_older_schema_are_refreshed() {
         let dir = std::env::temp_dir().join(format!("git2pkg-schema-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -4117,14 +4276,14 @@ mod tests {
         )
         .unwrap();
 
-        let store = MappingStore::from_path(path);
+        let mut store = MappingStore::from_path(path);
         assert!(store
             .apply_learned_recipe("https://example.invalid/a", "sample", "arch", &[])
             .is_none());
-        assert_eq!(
-            store.outdated_recipe_keys("https://example.invalid/a", "sample", "arch", &[]),
-            vec!["sig:sample:arch".to_string()]
-        );
+        // The store migration drops recipes from a file without a schema
+        // version; the one-time note reports it.
+        assert!(store.build_recipes.is_empty(), "{:?}", store.build_recipes);
+        assert!(store.take_migration_note().is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -5349,9 +5508,23 @@ but this file does not exist"
         let path = dir.join("mappings.json");
         let json = r#"{"repo_profiles":{"repo:abc":["Standard","System-Bibliotheken ohne deps/-Vorbau","Direkter Build-System-Fallback"]}}"#;
         fs::write(&path, json).unwrap();
-        let store = MappingStore::from_path(path.clone());
-        let list = store.repo_profiles.get("repo:abc").unwrap();
-        assert!(list.is_empty(), "obsolete labels must be discarded");
+        // A file without a schema version is migrated: all failed-strategy
+        // locks are dropped, so the GUI no longer claims every strategy failed.
+        let mut store = MappingStore::from_path(path.clone());
+        assert!(store.repo_profiles.is_empty(), "{:?}", store.repo_profiles);
+        assert!(store.take_migration_note().is_some());
+
+        // At the current schema only the obsolete labels are discarded.
+        let current = format!(
+            r#"{{"schema_version": {}, "repo_profiles": {{"repo:abc": ["Standard", "Default"]}}}}"#,
+            RECIPE_SCHEMA_VERSION
+        );
+        fs::write(&path, current).unwrap();
+        let store = MappingStore::from_path(path);
+        assert_eq!(
+            store.repo_profiles.get("repo:abc"),
+            Some(&vec!["Default".to_string()])
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

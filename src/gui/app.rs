@@ -362,8 +362,9 @@ impl egui::TextBuffer for ReadOnlyText<'_> {
 
 impl Git2PkgApp {
     pub fn new() -> Self {
-        // Create/populate the knowledge file at program start.
-        let _ = MappingStore::load();
+        // Create/populate the knowledge file at program start and show a
+        // schema migration in the live log.
+        let migration_note = MappingStore::load().take_migration_note();
         let language = Language::detect();
         let settings = GuiSettings::load();
         let output_dir = settings
@@ -441,6 +442,9 @@ impl Git2PkgApp {
             linux_badge: None,
             clipboard: arboard::Clipboard::new().ok(),
         };
+        if let Some(note) = migration_note {
+            app.log.push_str(&format!("{note}\n"));
+        }
         app.start_cache_cleanup();
         app
     }

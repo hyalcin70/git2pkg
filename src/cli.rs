@@ -155,6 +155,12 @@ pub fn run_cli(url: &str) {
     if !cleanup.is_empty() {
         say(&cleanup.message());
     }
+    // Load the learning store first: an engine update migrates it once, and the
+    // note belongs in the log even when the URL is rejected right after.
+    let mut store = MappingStore::load();
+    if let Some(note) = store.take_migration_note() {
+        say(&note);
+    }
 
     // `is_supported_url` checks the trimmed form; without trimming the
     // whitespace would end up in the clone command.
@@ -165,7 +171,6 @@ pub fn run_cli(url: &str) {
         ));
         std::process::exit(2);
     }
-    let _ = MappingStore::load();
     // Build logs are English technical diagnostics for bug reports, whatever
     // the desktop language is. The GUI keeps `Language::detect()`.
     let language = Language::En;

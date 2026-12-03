@@ -482,7 +482,13 @@ the repository structure or the workflow changes.
   `recipe_schema_version` (`RECIPE_SCHEMA_VERSION`); a recipe from another or a
   missing version is ignored on lookup, logged as
   `[learn] refreshing outdated recipe for '<key>'` and rewritten by the next
-  successful build, so an engine update never needs a manual reset.
+  successful build, so an engine update never needs a manual reset. The file
+  itself carries `schema_version`: when it differs from the current value, the
+  load migrates it - verified dependency knowledge and verified healing rules
+  stay, while build recipes, failed-strategy markers and the negative cache are
+  dropped and unverified or invalid entries (`loading`, `reading`, `name`, ...)
+  removed. One `[learn] migrated learned state to schema vX (kept N verified
+  rules, cleared stale recipes/failures)` line reports it.
 - Learned rules and recipes are deleted by the CLI flag `--reset-learning` and by
   the "Reset…" button next to export/import in the main view. The GUI asks first
   and keeps the repository cache; a failed removal is reported instead of being

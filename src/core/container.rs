@@ -3737,6 +3737,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         return Err(texts.err_unsupported_distro(host.label()));
     }
     let mut mappings = MappingStore::load();
+    if let Some(note) = mappings.take_migration_note() {
+        let _ = tx.send(BuildEvent::Log(note));
+    }
     let mut failed_candidates: HashSet<String> = HashSet::new();
     // Dependencies of this build that were already installed successfully. If
     // one of them is missing again later, the package did not solve the problem.
@@ -6872,9 +6875,10 @@ if [ -n "$ui_dir" ]; then
     fi
   fi
   echo "[python] frontend build script: $ui_build $ui_build_args" >&2
-  # Timestamp for the repository-wide fallback search below.
-  ui_stamp=/tmp/g2p_frontend_stamp
-  touch "$ui_stamp"
+  # Snapshot of the candidate files for the repository-wide fallback below.
+  ui_repo="${G2P_SOURCE_DIR:-/work/src}"
+  ui_before=/tmp/g2p_frontend_before.$$
+  find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f \( -name 'index.html' -o -name '*.js' -o -name '*.css' \) -print 2>/dev/null | sort > "$ui_before" || true
   # npm needs a writable cache when the build runs as root; a failing build
   # must never leave a Python package without its frontend assets.
   ( export HOME=/tmp; cd "$ui_dir"
@@ -6925,12 +6929,14 @@ if [ -n "$ui_dir" ]; then
   done
   if [ -z "$ui_out" ]; then
     # Some tooling writes straight into the backend's static directory (for
-    # example <app>/static/frontend). Search the whole source tree for files
-    # the build just wrote, ignoring dependency trees and the frontend sources.
-    ui_repo="${G2P_SOURCE_DIR:-/work/src}"
-    ui_hit="$(find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f -name 'index.html' -newer "$ui_stamp" -print -quit 2>/dev/null || true)"
+    # example <app>/static/frontend). Compare the file list from before the
+    # build with the current one and stage a directory the build just filled.
+    ui_after=/tmp/g2p_frontend_after.$$
+    find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f \( -name 'index.html' -o -name '*.js' -o -name '*.css' \) -print 2>/dev/null | sort > "$ui_after" || true
+    ui_new="$(comm -13 "$ui_before" "$ui_after" 2>/dev/null || true)"
+    ui_hit="$(printf '%s\n' "$ui_new" | sed -n '/index\.html$/p' | sed -n '1p')"
     if [ -z "$ui_hit" ]; then
-      ui_hit="$(find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f \( -name '*.js' -o -name '*.css' \) -newer "$ui_stamp" -print -quit 2>/dev/null || true)"
+      ui_hit="$(printf '%s\n' "$ui_new" | sed -n '1p')"
     fi
     if [ -n "$ui_hit" ]; then
       ui_hit_dir="$(dirname "$ui_hit")"
