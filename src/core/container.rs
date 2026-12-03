@@ -3067,6 +3067,96 @@ fn package_owner(
         .to_ascii_lowercase()
 }
 
+/// Command that names the package owning a file, per package manager.
+fn owner_query(manager: &str, path: &str) -> Option<String> {
+    let quoted = shell_quote(path);
+    Some(match manager {
+        "pacman" => format!("pacman -Qoq {quoted} 2>/dev/null"),
+        "apt" => format!("dpkg -S {quoted} 2>/dev/null | sed -n '1s/:.*//p'"),
+        "dnf" | "zypper" => format!("rpm -qf --qf '%{{NAME}}\n' {quoted} 2>/dev/null"),
+        _ => return None,
+    })
+}
+
+/// Package that owns the artifact of a dependency inside the container.
+///
+/// A candidate can make an artifact appear without shipping it: it pulls a
+/// dependency that really provides the header or the pkg-config file. Only the
+/// owner may be stored as the mapping.
+fn artifact_owner(
+    container: &BuildContainer,
+    manager: &str,
+    dep: &MissingDep,
+    tx: &Sender<BuildEvent>,
+) -> Option<String> {
+    let path = match dep {
+        MissingDep::Header(header) => {
+            let base = Path::new(header).file_name()?.to_str()?;
+            if base.is_empty()
+                || !base
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+            {
+                return None;
+            }
+            let command = format!(
+                "find /usr /usr/local -maxdepth 8 -path '*/include/*' -name {} -print -quit 2>/dev/null",
+                shell_quote(base)
+            );
+            first_output_line(&container.exec(&command, tx).ok()?)?
+        }
+        MissingDep::PkgConfig(name) => {
+            if !valid_package_name(name) {
+                return None;
+            }
+            let quoted = shell_quote(name);
+            let command = format!(
+                "dir=$(pkg-config --variable=pcfiledir {quoted} 2>/dev/null); [ -n \"$dir\" ] && printf '%s/%s.pc' \"$dir\" {quoted}"
+            );
+            first_output_line(&container.exec(&command, tx).ok()?)?
+        }
+        MissingDep::Tool(tool) => {
+            if !valid_package_name(tool) {
+                return None;
+            }
+            let command = format!("command -v {} 2>/dev/null", shell_quote(tool));
+            first_output_line(&container.exec(&command, tx).ok()?)?
+        }
+        MissingDep::Library(name) => {
+            if !valid_package_name(name) {
+                return None;
+            }
+            let command = format!(
+                "find /usr/lib /usr/lib64 /usr/local/lib -maxdepth 3 -name {} -print -quit 2>/dev/null",
+                shell_quote(&format!("lib{name}.so*"))
+            );
+            first_output_line(&container.exec(&command, tx).ok()?)?
+        }
+        MissingDep::CMakeModule(module) | MissingDep::FinderBroken(module) => {
+            let safe = !module.is_empty()
+                && module
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c));
+            if !safe {
+                return None;
+            }
+            let command = format!(
+                "find /usr /usr/local -maxdepth 8 \\( -name {} -o -name {} -o -name {} \\) -print -quit 2>/dev/null",
+                shell_quote(&format!("{module}Config.cmake")),
+                shell_quote(&format!("{module}-config.cmake")),
+                shell_quote(&format!("Find{module}.cmake"))
+            );
+            first_output_line(&container.exec(&command, tx).ok()?)?
+        }
+    };
+    let command = owner_query(manager, &path)?;
+    let output = container.exec(&command, tx).ok()?;
+    if !output.success {
+        return None;
+    }
+    first_output_line(&output)
+}
+
 /// Command that names the owner of a file.
 fn owner_command(manager: &str, path: &str) -> String {
     match manager {
@@ -4534,7 +4624,19 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 }
             };
             allowed_rounds = max_heal_rounds();
-            let verified = !evidence.is_empty();
+            // An install proves the artifact exists, not that this package ships
+            // it: a dependency may have provided it. Only the owner is learned.
+            let owner = artifact_owner(&container, manager, dep, tx);
+            let owned = owner.as_deref() == Some(package.as_str());
+            let verified = !evidence.is_empty() && owned;
+            if !owned {
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[learn] {} is provided by {} - '{}' does not own it, mapping not learned",
+                    dep.label(),
+                    owner.as_deref().unwrap_or("an unknown package"),
+                    package
+                )));
+            }
             mappings.learn_dependency(family, dep, &package, verified, &evidence);
             let _ = tx.send(BuildEvent::Log(format!(
                 "[learn] {} -> {} | verified={} evidence={}",
@@ -9427,6 +9529,23 @@ mod tests {
             next_untried_strategy(BuildStrategy::Default, true, true, &empty),
             Some(BuildStrategy::RepoScript)
         );
+    }
+
+    #[test]
+    fn the_owner_query_uses_the_package_manager() {
+        assert!(owner_query("pacman", "/usr/lib/pkgconfig/x.pc")
+            .unwrap_or_default()
+            .starts_with("pacman -Qoq"));
+        assert!(owner_query("apt", "/usr/include/x.h")
+            .unwrap_or_default()
+            .contains("dpkg -S"));
+        assert!(owner_query("dnf", "/usr/bin/x")
+            .unwrap_or_default()
+            .contains("rpm -qf --qf"));
+        assert!(owner_query("zypper", "/usr/bin/x")
+            .unwrap_or_default()
+            .contains("rpm -qf --qf"));
+        assert!(owner_query("unknown", "/x").is_none());
     }
 
     #[test]
