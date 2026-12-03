@@ -165,8 +165,12 @@ the repository structure or the workflow changes.
   `npm` are installed only when such a directory exists, and that check also
   runs with a prebuilt builder image (the images ship no Node.js). The npm step
   exports `HOME=/tmp` (writable cache as root) and ends with `|| exit 1`, so a
-  failed frontend build never yields a package without its assets. The build
-  output is the directory of the first `index.html` (or JS/CSS bundle) up to
+  failed frontend build never yields a package without its assets. A
+  `build:prod`/`build:production` script or an Angular workspace
+  (`angular.json`) selects the production build, because a dev build is
+  unminified and may embed localhost URLs. Source maps (`*.js.map`,
+  `*.css.map`) are deleted after staging - they only bloat the package. The
+  build output is the directory of the first `index.html` (or JS/CSS bundle) up to
   four levels below `<ui>/dist` or `<ui>/build`, so nested
   `dist/<app>/browser/` layouts work; a single subdirectory and `dist`/`build`
   itself are the fallbacks. A parent directory named like a locale (`en-US`,
@@ -181,8 +185,13 @@ the repository structure or the workflow changes.
   exists yet - the directory is created when missing - the primary entry page is
   copied there and an existing `<base href="...">` is pointed at
   `/static/frontend/<locale>/` (or `/static/frontend/` without a locale), so the
-  SPA finds its bundles. Before the package metadata is written, every
-  `python-*`/`python3-*` runtime dependency is checked against the configured
+  SPA finds its bundles. With several Python packages the assets go to one
+  primary web app only: the project package (`settings.py`/`wsgi.py`/`asgi.py`),
+  the routing/view modules and a directory name matching the package name score
+  highest, `test*` packages are skipped, and a package without such markers only
+  gets the first `static/` directory. Before the package metadata is written,
+  every `python-*`/`python3-*` runtime dependency is checked against the
+  configured
   repositories (`pacman -Si`, `apt-cache show`, `dnf repoquery`, `zypper
   search`); unavailable ones are dropped and logged as `[python] skipped
   unavailable distro dependencies: ...` (on Arch they become `optdepend`), so
@@ -766,9 +775,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.12`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.13`)
 
-Current release: `v0.2.0-beta.12`.
+Current release: `v0.2.0-beta.13`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -866,6 +875,13 @@ Current release: `v0.2.0-beta.12`.
   reset. Python dependencies drop a doubled distribution prefix, are checked
   against the configured repositories before the metadata is written, and a
   Django-style app gets the built frontend in its own `static/frontend/`.
+- **`v0.2.0-beta.13`:** lean frontend packages. The web build prefers a
+  `build:prod`/`build:production` script or an Angular production configuration,
+  and `*.js.map`/`*.css.map` files are dropped after staging, so a dev build or
+  debug maps no longer balloon a package. Frontend assets go to one primary
+  web-app package (project package, routing/view modules, name match; test
+  packages skipped) instead of every top-level directory, and recipes from an
+  older engine refresh themselves (`RECIPE_SCHEMA_VERSION` 4).
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable

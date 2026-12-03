@@ -132,7 +132,9 @@ simple GUI.
 - Multi-track projects: the scanner logs the primary build system and the side tracks it found
   (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). A web frontend in `src-ui/` or
   `frontend/` is built with npm, pnpm or yarn, and its compiled assets are shipped in the package
-  (`<python-package>/static/frontend/` or `usr/share/<package>/frontend/`).
+  (`<python-package>/static/frontend/` or `usr/share/<package>/frontend/`). The
+  production build is preferred, source maps are dropped and only the primary
+  web-app package receives the assets.
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 - Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.

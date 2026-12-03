@@ -142,6 +142,8 @@ utilizable desde una interfaz gráfica sencilla.
   secundarias encontradas (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Un frontend web
   en `src-ui/` o `frontend/` se compila con npm, pnpm o yarn, y sus archivos compilados se incluyen en el
   paquete (`<paquete-python>/static/frontend/` o `usr/share/<paquete>/frontend/`).
+  Se prefiere la compilación de producción, se eliminan los mapas de código y
+  solo el paquete principal de la aplicación web recibe los archivos.
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
 - Incluye los archivos `.desktop`, iconos, páginas man y archivos estandarizados de `packaging/` del proyecto (udev, polkit, systemd, sysusers, modprobe); las unidades systemd sin ruta `Exec` se omiten.

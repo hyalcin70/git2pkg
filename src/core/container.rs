@@ -6561,46 +6561,64 @@ fn python_frontend_stage_step(name: &str) -> String {
     r#"frontend_src="${G2P_FRONTEND_DIR:-/work/frontend}"
 if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
   frontend_copied=0
-  for static_dir in "$pkgdir"/usr/lib/python3*/site-packages/*/static "$pkgdir"/usr/lib/python3*/dist-packages/*/static "$pkgdir"/usr/lib/python3/dist-packages/*/static; do
-    [ -d "$static_dir" ] || continue
-    mkdir -p "$static_dir/frontend"
-    cp -a "$frontend_src"/. "$static_dir/frontend"/
-    echo "[python] frontend assets copied to $static_dir/frontend" >&2
-    frontend_copied=1
-  done
-  # A Django-style app serves the assets from its own package: templates/ or
-  # the app modules mark it, even when no static/ directory was ever checked
-  # in.
+  # Pick the primary web-app package instead of filling every top-level
+  # directory: the project package (settings/wsgi/asgi), the routing or view
+  # modules and a name match score highest; test packages are skipped.
+  frontend_app=""
+  frontend_score=0
+  app_name="__APP_NAME__"
   for app_dir in "$pkgdir"/usr/lib/python3*/site-packages/* "$pkgdir"/usr/lib/python3*/dist-packages/* "$pkgdir"/usr/lib/python3/dist-packages/*; do
     [ -d "$app_dir" ] || continue
     case "$app_dir" in *.dist-info|*.egg-info|*/__pycache__) continue ;; esac
-    if [ -d "$app_dir/templates" ] || [ -f "$app_dir/apps.py" ] || [ -f "$app_dir/urls.py" ] || [ -f "$app_dir/views.py" ]; then
-      if [ ! -d "$app_dir/static" ]; then
-        mkdir -p "$app_dir/static/frontend"
-        cp -a "$frontend_src"/. "$app_dir/static/frontend"/
-        echo "[python] frontend assets copied to $app_dir/static/frontend" >&2
-        frontend_copied=1
-      fi
-      # The SPA entry page belongs into the app's templates; its base tag must
-      # point at the staged assets, with the locale folder when there is one.
-      if [ ! -f "$app_dir/templates/index.html" ]; then
-        mkdir -p "$app_dir/templates"
-        ui_index="$frontend_src/index.html"
-        ui_base="/static/frontend/"
-        if [ ! -f "$ui_index" ]; then
-          ui_index="$(find "$frontend_src" -mindepth 2 -maxdepth 2 -name 'index.html' -print -quit)"
-          if [ -n "$ui_index" ]; then
-            ui_base="/static/frontend/$(basename "$(dirname "$ui_index")")/"
-          fi
-        fi
-        if [ -f "$ui_index" ]; then
-          cp "$ui_index" "$app_dir/templates/index.html"
-          sed -i "s|<base href=\"[^\"]*\"|<base href=\"$ui_base\"|; s|<base href='[^']*'|<base href='$ui_base'|" "$app_dir/templates/index.html"
-          echo "[python] templates/index.html created (base $ui_base)" >&2
-        fi
-      fi
+    app_base="$(basename "$app_dir")"
+    case "$app_base" in test|tests|test_*|*_test|*_tests) continue ;; esac
+    app_score=0
+    [ -f "$app_dir/settings.py" ] && app_score=$((app_score + 4))
+    [ -f "$app_dir/urls.py" ] && app_score=$((app_score + 2))
+    [ -f "$app_dir/views.py" ] && app_score=$((app_score + 1))
+    { [ -f "$app_dir/wsgi.py" ] || [ -f "$app_dir/asgi.py" ]; } && app_score=$((app_score + 4))
+    [ -f "$app_dir/apps.py" ] && app_score=$((app_score + 1))
+    [ -d "$app_dir/templates" ] && app_score=$((app_score + 1))
+    [ "$app_base" = "$app_name" ] && app_score=$((app_score + 8))
+    if [ "$app_score" -gt "$frontend_score" ]; then
+      frontend_score=$app_score
+      frontend_app="$app_dir"
     fi
   done
+  if [ -n "$frontend_app" ]; then
+    mkdir -p "$frontend_app/static/frontend"
+    cp -a "$frontend_src"/. "$frontend_app/static/frontend"/
+    echo "[python] frontend assets copied to $frontend_app/static/frontend" >&2
+    frontend_copied=1
+    # The SPA entry page belongs into the app's templates; its base tag must
+    # point at the staged assets, with the locale folder when there is one.
+    if [ ! -f "$frontend_app/templates/index.html" ]; then
+      mkdir -p "$frontend_app/templates"
+      ui_index="$frontend_src/index.html"
+      ui_base="/static/frontend/"
+      if [ ! -f "$ui_index" ]; then
+        ui_index="$(find "$frontend_src" -mindepth 2 -maxdepth 2 -name 'index.html' -print -quit)"
+        if [ -n "$ui_index" ]; then
+          ui_base="/static/frontend/$(basename "$(dirname "$ui_index")")/"
+        fi
+      fi
+      if [ -f "$ui_index" ]; then
+        cp "$ui_index" "$frontend_app/templates/index.html"
+        sed -i "s|<base href=\"[^\"]*\"|<base href=\"$ui_base\"|; s|<base href='[^']*'|<base href='$ui_base'|" "$frontend_app/templates/index.html"
+        echo "[python] templates/index.html created (base $ui_base)" >&2
+      fi
+    fi
+  else
+    # No web-app markers: use the first static directory the package ships,
+    # never all of them.
+    static_dir="$(find "$pkgdir"/usr/lib/python3*/site-packages "$pkgdir"/usr/lib/python3*/dist-packages "$pkgdir"/usr/lib/python3/dist-packages -mindepth 2 -maxdepth 2 -type d -name static -print -quit 2>/dev/null || true)"
+    if [ -n "$static_dir" ]; then
+      mkdir -p "$static_dir/frontend"
+      cp -a "$frontend_src"/. "$static_dir/frontend"/
+      echo "[python] frontend assets copied to $static_dir/frontend" >&2
+      frontend_copied=1
+    fi
+  fi
   if [ "$frontend_copied" -eq 0 ]; then
     mkdir -p "$pkgdir/__SHARE__"
     cp -a "$frontend_src"/. "$pkgdir/__SHARE__"/
@@ -6609,6 +6627,7 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
 fi
 "#
     .replace("__SHARE__", &share)
+    .replace("__APP_NAME__", &name.replace('-', "_"))
 }
 
 /// Package installation step with the real project name.
@@ -6815,15 +6834,30 @@ if [ -n "$ui_dir" ]; then
     ui_pm=yarn
   fi
   echo "[python] frontend package manager: $ui_pm" >&2
+  # Prefer a production build: a dev build is unminified and may carry
+  # localhost URLs.
+  ui_build=build
+  ui_build_args=""
+  if grep -q '"build:production"' "$ui_dir/package.json" 2>/dev/null; then
+    ui_build=build:production
+  elif grep -q '"build:prod"' "$ui_dir/package.json" 2>/dev/null; then
+    ui_build=build:prod
+  elif [ -f "$ui_dir/angular.json" ]; then
+    case "$ui_pm" in
+      yarn) ui_build_args="--configuration production" ;;
+      *)    ui_build_args="-- --configuration production" ;;
+    esac
+  fi
+  echo "[python] frontend build script: $ui_build $ui_build_args" >&2
   # npm needs a writable cache when the build runs as root; a failing build
   # must never leave a Python package without its frontend assets.
   ( export HOME=/tmp; cd "$ui_dir"
     case "$ui_pm" in
       pnpm) command -v pnpm >/dev/null 2>&1 || corepack enable pnpm >/dev/null 2>&1 || npm install -g pnpm
-            ( pnpm install --frozen-lockfile || pnpm install ) && pnpm run build ;;
+            ( pnpm install --frozen-lockfile || pnpm install ) && pnpm run "$ui_build" $ui_build_args ;;
       yarn) command -v yarn >/dev/null 2>&1 || corepack enable yarn >/dev/null 2>&1 || npm install -g yarn
-            ( yarn install --frozen-lockfile || yarn install ) && yarn build ;;
-      *)    ( npm ci || npm install ) && npm run build ;;
+            ( yarn install --frozen-lockfile || yarn install ) && yarn run "$ui_build" $ui_build_args ;;
+      *)    ( npm ci || npm install ) && npm run "$ui_build" $ui_build_args ;;
     esac
   ) || exit 1
   # Nested layouts are common: dist/<app>/browser/index.html sits three
@@ -6868,6 +6902,12 @@ if [ -n "$ui_dir" ]; then
     rm -rf "$frontend_stage"
     mkdir -p "$frontend_stage"
     cp -a "$ui_out"/. "$frontend_stage"/
+    # Source maps are debug files: they bloat the package and are not needed.
+    ui_maps=$(find "$frontend_stage" -type f \( -name '*.js.map' -o -name '*.css.map' \) | wc -l)
+    if [ "$ui_maps" -gt 0 ]; then
+      find "$frontend_stage" -type f \( -name '*.js.map' -o -name '*.css.map' \) -delete
+      echo "[python] dropped $ui_maps source map file(s)" >&2
+    fi
     if [ -n "$ui_locale" ]; then
       echo "[python] frontend assets staged from $ui_out (locale $ui_locale)" >&2
     else
@@ -9049,7 +9089,10 @@ mod tests {
                     .any(|call| call == "yarn install --frozen-lockfile"),
                 "{calls:?}"
             );
-            assert!(calls.iter().any(|call| call == "yarn build"), "{calls:?}");
+            assert!(
+                calls.iter().any(|call| call == "yarn run build"),
+                "{calls:?}"
+            );
             assert!(!calls.iter().any(|call| call == "npm ci"), "{calls:?}");
         }
 
@@ -9113,7 +9156,9 @@ mod tests {
             &[
                 ("dist/index.html", "<html></html>"),
                 ("dist/assets/app.js", "console.log(1)"),
+                ("dist/assets/app.js.map", "{}"),
                 ("dist/assets/app.css", "body{}"),
+                ("dist/assets/app.css.map", "{}"),
             ],
             &staged,
         );
@@ -9121,6 +9166,11 @@ mod tests {
         assert!(staged.join("index.html").is_file());
         assert!(staged.join("assets/app.js").is_file());
         assert!(staged.join("assets/app.css").is_file());
+        assert!(
+            !staged.join("assets/app.js.map").exists(),
+            "source maps must not be staged"
+        );
+        assert!(!staged.join("assets/app.css.map").exists());
 
         // A dist directory that only holds one subdirectory uses its content.
         let (ok, calls) = run_frontend_build(
@@ -9262,19 +9312,42 @@ mod tests {
         assert!(app.join("static/frontend/assets/app.js").is_file());
         assert!(!pkgdir.join("usr/share/sample-pkg").exists());
 
-        // Several packages with a static directory all receive the assets.
+        // Several packages with a static directory: only one receives the
+        // assets, not every top-level directory.
         let pkgdir = root.join("pkg-multi");
         let first = pkgdir.join("usr/lib/python3.12/site-packages/one/static");
         let second = pkgdir.join("usr/lib/python3.12/site-packages/two/static");
         fs::create_dir_all(&first).unwrap();
         fs::create_dir_all(&second).unwrap();
         assert!(run(&pkgdir));
-        assert!(first.join("frontend/index.html").is_file());
-        assert!(second.join("frontend/index.html").is_file());
+        let first_has = first.join("frontend/index.html").is_file();
+        let second_has = second.join("frontend/index.html").is_file();
+        assert!(
+            first_has ^ second_has,
+            "exactly one static directory should receive the assets"
+        );
 
-        // No static directory: the share path is used.
+        // A test module with templates must not win over the real web app.
+        let pkgdir = root.join("pkg-primary");
+        let site = pkgdir.join("usr/lib/python3.12/site-packages");
+        let app = site.join("sample_app");
+        let tests = site.join("sample_app_tests");
+        fs::create_dir_all(app.join("templates")).unwrap();
+        fs::create_dir_all(tests.join("templates")).unwrap();
+        fs::write(app.join("urls.py"), "").unwrap();
+        fs::write(app.join("views.py"), "").unwrap();
+        fs::write(tests.join("views.py"), "").unwrap();
+        fs::write(tests.join("templates/index.html"), "test").unwrap();
+        assert!(run(&pkgdir));
+        assert!(app.join("static/frontend/index.html").is_file());
+        assert!(
+            !tests.join("static").exists(),
+            "a test package must not receive the assets"
+        );
+
+        // No matching web app and no static directory: the share path is used.
         let pkgdir = root.join("pkg-share");
-        fs::create_dir_all(pkgdir.join("usr/lib/python3.12/site-packages/sample_pkg")).unwrap();
+        fs::create_dir_all(pkgdir.join("usr/lib/python3.12/site-packages/helper_mod")).unwrap();
         assert!(run(&pkgdir));
         assert!(pkgdir
             .join("usr/share/sample-pkg/frontend/index.html")
@@ -9448,17 +9521,23 @@ mod tests {
             "npm install -g pnpm",
             "corepack enable yarn",
             "npm install -g yarn",
-            "pnpm run build",
-            "yarn build",
+            "ui_build=build",
+            "build:production",
+            "build:prod",
+            "angular.json",
+            "pnpm run \"$ui_build\"",
+            "yarn run \"$ui_build\"",
             "npm ci",
             "npm install",
-            "npm run build",
+            "npm run \"$ui_build\"",
+            "*.js.map",
+            "*.css.map",
             "python3 -m pip wheel --no-deps -w /work/dist .",
         ] {
             assert!(step.contains(needle), "missing {needle} in {step}");
         }
         assert!(
-            step.rfind("npm run build").unwrap() < step.rfind("pip wheel").unwrap(),
+            step.rfind("npm run \"$ui_build\"").unwrap() < step.rfind("pip wheel").unwrap(),
             "{step}"
         );
 

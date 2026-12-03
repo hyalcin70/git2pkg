@@ -150,6 +150,8 @@ simple interface graphique.
   secondaires détectées (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Un frontend web
   dans `src-ui/` ou `frontend/` est compilé avec npm, pnpm ou yarn, et ses fichiers compilés sont inclus
   dans le paquet (`<paquet-python>/static/frontend/` ou `usr/share/<paquet>/frontend/`).
+  La compilation de production est privilégiée, les source maps sont supprimées
+  et seul le paquet principal de l'application web reçoit les fichiers.
 - Réinitialisez les correspondances apprises avec `git2pkg --reset-learning` (le cache du dépôt Git est conservé).
 - Affichez les correspondances de dépendances apprises avec `git2pkg --explain-learning`.
 - Intègre les fichiers `.desktop`, icônes, pages de manuel et fichiers standardisés `packaging/` du projet (udev, polkit, systemd, sysusers, modprobe) ; les unités systemd dont le chemin `Exec` manque sont ignorées.

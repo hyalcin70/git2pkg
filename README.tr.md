@@ -138,7 +138,9 @@ kullanılabiliyor.
 - Çok izli projeler: Tarayıcı, ana derleme sistemini ve bulduğu yan izleri günlüğe yazar
   (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). `src-ui/` veya `frontend/` altındaki
   web arayüzü npm, pnpm ya da yarn ile derlenir; derlenen dosyalar pakete eklenir
-  (`<python-paketi>/static/frontend/` veya `usr/share/<paket>/frontend/`).
+  (`<python-paketi>/static/frontend/` veya `usr/share/<paket>/frontend/`). Üretim
+  derlemesi tercih edilir, kaynak haritaları eklenmez ve dosyalar yalnızca
+  birincil web uygulaması paketine konur.
 - Öğrenilen eşleştirmeleri `git2pkg --reset-learning` ile sıfırla (Git deposu önbelleği korunur).
 - Öğrenilen bağımlılık eşleştirmelerini `git2pkg --explain-learning` ile görüntüle.
 - Projenin kendi `.desktop`, simge, man sayfası ve standart `packaging/` dosyalarını (udev, polkit, systemd, sysusers, modprobe) paketler; `Exec` yolu eksik olan systemd unit'leri atlanır.

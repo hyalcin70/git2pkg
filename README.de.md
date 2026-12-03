@@ -140,6 +140,8 @@ per GUI nutzbar.
   Seitenspuren (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Ein Web-Frontend in
   `src-ui/` oder `frontend/` wird mit npm, pnpm oder yarn gebaut; die kompilierten Dateien landen im
   Paket (`<python-paket>/static/frontend/` oder `usr/share/<paket>/frontend/`).
+  Der Production-Build wird bevorzugt, Source-Maps entfallen, und nur das
+  primäre Web-App-Paket erhält die Dateien.
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 - Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.
