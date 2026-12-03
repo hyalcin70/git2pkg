@@ -4685,7 +4685,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 extra_packages.push(package.clone());
                 send_resolved_packages(tx, &target_key, &extra_packages);
             }
-            if !verified_packages.contains(&package) {
+            // Only a package that really owns its artifact is taught; a package
+            // that merely pulled the provider must not end up in the structure.
+            if verified && !verified_packages.contains(&package) {
                 verified_packages.push(package.clone());
             }
         }
