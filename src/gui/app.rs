@@ -1170,8 +1170,6 @@ impl eframe::App for Git2PkgApp {
         // About / info dialog, centered and in all five languages.
         let mut about_open = self.show_info;
         let mut close_clicked = false;
-        let mut export_rules = false;
-        let mut import_rules = false;
         egui::Window::new(texts.info_title())
             .open(&mut about_open)
             .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 140.0))
@@ -1221,15 +1219,6 @@ impl eframe::App for Git2PkgApp {
                         if ui.link(texts.link_support()).clicked() {
                             let _ = open::that("https://ko-fi.com");
                         }
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            if ui.button(texts.export_rules()).clicked() {
-                                export_rules = true;
-                            }
-                            if ui.button(texts.import_rules()).clicked() {
-                                import_rules = true;
-                            }
-                        });
                     });
                 ui.separator();
                 if ui.button(texts.close()).clicked() {
@@ -1240,23 +1229,6 @@ impl eframe::App for Git2PkgApp {
             about_open = false;
         }
         self.show_info = about_open;
-        if export_rules {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_file_name("git2pkg-rules-export.json")
-                .add_filter("JSON", &["json"])
-                .save_file()
-            {
-                self.export_rules_to(&path);
-            }
-        }
-        if import_rules {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("JSON", &["json"])
-                .pick_file()
-            {
-                self.import_rules_from(&path);
-            }
-        }
 
         // Automatic install dialog after a successful package build.
         if let Some(package) = self.install_dialog.clone() {
@@ -2034,6 +2006,35 @@ impl eframe::App for Git2PkgApp {
                                         }
                                     },
                                 );
+                            });
+
+                            // Row 4: the local rule base - export/import for
+                            // sharing with other users.
+                            ui.horizontal_wrapped(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(label_area, ui.available_height()),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(texts.learned_rules());
+                                    },
+                                );
+                                if ui.button(texts.export_rules()).clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .set_file_name("git2pkg-rules-export.json")
+                                        .add_filter("JSON", &["json"])
+                                        .save_file()
+                                    {
+                                        self.export_rules_to(&path);
+                                    }
+                                }
+                                if ui.button(texts.import_rules()).clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("JSON", &["json"])
+                                        .pick_file()
+                                    {
+                                        self.import_rules_from(&path);
+                                    }
+                                }
                             });
                         });
                     },
