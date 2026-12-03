@@ -59,6 +59,14 @@ the repository structure or the workflow changes.
   them with an empty store. All sections are bounded by deterministic LRU eviction
   (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
   `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
+- Structure learning: `learned_mappings.json` also keeps verified healing
+  blocks per technical signature (`family|build system|traits|pkg-config
+  modules`, for example `arch|cmake|deps_dir+submodules|gtk+-3.0`). A block holds
+  the packages a project with that structure verified and `error pattern -> flag`
+  fixes (`-D...` or `CFLAGS=...`). Another project with the same signature
+  reuses them; flags are applied only when the pattern (or the fix key) matches
+  the current output, and only a verified build teaches. Old files load
+  unchanged - the section is additive with serde defaults.
 - Dependency learnings are stored per kind and distro family
   (`family|kind|name`) with `package`, `verified`, `evidence`, `score` and
   `last_seen`. A package is learned only after it really provides the missing

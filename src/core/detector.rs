@@ -788,6 +788,127 @@ pub fn has_qmake_project(root: &Path) -> bool {
     })
 }
 
+/// Technical signature of a repository.
+///
+/// It describes what a build needs - build system, structural traits and the
+/// pkg-config modules the project asks for - and the target family. It contains
+/// no URL and no project name, so learned healing blocks can be shared between
+/// projects with the same structure.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RepoSignature {
+    pub build_system: String,
+    pub features: Vec<String>,
+    pub pkg_config_modules: Vec<String>,
+    pub family: String,
+}
+
+impl RepoSignature {
+    pub fn from_root(root: &Path, family: &str) -> Self {
+        let fingerprint = ProjectFingerprint::from_root(root);
+        let mut features = fingerprint.features;
+        if root.join("autogen.sh").is_file() || root.join("bootstrap").is_file() {
+            features.push("autogen".to_string());
+        }
+        if mentions_intltool(root) {
+            features.push("intltool".to_string());
+        }
+        features.sort();
+        features.dedup();
+        let mut pkg_config_modules = declared_pkg_config_modules(root);
+        pkg_config_modules.sort();
+        pkg_config_modules.dedup();
+        Self {
+            build_system: fingerprint.build_system,
+            features,
+            pkg_config_modules,
+            family: family.to_string(),
+        }
+    }
+
+    /// Stable key for the learning store: family, build system, traits and the
+    /// requested pkg-config modules.
+    pub fn key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}",
+            self.family,
+            self.build_system,
+            self.features.join("+"),
+            self.pkg_config_modules.join(",")
+        )
+    }
+}
+
+fn mentions_intltool(root: &Path) -> bool {
+    ["configure.ac", "configure.in", "Makefile.am", "meson.build"]
+        .iter()
+        .filter_map(|name| std::fs::read_to_string(root.join(name)).ok())
+        .any(|text| text.to_ascii_lowercase().contains("intltool"))
+}
+
+fn declared_pkg_config_modules(root: &Path) -> Vec<String> {
+    let mut modules = Vec::new();
+    for name in [
+        "configure.ac",
+        "configure.in",
+        "CMakeLists.txt",
+        "meson.build",
+    ] {
+        let Ok(text) = std::fs::read_to_string(root.join(name)) else {
+            continue;
+        };
+        for line in text.lines() {
+            let lower = line.to_ascii_lowercase();
+            let Some(position) = lower.find("pkg_check_modules") else {
+                continue;
+            };
+            let rest = line[position + "pkg_check_modules".len()..].trim_start();
+            let rest = rest.strip_prefix('(').unwrap_or(rest);
+            let mut parts = rest.split(',');
+            let first = parts.next().unwrap_or("");
+            if first.trim_start().starts_with('[') {
+                // Autotools: PKG_CHECK_MODULES([PREFIX], [module >= version])
+                let second = parts.next().unwrap_or("");
+                let body = second.trim_start().trim_start_matches('[');
+                if let Some(module) = body.split_whitespace().next() {
+                    push_pkg_module(&mut modules, module);
+                }
+            } else {
+                // Meson/CMake: pkg_check_modules(PREFIX [REQUIRED] module ...)
+                for token in first.split_whitespace().skip(1) {
+                    push_pkg_module(&mut modules, token);
+                }
+            }
+        }
+    }
+    modules
+}
+
+fn push_pkg_module(modules: &mut Vec<String>, token: &str) {
+    let token = token
+        .trim_matches(|ch: char| "()[]'\"".contains(ch))
+        .to_ascii_lowercase();
+    if token.is_empty() || token.len() > 64 {
+        return;
+    }
+    if matches!(
+        token.as_str(),
+        "required" | "quiet" | "imported_target" | "global" | "no_cmake_module" | "found" | "not"
+    ) {
+        return;
+    }
+    let valid = token
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || "+._-".contains(ch));
+    if valid
+        && token
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
+    {
+        modules.push(token);
+    }
+}
+
 pub fn detect_build_system(root: &Path) -> BuildSystem {
     if root.join("Cargo.toml").is_file() {
         return BuildSystem::Cargo;
@@ -826,6 +947,35 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_signature_contains_no_project_or_url_information() {
+        let root = std::env::temp_dir().join(format!("git2pkg-signature-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("deps")).unwrap();
+        std::fs::write(root.join("CMakeLists.txt"), "project(sample)\n").unwrap();
+        std::fs::write(root.join("deps/CMakeLists.txt"), "project(dep)\n").unwrap();
+        std::fs::write(root.join("autogen.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(root.join(".gitmodules"), "[submodule \"x\"]\n").unwrap();
+        std::fs::write(
+            root.join("configure.ac"),
+            "AC_INIT([sample],[1.0])\nIT_PROG_INTLTOOL\nPKG_CHECK_MODULES([GTK], [gtk+-3.0 >= 3.0])\n",
+        )
+        .unwrap();
+
+        let signature = RepoSignature::from_root(&root, "arch");
+        let key = signature.key();
+        assert_eq!(signature.family, "arch");
+        assert!(key.starts_with("arch|cmake|"), "{key}");
+        for trait_name in ["autogen", "deps_dir", "intltool", "submodules"] {
+            assert!(key.contains(trait_name), "{key}");
+        }
+        assert!(key.contains("gtk+-3.0"), "{key}");
+        // No URL and no project text ends up in the key.
+        assert!(!key.contains("http"), "{key}");
+        assert!(!key.contains("sample"), "{key}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn declared_packages_from_subdirectories() {

@@ -257,6 +257,7 @@ struct RetryState {
     packages: Vec<String>,
     cmake_flags: Vec<String>,
     include_dirs: Vec<String>,
+    env: Vec<String>,
     /// Build-only stubs: without them the retry would jump to the next
     /// strategy, although only the stub satisfies the linker.
     stubs: Vec<String>,
@@ -449,6 +450,36 @@ fn recipe_strategy_usable(strategy: BuildStrategy, has_deps: bool, deps_availabl
 
 fn retry_state_changed(before: &RetryState, after: &RetryState) -> bool {
     before != after
+}
+
+/// `NAME=VALUE` becomes an export that keeps an existing value working.
+///
+/// Only plain values are accepted: the learning file is user-editable and must
+/// never inject shell syntax.
+fn env_export_line(entry: &str) -> Option<String> {
+    let (name, value) = entry.split_once('=')?;
+    let valid_name = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    let valid_value = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ._+=:/,-".contains(c));
+    if !valid_name || !valid_value {
+        return None;
+    }
+    Some(format!("export {name}=\"{value} ${{{name}:-}}\""))
+}
+
+/// The first flag of a detected fix, if it is a cmake switch or an environment
+/// override (`-D...`, `CFLAGS=...`). Prose descriptions are not stored.
+fn flag_from_fix(fix: &crate::core::resolver::BuildFix) -> Option<String> {
+    let flag = fix.value.split_whitespace().next()?;
+    let usable = flag.starts_with("-D")
+        || (flag.contains('=') && flag.chars().next().is_some_and(|c| c.is_ascii_uppercase()));
+    usable.then(|| flag.to_string())
 }
 
 /// Strategy-dependent `option(...)` flags from the project and local deps/.
@@ -1520,6 +1551,8 @@ pub struct BuildConfig {
     pub skip_deps: bool,
     /// Additional include paths derived from missing headers/pkg-config.
     pub include_dirs: Vec<String>,
+    /// Environment overrides learned from healed errors (`CFLAGS=...`).
+    pub extra_env: Vec<String>,
     /// Packages verified for the same target in an earlier attempt. They are
     /// pre-installed instead of being rediscovered through build errors.
     pub preinstall: Vec<String>,
@@ -3242,6 +3275,10 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     )));
 
     let fingerprint = ProjectFingerprint::from_root(&src);
+    // Learned healing blocks are stored per technical structure, not per
+    // repository, so another project with the same structure can reuse them.
+    let repo_signature = crate::core::detector::RepoSignature::from_root(&src, family);
+    let signature_key = repo_signature.key();
     let has_deps = has_local_dependencies(&src);
     let mut learned_packages: Vec<String> = Vec::new();
     if let Some((recipe, _exact)) =
@@ -3399,6 +3436,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let declared_target = resolved_target_info(config);
     let target_key = target_package_key(&declared_target);
     let learned_count = learned_packages.len();
+    // Packages this run really verified; only they are taught later.
+    let mut verified_packages: Vec<String> = Vec::new();
+    // Learned flags that were applied in this run, with their error pattern.
+    let mut applied_structure_flags: Vec<(String, String)> = Vec::new();
+    let mut pending_flag_fixes: Vec<(String, String)> = Vec::new();
     let mut extra_packages = carry_over_packages(
         learned_packages,
         &config.preinstall,
@@ -3418,6 +3460,22 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             "[pkg] packages from the previous attempt belong to another target - resolving again"
                 .to_string(),
         ));
+    }
+    // Two runs with the same structure taught these packages; pre-install them
+    // instead of discovering the same need again.
+    let mut from_structure: Vec<String> = Vec::new();
+    for package in mappings.structure_packages(&signature_key) {
+        if !extra_packages.contains(&package) {
+            extra_packages.push(package.clone());
+            from_structure.push(package);
+        }
+    }
+    if !from_structure.is_empty() {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[learn] structure {} needs verified package(s) from earlier runs: {}",
+            signature_key,
+            from_structure.join(" ")
+        )));
     }
     send_resolved_packages(tx, &target_key, &extra_packages);
     let mut cmake_flags: Vec<String> = Vec::new();
@@ -3456,6 +3514,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             packages: extra_packages.clone(),
             cmake_flags: cmake_flags.clone(),
             include_dirs: config.include_dirs.clone(),
+            env: config.extra_env.clone(),
             stubs: stubbed_libraries.clone(),
         };
         let effective_strategy = forced_strategy.unwrap_or(config.strategy);
@@ -3832,6 +3891,16 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 )));
                 continue;
             }
+            // Only a verified build teaches: the packages that really resolved a
+            // dependency and the flags that healed an error are kept for this
+            // structure, so a later project with the same structure starts there.
+            mappings.learn_structure_packages(&signature_key, &verified_packages);
+            for (pattern, flag) in applied_structure_flags
+                .iter()
+                .chain(pending_flag_fixes.iter())
+            {
+                mappings.learn_structure_flag(&signature_key, pattern, flag);
+            }
             if config.cancel_flag.load(Ordering::Relaxed) {
                 return Err(abort_running_build(&container, config, tx));
             }
@@ -4018,7 +4087,54 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             }
         }
 
+        // A verified flag from an earlier run with the same structure is
+        // applied when its error pattern (or its fix key) matches again.
+        if heal_round < allowed_rounds && applied_structure_flags.len() < 4 {
+            let fix_keys: Vec<String> = detect_build_fixes(&last_output)
+                .into_iter()
+                .map(|fix| fix.key)
+                .collect();
+            let mut candidates = mappings.structure_flags_for(&signature_key, &last_output);
+            candidates.extend(mappings.structure_flags_for_keys(&signature_key, &fix_keys));
+            let mut applied = false;
+            for (pattern, flag) in candidates {
+                if applied_structure_flags
+                    .iter()
+                    .any(|(_, known)| known == &flag)
+                {
+                    continue;
+                }
+                if flag.starts_with("-D") {
+                    if cmake_flags.contains(&flag) {
+                        continue;
+                    }
+                    cmake_flags.push(flag.clone());
+                } else if flag.contains('=') {
+                    if config.extra_env.contains(&flag) {
+                        continue;
+                    }
+                    config.extra_env.push(flag.clone());
+                } else {
+                    continue;
+                }
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[learn] structure {} reuses a verified flag for this error: {}",
+                    signature_key, flag
+                )));
+                applied_structure_flags.push((pattern, flag));
+                applied = true;
+            }
+            if applied {
+                heal_round += 1;
+                continue 'attempt;
+            }
+        }
         for fix in detect_build_fixes(&last_output) {
+            if let Some(flag) = flag_from_fix(&fix) {
+                if !pending_flag_fixes.iter().any(|(_, known)| known == &flag) {
+                    pending_flag_fixes.push((fix.key.clone(), flag));
+                }
+            }
             if mappings.learn_build_fix(&fix.key, &fix.value) {
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[learn] error pattern detected -> fix applied and saved: {} -> {}",
@@ -4406,6 +4522,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 extra_packages.push(package.clone());
                 send_resolved_packages(tx, &target_key, &extra_packages);
             }
+            if !verified_packages.contains(&package) {
+                verified_packages.push(package.clone());
+            }
         }
         if resolved_now > 0 {
             let _ = tx.send(BuildEvent::Log(format!(
@@ -4422,6 +4541,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                     packages: extra_packages.clone(),
                     cmake_flags: cmake_flags.clone(),
                     include_dirs: config.include_dirs.clone(),
+                    env: config.extra_env.clone(),
                     stubs: stubbed_libraries.clone(),
                 };
                 if retry_state_changed(&round_state, &after_state) && heal_round < allowed_rounds {
@@ -4490,6 +4610,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             packages: extra_packages.clone(),
             cmake_flags: cmake_flags.clone(),
             include_dirs: config.include_dirs.clone(),
+            env: config.extra_env.clone(),
             stubs: stubbed_libraries.clone(),
         };
         if !retry_state_changed(&round_state, &after_state) {
@@ -6442,6 +6563,13 @@ fn build_script_full(
         }"#
         .to_string(),
     ];
+    // Environment overrides learned from healed errors (for example a language
+    // standard). They keep a value that the project script may have set.
+    for entry in &config.extra_env {
+        if let Some(line) = env_export_line(entry) {
+            lines.push(line);
+        }
+    }
     // A prebuilt builder image already ships the toolchain; then the package
     // installation at the start of every build is omitted.
     if choose_build_image(config, &target.base_image) != target.base_image {
@@ -7129,6 +7257,7 @@ mod tests {
             jobs: None,
             skip_deps: false,
             include_dirs: Vec::new(),
+            extra_env: Vec::new(),
             preinstall: Vec::new(),
             preinstall_target: None,
             workspace: None,
@@ -9265,6 +9394,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn learned_environment_overrides_are_exported_safely() {
+        assert_eq!(
+            env_export_line("CFLAGS=-std=gnu17").as_deref(),
+            Some("export CFLAGS=\"-std=gnu17 ${CFLAGS:-}\"")
+        );
+        // The learning file is user-editable: shell syntax is never exported.
+        assert!(env_export_line("CFLAGS=$(id)").is_none());
+        assert!(env_export_line("cflags=-O2").is_none());
+        assert!(env_export_line("CFLAGS=").is_none());
+    }
+
     /// A prebuilt builder image can name a package version that the repository
     /// no longer offers. The script refreshes the database once and retries
     /// instead of losing the package.
@@ -10225,24 +10366,28 @@ mod tests {
             packages: vec!["boost".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            env: Vec::new(),
             stubs: Vec::new(),
         };
         let same = RetryState {
             packages: vec!["boost".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            env: Vec::new(),
             stubs: Vec::new(),
         };
         let changed = RetryState {
             packages: vec!["boost".to_string(), "openssl".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            env: Vec::new(),
             stubs: Vec::new(),
         };
         let stub_added = RetryState {
             packages: vec!["boost".to_string()],
             cmake_flags: vec!["-DFOO=ON".to_string()],
             include_dirs: Vec::new(),
+            env: Vec::new(),
             stubs: vec!["libOSMesa.a".to_string()],
         };
         assert!(!retry_state_changed(&before, &same));

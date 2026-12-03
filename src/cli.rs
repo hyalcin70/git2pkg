@@ -211,6 +211,7 @@ pub fn run_cli(url: &str) {
         newer_gxx: false,
         skip_deps: false,
         include_dirs: Vec::new(),
+        extra_env: Vec::new(),
         preinstall: Vec::new(),
         preinstall_target: None,
         workspace: None,

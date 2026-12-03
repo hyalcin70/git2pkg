@@ -838,6 +838,34 @@ pub struct DependencyLearning {
     pub last_seen: u64,
 }
 
+/// One verified flag that healed an error pattern. The pattern is a normalized
+/// fragment of the build output, the flag is a cmake `-D` switch or an
+/// environment override such as `CFLAGS=-std=gnu17`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct FlagFix {
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub flag: String,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub last_seen: u64,
+}
+
+/// Verified healing blocks for one technical structure signature.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct StructureLearning {
+    /// Packages that a project with this structure needed, verified by a build.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// Error patterns and the flag that healed them.
+    #[serde(default)]
+    pub flag_fixes: Vec<FlagFix>,
+    #[serde(default)]
+    pub last_seen: u64,
+}
+
 /// Local, persistent package mappings ("live learning" without AI).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct LearnedFile {
@@ -849,6 +877,8 @@ struct LearnedFile {
     negative_cache: Vec<String>,
     #[serde(default)]
     build_fixes: HashMap<String, String>,
+    #[serde(default)]
+    structure: HashMap<String, StructureLearning>,
     #[serde(default)]
     repo_profiles: HashMap<String, Vec<String>>,
     #[serde(default)]
@@ -923,6 +953,7 @@ pub struct MappingStore {
     deps: HashMap<String, DependencyLearning>,
     negative_cache: Vec<String>,
     build_fixes: HashMap<String, String>,
+    structure: HashMap<String, StructureLearning>,
     repo_profiles: HashMap<String, Vec<String>>,
     build_recipes: HashMap<String, BuildRecipe>,
     last_used: HashMap<String, u64>,
@@ -991,73 +1022,86 @@ impl MappingStore {
         };
 
         // New file with sections; old flat files are taken over.
-        let (learned, deps, negative_cache, build_fixes, repo_profiles, build_recipes, last_used) =
-            if value.get("packages").is_some()
-                || value.get("build_fixes").is_some()
-                || value.get("negative_cache").is_some()
-                || value.get("repo_profiles").is_some()
-                || value.get("build_recipes").is_some()
-                || value.get("deps").is_some()
-                || value.get("last_used").is_some()
-            {
-                let packages = value
-                    .get("packages")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let negative: Vec<String> = value
-                    .get("negative_cache")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let negative = negative
-                    .into_iter()
-                    .filter(|entry| entry.contains('|'))
-                    .collect();
-                let fixes = value
-                    .get("build_fixes")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let profiles: HashMap<String, Vec<String>> = value
-                    .get("repo_profiles")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let profiles = profiles
-                    .into_iter()
-                    .map(|(key, list)| {
-                        let list = list
-                            .into_iter()
-                            .filter(|entry| !is_obsolete_incomplete_strategy(entry))
-                            .collect();
-                        (key, list)
-                    })
-                    .collect();
-                let recipes = value
-                    .get("build_recipes")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let deps = value
-                    .get("deps")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let last_used = value
-                    .get("last_used")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                (
-                    packages, deps, negative, fixes, profiles, recipes, last_used,
-                )
-            } else {
-                let flat =
-                    serde_json::from_value::<HashMap<String, String>>(value).unwrap_or_default();
-                (
-                    flat,
-                    HashMap::new(),
-                    Vec::new(),
-                    HashMap::new(),
-                    HashMap::new(),
-                    HashMap::new(),
-                    HashMap::new(),
-                )
-            };
+        let (
+            learned,
+            deps,
+            negative_cache,
+            build_fixes,
+            structure,
+            repo_profiles,
+            build_recipes,
+            last_used,
+        ) = if value.get("packages").is_some()
+            || value.get("build_fixes").is_some()
+            || value.get("negative_cache").is_some()
+            || value.get("repo_profiles").is_some()
+            || value.get("build_recipes").is_some()
+            || value.get("deps").is_some()
+            || value.get("structure").is_some()
+            || value.get("last_used").is_some()
+        {
+            let packages = value
+                .get("packages")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let negative: Vec<String> = value
+                .get("negative_cache")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let negative = negative
+                .into_iter()
+                .filter(|entry| entry.contains('|'))
+                .collect();
+            let fixes = value
+                .get("build_fixes")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let profiles: HashMap<String, Vec<String>> = value
+                .get("repo_profiles")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let profiles = profiles
+                .into_iter()
+                .map(|(key, list)| {
+                    let list = list
+                        .into_iter()
+                        .filter(|entry| !is_obsolete_incomplete_strategy(entry))
+                        .collect();
+                    (key, list)
+                })
+                .collect();
+            let recipes = value
+                .get("build_recipes")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let deps = value
+                .get("deps")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let structure = value
+                .get("structure")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let last_used = value
+                .get("last_used")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            (
+                packages, deps, negative, fixes, structure, profiles, recipes, last_used,
+            )
+        } else {
+            let flat = serde_json::from_value::<HashMap<String, String>>(value).unwrap_or_default();
+            (
+                flat,
+                HashMap::new(),
+                Vec::new(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+            )
+        };
 
         let mut store = Self {
             path,
@@ -1065,6 +1109,7 @@ impl MappingStore {
             deps,
             negative_cache,
             build_fixes,
+            structure,
             repo_profiles,
             build_recipes,
             last_used,
@@ -1158,6 +1203,7 @@ impl MappingStore {
             deps: self.deps.clone(),
             negative_cache: self.negative_cache.clone(),
             build_fixes: self.build_fixes.clone(),
+            structure: self.structure.clone(),
             repo_profiles: self.repo_profiles.clone(),
             build_recipes: self.build_recipes.clone(),
             last_used: self.last_used.clone(),
@@ -1211,6 +1257,25 @@ impl MappingStore {
         }
         for (key, value) in disk.build_fixes {
             self.build_fixes.entry(key).or_insert(value);
+        }
+        for (key, incoming) in disk.structure {
+            let entry = self.structure.entry(key.clone()).or_default();
+            for package in incoming.packages {
+                if !entry.packages.contains(&package) {
+                    entry.packages.push(package);
+                }
+            }
+            for fix in incoming.flag_fixes {
+                if !entry
+                    .flag_fixes
+                    .iter()
+                    .any(|known| known.pattern == fix.pattern && known.flag == fix.flag)
+                {
+                    entry.flag_fixes.push(fix);
+                }
+            }
+            entry.last_seen = entry.last_seen.max(incoming.last_seen);
+            self.touch(format!("structure:{}", key));
         }
         for (key, list) in disk.repo_profiles {
             if self.cleared_profiles.contains(&key) {
@@ -1283,6 +1348,33 @@ impl MappingStore {
             self.last_used.remove(&key);
         }
         self.prune_deps();
+        self.prune_structure();
+    }
+
+    /// Bounds the structure blocks: newest packages and flags stay.
+    fn prune_structure(&mut self) {
+        const MAX_STRUCTURES: usize = 128;
+        const MAX_PACKAGES: usize = 24;
+        const MAX_FLAGS: usize = 24;
+        for entry in self.structure.values_mut() {
+            entry.packages.truncate(MAX_PACKAGES);
+            entry
+                .flag_fixes
+                .sort_by_key(|fix| std::cmp::Reverse(fix.last_seen));
+            entry.flag_fixes.truncate(MAX_FLAGS);
+        }
+        if self.structure.len() > MAX_STRUCTURES {
+            let mut keys: Vec<(u64, String)> = self
+                .structure
+                .iter()
+                .map(|(key, entry)| (entry.last_seen, key.clone()))
+                .collect();
+            keys.sort();
+            let excess = self.structure.len() - MAX_STRUCTURES;
+            for (_, key) in keys.into_iter().take(excess) {
+                self.structure.remove(&key);
+            }
+        }
     }
 
     fn prune_deps(&mut self) {
@@ -1512,6 +1604,96 @@ impl MappingStore {
 
     pub fn build_fix(&self, key: &str) -> Option<String> {
         self.build_fixes.get(key).cloned()
+    }
+
+    /// Remembers the packages a project with this structure verified.
+    pub fn learn_structure_packages(&mut self, key: &str, packages: &[String]) {
+        let entry = self.structure.entry(key.to_string()).or_default();
+        let mut changed = false;
+        for package in packages {
+            if !valid_package_name(package) {
+                continue;
+            }
+            if !entry.packages.contains(package) {
+                entry.packages.push(package.clone());
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        entry.last_seen = now_secs();
+        self.touch(format!("structure:{}", key));
+        self.save();
+    }
+
+    /// Packages verified earlier for the same structure.
+    pub fn structure_packages(&self, key: &str) -> Vec<String> {
+        self.structure
+            .get(key)
+            .map(|entry| entry.packages.clone())
+            .unwrap_or_default()
+    }
+
+    /// Remembers that `flag` healed `pattern` for this structure.
+    pub fn learn_structure_flag(&mut self, key: &str, pattern: &str, flag: &str) {
+        let pattern = pattern.trim().to_ascii_lowercase();
+        let flag = flag.trim();
+        if pattern.is_empty() || flag.is_empty() {
+            return;
+        }
+        let entry = self.structure.entry(key.to_string()).or_default();
+        match entry
+            .flag_fixes
+            .iter_mut()
+            .find(|fix| fix.pattern == pattern && fix.flag == flag)
+        {
+            Some(fix) => {
+                fix.verified = true;
+                fix.last_seen = now_secs();
+            }
+            None => entry.flag_fixes.push(FlagFix {
+                pattern,
+                flag: flag.to_string(),
+                verified: true,
+                last_seen: now_secs(),
+            }),
+        }
+        self.touch(format!("structure:{}", key));
+        self.save();
+    }
+
+    /// Verified flags for the given fix keys (for example `cmake_policy`).
+    pub fn structure_flags_for_keys(&self, key: &str, keys: &[String]) -> Vec<(String, String)> {
+        self.structure
+            .get(key)
+            .map(|entry| {
+                entry
+                    .flag_fixes
+                    .iter()
+                    .filter(|fix| fix.verified && keys.iter().any(|key| key == &fix.pattern))
+                    .map(|fix| (fix.pattern.clone(), fix.flag.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Verified flags whose error pattern occurs in the build output.
+    pub fn structure_flags_for(&self, key: &str, output: &str) -> Vec<(String, String)> {
+        let lower = output.to_ascii_lowercase();
+        self.structure
+            .get(key)
+            .map(|entry| {
+                entry
+                    .flag_fixes
+                    .iter()
+                    .filter(|fix| {
+                        fix.verified && !fix.pattern.is_empty() && lower.contains(&fix.pattern)
+                    })
+                    .map(|fix| (fix.pattern.clone(), fix.flag.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Remembers that a strategy produced only an incomplete package for this
@@ -3034,6 +3216,49 @@ pub fn search_command(package_manager: &str, dep: &MissingDep) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packages_and_flags_combine_for_the_same_structure() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-structure-combine-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        let mut store = MappingStore::from_path(path.clone());
+        let key = "arch|cmake|deps_dir|gtk+-3.0";
+
+        // Run A taught a package set, run B a flag that healed an error.
+        store.learn_structure_packages(key, &["pkg-a".to_string()]);
+        store.learn_structure_flag(key, "cmake_policy", "-DEXAMPLE=1");
+
+        // A new project with the same structure gets both blocks.
+        assert_eq!(store.structure_packages(key), vec!["pkg-a".to_string()]);
+        assert_eq!(
+            store.structure_flags_for_keys(key, &["cmake_policy".to_string()]),
+            vec![("cmake_policy".to_string(), "-DEXAMPLE=1".to_string())]
+        );
+        // Another structure must not see them.
+        assert!(store.structure_packages("debian|meson||").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_learning_file_still_loads() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-old-format-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        // The format before structure learning: a flat package map.
+        fs::write(&path, "{\"packages\":{\"arch:sample\":\"pkg-a\"}}").expect("write");
+
+        let store = MappingStore::from_path(path.clone());
+        assert_eq!(
+            store.learned.get("arch:sample").map(String::as_str),
+            Some("pkg-a")
+        );
+        assert!(store.structure_packages("arch|cmake||").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_corrupt_learning_file_is_preserved_and_not_overwritten() {

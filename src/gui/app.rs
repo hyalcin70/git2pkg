@@ -698,6 +698,7 @@ impl Git2PkgApp {
             newer_gxx: false,
             skip_deps: false,
             include_dirs: Vec::new(),
+            extra_env: Vec::new(),
             preinstall: if carry {
                 self.resolved_packages.clone()
             } else {
