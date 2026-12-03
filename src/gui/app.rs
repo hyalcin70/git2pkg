@@ -432,7 +432,7 @@ impl Git2PkgApp {
             next_strategy: None,
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
-            clean_version: settings.clean_version.unwrap_or(false),
+            clean_version: settings.clean_version.unwrap_or(true),
             cache_prompt: None,
             failed_cache: None,
             cleanup_rx: None,
