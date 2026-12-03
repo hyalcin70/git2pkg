@@ -1,3 +1,15 @@
+git2pkg (0.2.0~beta.10) unstable; urgency=medium
+
+  * Add --release and a GUI checkbox for a package version without Git hash.
+  * Fix declarative healing: rules filter on BuildSystem::key(), not the label.
+  * Add a confirmation-guarded reset button for learned rules in the main view.
+  * Clean stale build workspaces and unused clones automatically at start.
+  * Cap the clone cache at 2 GB / 20 entries with LRU eviction.
+  * Ask after a successful build whether to keep or delete the clone.
+  * Offer repository cache deletion in the error dialog.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Thu, 03 Dec 2026 11:00:00 +0100
+
 git2pkg (0.2.0~beta.9) unstable; urgency=medium
 
   * Export learned rules as a versioned, project-free JSON file.

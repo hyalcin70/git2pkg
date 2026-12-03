@@ -717,9 +717,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.9`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.10`)
 
-Current release: `v0.2.0-beta.9`.
+Current release: `v0.2.0-beta.10`.
 
 - **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
   C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
@@ -781,6 +781,17 @@ Current release: `v0.2.0-beta.9`.
   info dialog merge such a file, validate every entry and reject shell syntax,
   URLs and unknown commands. The import reports imported, already present and
   rejected.
+- **`v0.2.0-beta.10`:** package version and cache hygiene. `--release` (CLI) and
+  the checkbox "Clean release version (without Git hash)" (GUI) drop the
+  `.r<count>.g<hash>` snapshot suffix and a trailing `devel`/`dev`/`snapshot`
+  marker, so an untagged checkout produces `2.1.5` instead of
+  `2.1.5devel.gccf6f06`. Declarative healing filters on `BuildSystem::key()`
+  instead of the display label, so the hypotheses really run. Stale build
+  workspaces (24 h, process gone) and clones unused for 14 days are cleaned at
+  every start and after each build, the clone cache is capped at 2 GB / 20
+  entries, and the GUI asks after a successful build whether to keep or delete
+  the clone (the error dialog can delete it too). The info dialog stays pure
+  information; learned-rule reset moved to the main view.
 - **Deferred UX:** copy the CLI log into the output directory before the
   workspace is removed. Saved logs already name the repository and the attempt.
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
