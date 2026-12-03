@@ -6555,6 +6555,19 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
     echo "[python] frontend assets copied to $static_dir/frontend" >&2
     frontend_copied=1
   done
+  # A Django-style app serves the assets from its own package: templates/ or
+  # apps.py marks it, even when no static/ directory was ever checked in.
+  for app_dir in "$pkgdir"/usr/lib/python3*/site-packages/* "$pkgdir"/usr/lib/python3*/dist-packages/* "$pkgdir"/usr/lib/python3/dist-packages/*; do
+    [ -d "$app_dir" ] || continue
+    case "$app_dir" in *.dist-info|*.egg-info|*/__pycache__) continue ;; esac
+    [ -d "$app_dir/static" ] && continue
+    if [ -d "$app_dir/templates" ] || [ -f "$app_dir/apps.py" ]; then
+      mkdir -p "$app_dir/static/frontend"
+      cp -a "$frontend_src"/. "$app_dir/static/frontend"/
+      echo "[python] frontend assets copied to $app_dir/static/frontend" >&2
+      frontend_copied=1
+    fi
+  done
   if [ "$frontend_copied" -eq 0 ]; then
     mkdir -p "$pkgdir/__SHARE__"
     cp -a "$frontend_src"/. "$pkgdir/__SHARE__"/
@@ -9146,6 +9159,17 @@ mod tests {
         assert!(run(&pkgdir));
         assert!(static_dir.join("frontend/index.html").is_file());
         assert!(static_dir.join("frontend/assets/app.js").is_file());
+        assert!(!pkgdir.join("usr/share/sample-pkg").exists());
+
+        // A Django-style app (templates/ or apps.py) gets the assets even
+        // when it never shipped a static/ directory.
+        let pkgdir = root.join("pkg-django");
+        let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
+        fs::create_dir_all(app.join("templates")).unwrap();
+        fs::write(app.join("apps.py"), "class Config:\n    pass\n").unwrap();
+        assert!(run(&pkgdir));
+        assert!(app.join("static/frontend/index.html").is_file());
+        assert!(app.join("static/frontend/assets/app.js").is_file());
         assert!(!pkgdir.join("usr/share/sample-pkg").exists());
 
         // Several packages with a static directory all receive the assets.

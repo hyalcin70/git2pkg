@@ -85,8 +85,20 @@ if rpm --querytags 2>/dev/null | awk '$0 == "RECOMMENDS" { found = 1 } END { exi
   fi
 fi"#.to_string()
     );
-    for dep in ctx.runtime_deps {
-        lines.push(format!("echo 'Requires: {dep}' >> /tmp/g2p-extra"));
+    if !ctx.runtime_deps.is_empty() {
+        let list = ctx
+            .runtime_deps
+            .iter()
+            .map(|dep| format!("\"{dep}\""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(super::python_repo_check_function(ctx.family));
+        lines.push(format!("g2p_deps=({list})"));
+        lines.push(super::python_dependency_filter_step().to_string());
+        lines.push(
+            "for dep in \"${g2p_deps[@]}\"; do echo \"Requires: $dep\" >> /tmp/g2p-extra; done"
+                .to_string(),
+        );
     }
     lines.push(format!(
         "sed -i '/^AutoReqProv: yes$/r /tmp/g2p-extra' /root/rpmbuild/SPECS/{}.spec",

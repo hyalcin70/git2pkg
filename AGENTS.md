@@ -132,9 +132,12 @@ the repository structure or the workflow changes.
 - **Python runtime dependencies:** `[project].dependencies` in `pyproject.toml`
   is mapped to distribution packages through `assets/python_packages.json`
   (family overrides) and a naming convention (`python-<name>` on Arch,
-  `python3-<name>` on Debian/Fedora/SUSE). Names listed as optional/heavy become
-  weak dependencies (Arch optdepends, Debian/RPM Recommends). A distribution with
-  no package for the family is logged and skipped. A distribution listed under
+  `python3-<name>` on Debian/Fedora/SUSE). A requirement that already carries a
+  distribution prefix (`python-dateutil`) loses it first, so no
+  `python-python-*`/`python3-python-*` name is ever built. Names listed as
+  optional/heavy become weak dependencies (Arch optdepends, Debian/RPM
+  Recommends). A distribution with no package for the family is logged and
+  skipped. A distribution listed under
   `vendor` in the table is instead installed from PyPI **into the package** with
   `pip install --no-deps`; native companions listed under `native` become hard
   dependencies (for example `sounddevice` -> `portaudio` on Arch). This is the
@@ -170,7 +173,15 @@ the repository structure or the workflow changes.
   `/work/frontend`; the install step copies it into
   `<python-package>/static/frontend/` when the wheel ships a `static/`
   directory, otherwise into `usr/share/<package>/frontend/`. Overrides:
-  `G2P_FRONTEND_DIR` (staging path, tests use it).
+  `G2P_FRONTEND_DIR` (staging path, tests use it). A Django-style app
+  (`templates/` or `apps.py` in the package, no `static/`) gets
+  `<app>/static/frontend/` created as well. Before the package metadata is
+  written, every `python-*`/`python3-*` runtime dependency is checked against
+  the configured repositories (`pacman -Si`, `apt-cache show`, `dnf repoquery`,
+  `zypper search`); unavailable ones are dropped and logged as
+  `[python] skipped unavailable distro dependencies: ...` (on Arch they become
+  `optdepend`), so the installer never fails on a package the distribution does
+  not ship.
 - **Build-only stubs:** `assets/stub_libraries.json` marks libraries that a
   distribution no longer provides (`family:linker_name` → archive name). Only
   after every package attempt for that `MissingDep::Library` failed does git2pkg

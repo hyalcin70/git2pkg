@@ -175,7 +175,10 @@ rmdir /work/deb/usr/share/licenses 2>/dev/null || true"#,
             .map(|dep| format!("\"{dep}\""))
             .collect::<Vec<_>>()
             .join(" ");
-        lines.push(format!("for entry in {list}; do add_dep \"$entry\"; done"));
+        lines.push(super::python_repo_check_function(ctx.family));
+        lines.push(format!("g2p_deps=({list})"));
+        lines.push(super::python_dependency_filter_step().to_string());
+        lines.push("for entry in \"${g2p_deps[@]}\"; do add_dep \"$entry\"; done".to_string());
     }
     lines.push(
         r#"# Several binaries often name the same dependency; duplicates are dropped,

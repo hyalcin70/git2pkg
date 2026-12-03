@@ -55,6 +55,16 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
         .collect::<Vec<_>>()
         .join(" ");
     lines.push(format!("depends=({runtime})"));
+    // A Python dependency that the repositories do not ship would make the
+    // installer fail; it becomes a suggestion instead.
+    lines.push(super::python_repo_check_function(ctx.family));
+    lines.push("g2p_deps=(\"${depends[@]}\")".to_string());
+    lines.push(super::python_dependency_filter_step().to_string());
+    lines.push("depends=(\"${g2p_deps[@]}\")".to_string());
+    lines.push(
+        "for pkg in $g2p_python_missing; do echo \"$pkg\" >> /work/g2p_optional_deps; done"
+            .to_string(),
+    );
     lines.push(
         r#"# List only direct dependencies (DT_NEEDED): `ldd` also reports
 # transitive libraries that native packages do not name as a dependency.

@@ -11,6 +11,45 @@ pub mod verify;
 use crate::core::container::BuildStrategy;
 use crate::core::distro::DistroFamily;
 
+/// Shell function that reports whether the configured distribution
+/// repositories provide a package. Output of `dnf` and `zypper` is captured
+/// first: a pipe that closes early would abort the step under `pipefail`.
+pub fn python_repo_check_function(family: &DistroFamily) -> String {
+    match family {
+        DistroFamily::Arch => "g2p_repo_has() { pacman -Si \"$1\" >/dev/null 2>&1; }".to_string(),
+        DistroFamily::Debian => {
+            "g2p_repo_has() { apt-cache show \"$1\" >/dev/null 2>&1; }".to_string()
+        }
+        DistroFamily::Fedora => {
+            "g2p_repo_has() { local out; out=$(dnf -q repoquery --qf '%{name}\\n' \"$1\" 2>/dev/null || repoquery -q \"$1\" 2>/dev/null); [ -n \"$out\" ]; }".to_string()
+        }
+        DistroFamily::Suse => {
+            "g2p_repo_has() { local out; out=$(zypper --non-interactive --xmlout search --match-exact --type package \"$1\" 2>/dev/null); case \"$out\" in *'<solvable'*) return 0;; esac; return 1; }".to_string()
+        }
+        DistroFamily::Unknown => "g2p_repo_has() { return 1; }".to_string(),
+    }
+}
+
+/// Filters `g2p_deps` in place: Python packages the repositories do not
+/// provide are dropped and named in `g2p_python_missing`, followed by one log
+/// line. A missing `python-*` package must not make the installer fail.
+pub fn python_dependency_filter_step() -> &'static str {
+    r#"g2p_python_missing=""
+g2p_kept=()
+for dep in "${g2p_deps[@]}"; do
+  case "$dep" in
+    python-*|python3-*)
+      if g2p_repo_has "$dep"; then g2p_kept+=("$dep"); else g2p_python_missing="$g2p_python_missing $dep"; fi ;;
+    *)
+      g2p_kept+=("$dep") ;;
+  esac
+done
+g2p_deps=("${g2p_kept[@]}")
+if [ -n "$g2p_python_missing" ]; then
+  echo "[python] skipped unavailable distro dependencies:$g2p_python_missing" >&2
+fi"#
+}
+
 /// Host/container architecture, detected dynamically instead of hardcoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageArch {
@@ -754,17 +793,27 @@ mod tests {
                     assert!(script.contains("depends=(\"python-example\")"), "{script}")
                 }
                 DistroFamily::Debian => {
+                    assert!(script.contains("g2p_deps=(\"python-example\")"), "{script}");
                     assert!(
-                        script.contains("for entry in \"python-example\""),
+                        script.contains("for entry in \"${g2p_deps[@]}\""),
                         "{script}"
-                    )
+                    );
                 }
                 DistroFamily::Fedora | DistroFamily::Suse => {
-                    assert!(script.contains("Requires: python-example"), "{script}")
+                    assert!(script.contains("g2p_deps=(\"python-example\")"), "{script}");
+                    assert!(script.contains("Requires: $dep"), "{script}");
                 }
                 DistroFamily::Unknown => {}
             }
             assert!(script.contains("python-example-extra"), "{script}");
+            // Every format checks the repositories before it writes metadata.
+            if family != DistroFamily::Unknown {
+                assert!(script.contains("g2p_repo_has"), "{script}");
+                assert!(
+                    script.contains("[python] skipped unavailable distro dependencies"),
+                    "{script}"
+                );
+            }
             let path = std::env::temp_dir().join(format!(
                 "git2pkg-pydeps-{:?}-{}.sh",
                 family,
@@ -909,5 +958,44 @@ mod tests {
             2,
             "{step}"
         );
+    }
+
+    #[test]
+    fn unavailable_python_dependencies_are_dropped_and_logged() {
+        // The filter uses the repository check of the target family; here it
+        // is replaced by a stub that only knows one package.
+        let script = format!(
+            "g2p_repo_has() {{ [ \"$1\" = python3-present ]; }}\ng2p_deps=(python3-present hicolor-icon-theme python3-missing)\n{}\nprintf '%s\\n' \"${{g2p_deps[@]}}\"",
+            python_dependency_filter_step()
+        );
+        let output = std::process::Command::new("bash")
+            .arg("-eo")
+            .arg("pipefail")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("bash");
+        assert!(output.status.success(), "{output:?}");
+        let kept = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            kept.lines().collect::<Vec<_>>(),
+            ["python3-present", "hicolor-icon-theme"]
+        );
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            log.contains("[python] skipped unavailable distro dependencies: python3-missing"),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn every_family_checks_its_own_repository_tool() {
+        assert!(python_repo_check_function(&DistroFamily::Arch).contains("pacman -Si"));
+        assert!(python_repo_check_function(&DistroFamily::Debian).contains("apt-cache show"));
+        let fedora = python_repo_check_function(&DistroFamily::Fedora);
+        assert!(fedora.contains("repoquery"), "{fedora}");
+        let suse = python_repo_check_function(&DistroFamily::Suse);
+        assert!(suse.contains("zypper"), "{suse}");
+        assert!(suse.contains("<solvable"), "{suse}");
     }
 }

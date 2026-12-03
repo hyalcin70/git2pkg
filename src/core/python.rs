@@ -154,6 +154,12 @@ fn normalize(name: &str) -> String {
 }
 
 fn conventional(name: &str, family: &str) -> Vec<String> {
+    // A requirement may already carry the distribution prefix
+    // (`python-dateutil`); without this it would become `python-python-...`.
+    let name = name
+        .strip_prefix("python3-")
+        .or_else(|| name.strip_prefix("python-"))
+        .unwrap_or(name);
     match family {
         "arch" => vec![format!("python-{name}")],
         "debian" | "fedora" | "suse" => vec![format!("python3-{name}")],
@@ -345,6 +351,34 @@ dependencies = [
         let debian = deps(text, DistroFamily::Debian);
         assert!(debian.vendor.is_empty());
         assert!(debian.optional.contains(&"python3-sounddevice".to_string()));
+    }
+
+    #[test]
+    fn a_distribution_prefix_is_not_doubled() {
+        let text = r#"[project]
+name = "example-app"
+dependencies = ["python-dateutil>=2.8"]
+"#;
+        let arch = deps(text, DistroFamily::Arch);
+        assert!(arch.required.contains(&"python-dateutil".to_string()));
+        assert!(
+            !arch
+                .required
+                .iter()
+                .any(|name| name.starts_with("python-python-")),
+            "{:?}",
+            arch.required
+        );
+        let debian = deps(text, DistroFamily::Debian);
+        assert!(debian.required.contains(&"python3-dateutil".to_string()));
+        assert!(
+            !debian
+                .required
+                .iter()
+                .any(|name| name.starts_with("python3-python-")),
+            "{:?}",
+            debian.required
+        );
     }
 
     #[test]
