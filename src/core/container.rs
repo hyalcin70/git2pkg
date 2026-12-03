@@ -263,6 +263,18 @@ struct RetryState {
     stubs: Vec<String>,
 }
 
+/// Do compiler-affecting flags differ from the previous attempt?
+///
+/// `make` and `cmake` do not track flags, so changed flags alone leave the old
+/// objects in place and the retry links them unchanged.
+fn recompilation_needed(previous: Option<&RetryState>, current: &RetryState) -> bool {
+    previous.is_some_and(|previous| {
+        previous.cmake_flags != current.cmake_flags
+            || previous.include_dirs != current.include_dirs
+            || previous.env != current.env
+    })
+}
+
 fn push_unique_string(list: &mut Vec<String>, value: String) {
     if !list.contains(&value) {
         list.push(value);
@@ -3588,6 +3600,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // reconfigured when CMake cached the old state.
     let mut deps_reconfigured = false;
 
+    let mut previous_attempt_state: Option<RetryState> = None;
     let mut strategy_attempt: u8 = 1;
     let mut heal_round: u8 = 1;
     // Modules that are provably present in the container but are still
@@ -3619,6 +3632,19 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             env: config.extra_env.clone(),
             stubs: stubbed_libraries.clone(),
         };
+        // A flag change touches no file, so make and cmake would keep the old
+        // objects. Drop them before the next attempt compiles with new flags.
+        if recompilation_needed(previous_attempt_state.as_ref(), &round_state) {
+            let _ = container.exec(
+                "find /work/src -type f \\( -name '*.o' -o -name '*.lo' \\) -delete 2>/dev/null || true",
+                tx,
+            );
+            let _ = tx.send(BuildEvent::Log(
+                "[heal] compiler flags changed - dropping the objects of the previous attempt"
+                    .to_string(),
+            ));
+        }
+        previous_attempt_state = Some(round_state.clone());
         let effective_strategy = forced_strategy.unwrap_or(config.strategy);
         // A switch can land on a strategy that no longer applies (for example
         // the repository script, which does not exist for this target). Skip it
@@ -9529,6 +9555,28 @@ mod tests {
             next_untried_strategy(BuildStrategy::Default, true, true, &empty),
             Some(BuildStrategy::RepoScript)
         );
+    }
+
+    #[test]
+    fn a_flag_change_forces_a_recompilation() {
+        let base = || RetryState {
+            packages: Vec::new(),
+            cmake_flags: vec!["-DA=1".to_string()],
+            include_dirs: Vec::new(),
+            env: Vec::new(),
+            stubs: Vec::new(),
+        };
+        // First attempt: nothing to drop.
+        assert!(!recompilation_needed(None, &base()));
+        // Same flags: the objects stay.
+        assert!(!recompilation_needed(Some(&base()), &base()));
+        // Changed environment or cmake flags: the objects must go.
+        let mut env = base();
+        env.env.push("CFLAGS=-fcommon".to_string());
+        assert!(recompilation_needed(Some(&base()), &env));
+        let mut flags = base();
+        flags.cmake_flags.push("-DB=1".to_string());
+        assert!(recompilation_needed(Some(&base()), &flags));
     }
 
     #[test]
