@@ -19,13 +19,16 @@ use std::sync::Arc;
 /// Deletes the learned mapping file and confirms it on the command line.
 pub fn reset_learning() {
     let path = MappingStore::mappings_path();
-    if MappingStore::reset() {
-        say(&format!("Learned mappings removed: {}", path.display()));
-    } else {
-        say(&format!(
+    match MappingStore::reset() {
+        Ok(true) => say(&format!("Learned mappings removed: {}", path.display())),
+        Ok(false) => say(&format!(
             "No learned mappings to remove: {}",
             path.display()
-        ));
+        )),
+        Err(error) => {
+            say_err(&format!("Could not remove learned mappings: {error}"));
+            std::process::exit(1);
+        }
     }
 }
 

@@ -109,6 +109,11 @@ pub struct Git2PkgApp {
     tried_strategies: HashSet<&'static str>,
     last_log_dir: Option<PathBuf>,
     next_strategy: Option<BuildStrategy>,
+    /// Cached count for the settings row; a store load on every frame would
+    /// read, merge and rewrite the file.
+    learned_rule_count: usize,
+    /// The reset confirmation is open.
+    show_reset_confirm: bool,
     confirm_install: bool,
     hint: Option<String>,
     show_info: bool,
@@ -408,6 +413,8 @@ impl Git2PkgApp {
             tried_strategies: HashSet::new(),
             last_log_dir: settings.last_log_dir.clone(),
             next_strategy: None,
+            learned_rule_count: MappingStore::load().learned_rule_count(),
+            show_reset_confirm: false,
             confirm_install: false,
             hint: None,
             show_info: false,
@@ -642,6 +649,7 @@ impl Git2PkgApp {
             });
         match result {
             Ok(summary) => {
+                self.learned_rule_count = MappingStore::load().learned_rule_count();
                 self.hint = Some(self.texts().rules_imported(
                     summary.imported,
                     summary.skipped_existing,
@@ -650,6 +658,23 @@ impl Git2PkgApp {
             }
             Err(error) => {
                 self.error = Some(self.texts().rules_file_error(&error));
+            }
+        }
+    }
+
+    /// Deletes the learned rules with the same logic as the CLI.
+    fn reset_learned_rules(&mut self) {
+        match MappingStore::reset() {
+            Ok(true) => {
+                self.learned_rule_count = 0;
+                self.hint = Some(self.texts().rules_reset().to_string());
+            }
+            Ok(false) => {
+                self.learned_rule_count = 0;
+                self.hint = Some(self.texts().rules_reset_empty().to_string());
+            }
+            Err(error) => {
+                self.error = Some(self.texts().rules_reset_failed(&error));
             }
         }
     }
@@ -850,6 +875,8 @@ impl Git2PkgApp {
                             .cloned();
                         self.outcome = Some(outcome);
                         self.building = false;
+                        // The run may have learned something; refresh the counter.
+                        self.learned_rule_count = MappingStore::load().learned_rule_count();
                         clear_receiver = true;
                         changed = true;
                     }
@@ -861,6 +888,8 @@ impl Git2PkgApp {
                         self.last_build_failed = true;
                         self.install_dialog = None;
                         self.building = false;
+                        // A failed run can still learn (negative cache, structure).
+                        self.learned_rule_count = MappingStore::load().learned_rule_count();
                         clear_receiver = true;
                         changed = true;
                     }
@@ -1210,7 +1239,7 @@ impl eframe::App for Git2PkgApp {
                         ui.label(format!(
                             "{} {}",
                             texts.learned_rules(),
-                            MappingStore::load().learned_rule_count()
+                            self.learned_rule_count
                         ));
                         ui.add_space(6.0);
                         if ui.link(texts.link_repository()).clicked() {
@@ -1229,6 +1258,46 @@ impl eframe::App for Git2PkgApp {
             about_open = false;
         }
         self.show_info = about_open;
+
+        // Reset confirmation: deleting the learned rules must never be a
+        // single accidental click.
+        if self.show_reset_confirm {
+            let title = self.texts().reset_title().to_string();
+            let body = self.texts().reset_body().to_string();
+            let cancel = self.texts().cancel().to_string();
+            let confirm = self.texts().reset_confirm().to_string();
+            let mut reset = false;
+            let mut close = false;
+            egui::Window::new(&title)
+                .default_pos(ctx.available_rect().center() - egui::vec2(210.0, 120.0))
+                .resizable(false)
+                .collapsible(false)
+                .movable(true)
+                .constrain(true)
+                .frame(dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.set_max_width(420.0);
+                    ui.label(&body);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!self.building, egui::Button::new(&confirm))
+                            .clicked()
+                        {
+                            reset = true;
+                        }
+                        if ui.button(&cancel).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if reset || close {
+                self.show_reset_confirm = false;
+            }
+            if reset {
+                self.reset_learned_rules();
+            }
+        }
 
         // Automatic install dialog after a successful package build.
         if let Some(package) = self.install_dialog.clone() {
@@ -2015,7 +2084,11 @@ impl eframe::App for Git2PkgApp {
                                     egui::vec2(label_area, ui.available_height()),
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
-                                        ui.label(texts.learned_rules());
+                                        ui.label(format!(
+                                            "{} {}",
+                                            texts.learned_rules(),
+                                            self.learned_rule_count
+                                        ));
                                     },
                                 );
                                 if ui.button(texts.export_rules()).clicked() {
@@ -2034,6 +2107,15 @@ impl eframe::App for Git2PkgApp {
                                     {
                                         self.import_rules_from(&path);
                                     }
+                                }
+                                if ui
+                                    .add_enabled(
+                                        !self.building,
+                                        egui::Button::new(texts.reset_rules()),
+                                    )
+                                    .clicked()
+                                {
+                                    self.show_reset_confirm = true;
                                 }
                             });
                         });

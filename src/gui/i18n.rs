@@ -1208,6 +1208,77 @@ impl Texts {
     }
     /// Shown when every applicable strategy has already failed for this
     /// repository and target; the retry offer disappears with it.
+    pub fn reset_rules(&self) -> &'static str {
+        self.get(
+            "Reset…",
+            "Zurücksetzen…",
+            "Sıfırla…",
+            "Restablecer…",
+            "Réinitialiser…",
+        )
+    }
+
+    pub fn reset_title(&self) -> &'static str {
+        self.get(
+            "Reset learned rules",
+            "Gelernte Regeln zurücksetzen",
+            "Öğrenilen kuralları sıfırla",
+            "Restablecer reglas aprendidas",
+            "Réinitialiser les règles apprises",
+        )
+    }
+
+    pub fn reset_body(&self) -> &'static str {
+        self.get(
+            "Delete all self-learned rules and recipes? The repository cache is kept.",
+            "Alle selbst gelernten Regeln und Rezepte wirklich löschen? Der Repository-Cache bleibt erhalten.",
+            "Kendi öğrendiği tüm kurallar ve tarifler silinsin mi? Depo önbelleği korunur.",
+            "¿Eliminar todas las reglas y recetas aprendidas? La caché del repositorio se conserva.",
+            "Supprimer toutes les règles et recettes apprises ? Le cache des dépôts est conservé.",
+        )
+    }
+
+    pub fn reset_confirm(&self) -> &'static str {
+        self.get(
+            "Reset",
+            "Zurücksetzen",
+            "Sıfırla",
+            "Restablecer",
+            "Réinitialiser",
+        )
+    }
+
+    pub fn rules_reset(&self) -> &'static str {
+        self.get(
+            "Learned rules deleted.",
+            "Gelernte Regeln gelöscht.",
+            "Öğrenilen kurallar silindi.",
+            "Reglas aprendidas eliminadas.",
+            "Règles apprises supprimées.",
+        )
+    }
+
+    pub fn rules_reset_empty(&self) -> &'static str {
+        self.get(
+            "There were no learned rules to delete.",
+            "Es waren keine gelernten Regeln vorhanden.",
+            "Silinecek öğrenilmiş kural yoktu.",
+            "No había reglas aprendidas que eliminar.",
+            "Il n'y avait aucune règle apprise à supprimer.",
+        )
+    }
+
+    pub fn rules_reset_failed(&self, error: &str) -> String {
+        self.get(
+            "Could not delete the learned rules: {}",
+            "Die gelernten Regeln konnten nicht gelöscht werden: {}",
+            "Öğrenilen kurallar silinemedi: {}",
+            "No se pudieron eliminar las reglas aprendidas: {}",
+            "Impossible de supprimer les règles apprises : {}",
+        )
+        .replace("{}", error)
+    }
+
     pub fn export_rules(&self) -> &'static str {
         self.get(
             "Export rules…",

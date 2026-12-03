@@ -400,8 +400,10 @@ the repository structure or the workflow changes.
   touched by cache cleanup; only verified build recipes are reused. Recipes and
   their saved package names are scoped to the target distro family, so an Arch
   recipe never leaks into a Debian build.
-- The GUI has no learning-reset button; the CLI flag `--reset-learning` remains
-  available.
+- Learned rules and recipes are deleted by the CLI flag `--reset-learning` and by
+  the "Reset…" button next to export/import in the main view. The GUI asks first
+  and keeps the repository cache; a failed removal is reported instead of being
+  shown as "nothing to delete".
 
 ---
 

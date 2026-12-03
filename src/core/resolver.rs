@@ -1225,13 +1225,21 @@ impl MappingStore {
         Self::from_path(Self::mappings_path())
     }
 
-    /// Deletes the learned mapping file. Returns whether a file was removed.
-    pub fn reset() -> bool {
+    /// Deletes the learned mapping file: `Ok(true)` when it existed,
+    /// `Ok(false)` when there was nothing to delete.
+    pub fn reset() -> Result<bool, String> {
         Self::reset_at(&Self::mappings_path())
     }
 
-    pub fn reset_at(path: &Path) -> bool {
-        fs::remove_file(path).is_ok()
+    /// Deletes the learning file. `Ok(true)` removed it, `Ok(false)` means
+    /// there was nothing to remove, and a real failure (permissions, a
+    /// directory in the way) is returned instead of being reported as "none".
+    pub fn reset_at(path: &Path) -> Result<bool, String> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
     }
 
     fn from_path(path: PathBuf) -> Self {
@@ -2253,6 +2261,8 @@ impl MappingStore {
             + self.build_fixes.len()
             + self.repo_profile_count()
             + self.build_recipe_count()
+            + self.healing_rules.len()
+            + self.structure.len()
     }
 }
 
@@ -3859,6 +3869,27 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_reset_is_reported_instead_of_hidden() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-reset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+
+        // Nothing there: an empty result, not an error.
+        assert_eq!(MappingStore::reset_at(&path), Ok(false));
+
+        // A real file is removed.
+        fs::write(&path, "{}").expect("write");
+        assert_eq!(MappingStore::reset_at(&path), Ok(true));
+        assert!(!path.exists());
+
+        // Something that cannot be removed is reported as an error.
+        fs::create_dir(&path).expect("dir in place");
+        assert!(MappingStore::reset_at(&path).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_corrupt_learning_file_is_preserved_and_not_overwritten() {
         let dir =
             std::env::temp_dir().join(format!("git2pkg-corrupt-learning-{}", std::process::id()));
@@ -5061,9 +5092,9 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         let path = dir.join("learned_mappings.json");
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, "{}").unwrap();
-        assert!(MappingStore::reset_at(&path));
+        assert_eq!(MappingStore::reset_at(&path), Ok(true));
         assert!(!path.exists());
-        assert!(!MappingStore::reset_at(&path));
+        assert_eq!(MappingStore::reset_at(&path), Ok(false));
         let _ = fs::remove_dir_all(dir);
     }
 
