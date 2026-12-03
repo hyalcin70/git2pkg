@@ -2345,14 +2345,16 @@ impl eframe::App for Git2PkgApp {
                                 if let Some(image) = chosen {
                                     self.target_image = image.to_string();
                                 }
-                                // Commit on Enter or focus loss, not on every key.
-                                let committed = chosen.is_some()
-                                    || response.lost_focus()
-                                    || (response.changed()
-                                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
-                                if committed && (chosen.is_some() || self.target_image != previous)
-                                {
-                                    self.apply_target_release();
+                                // A valid image is adopted as soon as it is
+                                // complete; an invalid one is reported once the
+                                // field loses focus, not on every keystroke.
+                                if self.target_image != previous {
+                                    let parsed =
+                                        crate::core::distro::parse_target(self.target_image.trim())
+                                            .is_some();
+                                    if parsed || response.lost_focus() {
+                                        self.apply_target_release();
+                                    }
                                 }
                             });
 
