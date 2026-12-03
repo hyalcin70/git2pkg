@@ -223,6 +223,11 @@ the repository structure or the workflow changes.
 
 ### Build Orchestration & Healing
 
+- Static switches from a project's own build script are only relaxed for the
+  system-libraries strategy when no bundled deps prefix is in play. If CMake
+  nevertheless inspects a static archive with `GetPrerequisites`/`ldd`, the
+  relaxed switches are restored and the build retried - a static-only prefix
+  cannot satisfy a shared request.
 - Cargo feature recovery: when a Cargo build fails and an `error:` line itself
   names a command such as `cargo build --features sqlite` (or
   `--all-features`), the run retries once with exactly those flags and stores

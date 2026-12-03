@@ -461,6 +461,46 @@ fn relaxed_static_flags(current: &[String]) -> Vec<String> {
     flags
 }
 
+/// Does a CMake flag already point at the bundled deps prefix?
+///
+/// Then the project links its own static archives, and relaxing a static switch
+/// would make it expect shared libraries in a static-only prefix.
+fn uses_bundled_deps_prefix(flags: &[String]) -> bool {
+    flags.iter().any(|flag| {
+        let lower = flag.to_ascii_lowercase();
+        if lower.contains("deps-build") || lower.contains("deps-install") {
+            return true;
+        }
+        lower
+            .split([';', ',', ':', '"', ' ', '='])
+            .any(|part| part.ends_with("/deps") || part.contains("/deps/"))
+    })
+}
+
+/// Did CMake inspect a static archive as if it were a shared library?
+///
+/// Its `GetPrerequisites` module falls back to `ldd`/`objdump`, which fail on a
+/// `.a` file. That is a direct signal that the static switches must stay on.
+fn static_archive_was_inspected(output: &str) -> bool {
+    let mut archive = false;
+    let mut tool = false;
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains(".a") {
+            archive = true;
+        }
+        if lower.contains("getprerequisites")
+            || lower.contains("get_prerequisites")
+            || lower.contains("not a dynamic executable")
+            || lower.contains("file format not recognized")
+            || lower.contains("ldd")
+        {
+            tool = true;
+        }
+    }
+    archive && tool
+}
+
 /// Libraries whose static CMake target the build looked for and did not find.
 ///
 /// Only the `<Lib>::<name>_s` shape counts, and only with `could not find
@@ -4052,6 +4092,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut toolchain_healed = false;
     // Cargo feature recovery is applied at most once per run.
     let mut cargo_feature_healed = false;
+    // Static switches that were relaxed and may have to be restored.
+    let mut relaxed_static_switches: Vec<String> = Vec::new();
     // Same for the C++ compiler healing.
     let mut gxx_healed = false;
     let mut allowed_rounds: u8 = INITIAL_HEAL_ROUNDS;
@@ -4280,7 +4322,18 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 // switches: the distribution ships shared libraries only, and a
                 // switch such as `-D<X>_STATIC=1` from the project's script
                 // makes CMake reject every shared Boost, GLEW or TBB.
-                if effective_strategy == BuildStrategy::SystemLibsOnly {
+                // Only relax the project's static switches when no bundled
+                // deps prefix is in play: there the project links its own
+                // static archives, and a relaxed switch makes CMake feed them
+                // to GetPrerequisites/ldd.
+                if effective_strategy == BuildStrategy::SystemLibsOnly
+                    && !uses_bundled_deps_prefix(&cmake_flags)
+                {
+                    let originals: Vec<String> = cmake_flags
+                        .iter()
+                        .filter(|flag| static_switch_is_on(flag))
+                        .cloned()
+                        .collect();
                     let relaxed = relaxed_static_flags(&cmake_flags);
                     if !relaxed.is_empty() {
                         let _ = tx.send(BuildEvent::Log(format!(
@@ -4290,6 +4343,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                         for flag in relaxed {
                             push_unique_string(&mut cmake_flags, flag);
                         }
+                        relaxed_static_switches.extend(originals);
                     }
                 }
             }
@@ -4385,6 +4439,29 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 stubbed_libraries.clear();
                 continue 'attempt;
             }
+        }
+
+        // A relaxed static switch made CMake inspect a bundled static archive
+        // with GetPrerequisites/ldd. Restore the project's switches and retry;
+        // the relaxed values cannot work with a static-only prefix.
+        if !relaxed_static_switches.is_empty() && static_archive_was_inspected(&last_output) {
+            let mut restored: Vec<String> = Vec::new();
+            for flag in std::mem::take(&mut relaxed_static_switches) {
+                let off = flag
+                    .strip_prefix("-D")
+                    .and_then(|rest| rest.split_once('='))
+                    .map(|(name, _)| format!("-D{name}=0"));
+                if let Some(off) = off {
+                    cmake_flags.retain(|current| current != &off);
+                }
+                push_unique_string(&mut cmake_flags, flag.clone());
+                restored.push(flag);
+            }
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] static archives were inspected as shared libraries - restoring the static switches: {}",
+                restored.join(" ")
+            )));
+            continue 'attempt;
         }
 
         // A failed Cargo build may name the feature flags it needs. Only an
@@ -9712,6 +9789,34 @@ mod tests {
         let seen = std::fs::read_to_string(root.join("home.txt")).unwrap_or_default();
         assert_eq!(seen.trim(), "/tmp", "npm did not run with HOME=/tmp");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_bundled_deps_prefix_keeps_static_switches() {
+        assert!(uses_bundled_deps_prefix(&[
+            "-DCMAKE_PREFIX_PATH=/work/deps-build/destdir/usr/local".to_string()
+        ]));
+        assert!(uses_bundled_deps_prefix(&[
+            "-DEXAMPLE_DEPS_DIR=/work/src/deps".to_string()
+        ]));
+        assert!(!uses_bundled_deps_prefix(&[
+            "-DCMAKE_PREFIX_PATH=/usr;/usr/local".to_string()
+        ]));
+    }
+
+    #[test]
+    fn inspecting_a_static_archive_is_recognized() {
+        let output = "CMake Error at /usr/share/cmake/Modules/GetPrerequisites.cmake:870 (message):\n  Error running objdump on /work/deps-build/destdir/usr/local/lib/libexample.a\n";
+        assert!(static_archive_was_inspected(output));
+        let ldd = "/usr/bin/ldd: /work/deps/libsample.a: not a dynamic executable\n";
+        assert!(static_archive_was_inspected(ldd));
+        // A shared-library error is not a static-archive inspection.
+        assert!(!static_archive_was_inspected(
+            "error while loading shared libraries: libfoo.so.1: cannot open shared object file\n"
+        ));
+        assert!(!static_archive_was_inspected(
+            "CMake Error: The following variables are used in this project: EXAMPLE_DIR\n"
+        ));
     }
 
     #[test]
