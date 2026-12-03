@@ -113,7 +113,9 @@ simple GUI.
   A release can be chosen explicitly (`--target=debian:13`,
   `--target=ubuntu:24.04`, `--target=fedora:45`), so a package built on one
   distribution matches the target release - the GUI offers the same choice as
-  "Target release".
+  "Target release". The release field is editable: its presets name the official
+  image plus the derivatives it serves (Mint, Pop!_OS, CachyOS, Manjaro,
+  AlmaLinux, Rocky, Slowroll), and any valid image tag can be typed.
 - Optional prebuilt builder images (`packaging/builders/build.sh`) carry the
   complete toolchain for each distribution and make repeated builds several
   times faster; without them everything works as before.

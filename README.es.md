@@ -121,7 +121,9 @@ utilizable desde una interfaz gráfica sencilla.
   se empaquetan con `dpkg-buildpackage`/`rpmbuild` usando esa receta. La
   versión objetivo puede elegirse (`--target=debian:13`,
   `--target=ubuntu:24.04`, `--target=fedora:45`); la interfaz ofrece la misma
-  opción como «Versión objetivo».
+  opción como «Versión objetivo». El campo es editable: los ajustes nombran la
+  imagen oficial y las derivadas que sirve (Mint, Pop!_OS, CachyOS, Manjaro,
+  AlmaLinux, Rocky, Slowroll), y se puede escribir cualquier etiqueta válida.
 - Imágenes de compilación opcionales (`packaging/builders/build.sh`) aportan la
   cadena de herramientas completa de cada distribución y aceleran varias veces
   las compilaciones repetidas; sin ellas todo funciona como antes.

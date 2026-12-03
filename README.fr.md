@@ -126,7 +126,10 @@ simple interface graphique.
   `*.spec` sont empaquetés avec `dpkg-buildpackage`/`rpmbuild` selon cette
   recette. La version cible peut être choisie (`--target=debian:13`,
   `--target=ubuntu:24.04`, `--target=fedora:45`) ; l'interface propose le même
-  choix sous « Version cible ».
+  choix sous « Version cible ». Le champ est éditable : les préréglages nomment
+  l'image officielle et les dérivées qu'elle sert (Mint, Pop!_OS, CachyOS,
+  Manjaro, AlmaLinux, Rocky, Slowroll), et toute étiquette d'image valide peut
+  être saisie.
 - Images de compilation facultatives (`packaging/builders/build.sh`) : elles
   fournissent la chaîne d'outils complète par distribution et accélèrent
   nettement les compilations répétées ; sans elles, tout fonctionne comme

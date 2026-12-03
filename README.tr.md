@@ -117,7 +117,10 @@ kullanılabiliyor.
   Kendi `debian/` veya `*.spec` dosyasını içeren projeler bu tarifle
   `dpkg-buildpackage`/`rpmbuild` üzerinden paketlenir. Hedef sürüm açıkça
   seçilebilir (`--target=debian:13`, `--target=ubuntu:24.04`,
-  `--target=fedora:45`); arayüzde de "Hedef sürüm" olarak sunulur.
+  `--target=fedora:45`); arayüzde de "Hedef sürüm" olarak sunulur. Alan
+  düzenlenebilir: Hazır ayarlar resmi imajı ve hizmet ettiği türevleri (Mint,
+  Pop!_OS, CachyOS, Manjaro, AlmaLinux, Rocky, Slowroll) gösterir; geçerli her
+  imaj etiketi yazılabilir.
 - İsteğe bağlı hazır builder imajları (`packaging/builders/build.sh`) her
   dağıtım için tam araç zincirini sağlar ve tekrarlanan derlemeleri birkaç kat
   hızlandırır; onlar olmadan her şey eskisi gibi çalışır.

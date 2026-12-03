@@ -403,6 +403,12 @@ the repository structure or the workflow changes.
   Unknown repositories are rejected instead of silently guessing an image. An
   unsupported host distribution is never mapped to a foreign family: the build
   aborts with a diagnostic, and only an explicit target lets it run.
+- The GUI release picker is a free text field with presets. A preset names the
+  official image and the derivatives it also serves (Mint, Pop!_OS, MX,
+  CachyOS, Manjaro, EndeavourOS, AlmaLinux, Rocky, Slowroll); the image tag is
+  what is stored and passed to the container. Any valid image tag can be typed
+  (`debian:sid`, `almalinux:9`), and a tagless image such as
+  `opensuse/tumbleweed` is a complete target that resolves to the SUSE family.
 - A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it
   the default branch is used. The GUI builds the default branch and keeps no ref
   field. The ref is fetched shallow and checked out in the build workspace after

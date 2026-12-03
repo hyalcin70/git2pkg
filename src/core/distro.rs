@@ -33,6 +33,15 @@ pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
         return Some((TargetDistro::Auto, None));
     }
     let Some((repo, tag)) = value.rsplit_once(':') else {
+        // `opensuse/tumbleweed` is a complete image without a tag: the last
+        // path segment names the distribution.
+        if let Some((prefix, name)) = value.rsplit_once('/') {
+            if !valid_image_part(prefix, "/") || !valid_image_part(name, "") {
+                return None;
+            }
+            let distro = target_family_for_repo(name)?;
+            return Some((distro, Some(value.to_string())));
+        }
         // A bare value is a family key. Anything else must not fall back to the
         // host silently: an unknown string used to become `Auto`, so
         // `--target=opensuse/tumbleweed` built for the host distribution.
@@ -45,15 +54,50 @@ pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
     if !valid_image_part(repo, "/") || !valid_image_part(tag, "") {
         return None;
     }
-    let family_repo = repo.rsplit('/').next().unwrap_or(repo).to_ascii_lowercase();
-    let distro = match family_repo.as_str() {
-        "debian" | "ubuntu" | "mint" | "linuxmint" => TargetDistro::Debian,
-        "fedora" => TargetDistro::Fedora,
-        "leap" | "tumbleweed" | "opensuse" | "suse" => TargetDistro::Suse,
-        "arch" | "archlinux" => TargetDistro::Arch,
-        _ => return None,
-    };
+    let family_repo = repo.rsplit('/').next().unwrap_or(repo);
+    let distro = target_family_for_repo(family_repo)?;
     Some((distro, Some(format!("{}:{}", repo, tag))))
+}
+
+/// Family of a container image repository name, including common derivatives
+/// that publish official images.
+fn target_family_for_repo(repo: &str) -> Option<TargetDistro> {
+    Some(match repo.to_ascii_lowercase().as_str() {
+        "debian" | "ubuntu" | "mint" | "linuxmint" => TargetDistro::Debian,
+        "fedora" | "almalinux" | "rocky" | "rhel" | "centos" | "oraclelinux" => {
+            TargetDistro::Fedora
+        }
+        "leap" | "tumbleweed" | "slowroll" | "opensuse" | "suse" => TargetDistro::Suse,
+        "arch" | "archlinux" | "manjaro" | "endeavouros" | "cachyos" => TargetDistro::Arch,
+        _ => return None,
+    })
+}
+
+/// Container images offered in the target release picker, with a label that
+/// names the popular derivatives each image also serves.
+pub fn target_presets() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("debian:13", "Debian 13 Trixie / MX Linux"),
+        ("ubuntu:24.04", "Ubuntu 24.04 LTS / Linux Mint 22 / Pop!_OS"),
+        ("ubuntu:26.10", "Ubuntu 26.10"),
+        ("fedora:45", "Fedora 45"),
+        ("almalinux:9", "AlmaLinux 9 / Rocky Linux / RHEL 9"),
+        ("opensuse/leap:16.1", "openSUSE Leap 16.1"),
+        ("opensuse/tumbleweed", "openSUSE Tumbleweed / Slowroll"),
+        (
+            "archlinux:latest",
+            "Arch Linux / CachyOS / Manjaro / EndeavourOS",
+        ),
+    ]
+}
+
+/// Label of a known image; an image that is not in the list keeps its tag.
+pub fn target_image_label(image: &str) -> &str {
+    target_presets()
+        .iter()
+        .find(|(candidate, _)| *candidate == image)
+        .map(|(_, label)| *label)
+        .unwrap_or(image)
 }
 
 /// Allowed characters of an image repository or tag.
@@ -304,6 +348,48 @@ mod target_tests {
     use super::{parse_target, TargetDistro};
 
     #[test]
+    fn the_presets_name_the_derivatives_and_their_images() {
+        for (image, label) in super::target_presets() {
+            assert_eq!(super::target_image_label(image), *label);
+            let parsed = parse_target(image).expect(image);
+            assert_eq!(parsed.1.as_deref(), Some(*image), "{image}");
+        }
+        // An image outside the list keeps its own tag as label.
+        assert_eq!(super::target_image_label("debian:sid"), "debian:sid");
+        // Every derivative family resolves to the matching engine family.
+        for (image, family) in [
+            ("debian:13", TargetDistro::Debian),
+            ("ubuntu:24.04", TargetDistro::Debian),
+            ("almalinux:9", TargetDistro::Fedora),
+            ("rocky:9", TargetDistro::Fedora),
+            ("opensuse/leap:16.1", TargetDistro::Suse),
+            ("opensuse/tumbleweed", TargetDistro::Suse),
+            ("archlinux:latest", TargetDistro::Arch),
+        ] {
+            assert_eq!(parse_target(image).map(|(distro, _)| distro), Some(family));
+        }
+    }
+
+    #[test]
+    fn free_image_tags_are_accepted_without_a_tag() {
+        assert_eq!(
+            parse_target("debian:sid"),
+            Some((TargetDistro::Debian, Some("debian:sid".to_string())))
+        );
+        assert_eq!(
+            parse_target("opensuse/tumbleweed"),
+            Some((TargetDistro::Suse, Some("opensuse/tumbleweed".to_string())))
+        );
+        assert_eq!(
+            parse_target("opensuse/slowroll").map(|(distro, _)| distro),
+            Some(TargetDistro::Suse)
+        );
+        // Nonsense still does not fall back to the host silently.
+        assert!(parse_target("not-a-target").is_none());
+        assert!(parse_target("unknown/image").is_none());
+    }
+
+    #[test]
     fn target_with_release_is_detected() {
         let (distro, image) = parse_target("ubuntu:24.04").expect("valid");
         assert_eq!(distro, TargetDistro::Debian);
@@ -488,8 +574,11 @@ mod tests {
     #[test]
     fn unknown_target_is_not_the_host() {
         use super::*;
-        // An image without a tag used to become the host family silently.
-        assert_eq!(parse_target("opensuse/tumbleweed"), None);
+        // A tagless image names its distribution instead of becoming the host.
+        assert_eq!(
+            parse_target("opensuse/tumbleweed"),
+            Some((TargetDistro::Suse, Some("opensuse/tumbleweed".to_string())))
+        );
         assert_eq!(parse_target("example.invalid/whatever"), None);
         // Gueltige Formen bleiben.
         assert_eq!(parse_target("auto"), Some((TargetDistro::Auto, None)));

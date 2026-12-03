@@ -235,6 +235,27 @@ impl Texts {
         )
     }
 
+    pub fn release_presets(&self) -> &'static str {
+        self.get(
+            "Presets",
+            "Vorlagen",
+            "Hazır ayarlar",
+            "Ajustes",
+            "Préréglages",
+        )
+    }
+
+    pub fn target_release_invalid(&self, value: &str) -> String {
+        self.get(
+            "Unknown release image '{}' - use an image tag such as debian:13 or opensuse/tumbleweed.",
+            "Unbekanntes Release-Image '{}' - nutze einen Image-Tag wie debian:13 oder opensuse/tumbleweed.",
+            "Bilinmeyen sürüm imajı '{}' - debian:13 veya opensuse/tumbleweed gibi bir imaj etiketi kullan.",
+            "Imagen de versión desconocida '{}': usa una etiqueta como debian:13 u opensuse/tumbleweed.",
+            "Image de version inconnue '{}' : utilisez une étiquette comme debian:13 ou opensuse/tumbleweed.",
+        )
+        .replace("{}", value)
+    }
+
     pub fn target_release_auto(&self) -> &'static str {
         self.get(
             "Automatic (host)",

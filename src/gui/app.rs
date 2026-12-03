@@ -539,6 +539,30 @@ impl Git2PkgApp {
         }
     }
 
+    /// Adopts a typed or preset release image. The family follows the image,
+    /// and an unknown image is reported instead of silently using the host.
+    fn apply_target_release(&mut self) {
+        let value = self.target_image.trim().to_string();
+        if value.is_empty() {
+            self.target_distro = TargetDistro::Auto;
+            self.persist_settings();
+            return;
+        }
+        match crate::core::distro::parse_target(&value) {
+            Some((distro, _)) => {
+                self.target_distro = distro;
+                let family = effective_target_family(distro, &value, &self.distro.family);
+                if family != self.distro.family {
+                    self.cross_build_dialog = true;
+                }
+                self.persist_settings();
+            }
+            None => {
+                self.error = Some(self.texts().target_release_invalid(&value));
+            }
+        }
+    }
+
     fn persist_settings(&self) {
         GuiSettings {
             version: crate::gui::settings::SETTINGS_VERSION,
@@ -2288,63 +2312,47 @@ impl eframe::App for Git2PkgApp {
                                 }
                             });
 
-                            // Row 2b: specific target release (only .deb/.rpm makes sense).
+                            // Row 2b: target release image, free text plus presets.
                             form_row(ui, label_area, control_area, texts.target_release(), |ui| {
-                                let auto_label = texts.target_release_auto().to_string();
+                                let hint = texts.target_release_auto().to_string();
+                                let presets_label = texts.release_presets().to_string();
+                                let preset_width = 96.0_f32;
+                                let release_width =
+                                    (field_width - preset_width - spacing).max(100.0);
                                 let previous = self.target_image.clone();
-                                let selected = if self.target_image.trim().is_empty() {
-                                    auto_label.clone()
-                                } else {
-                                    self.target_image.clone()
-                                };
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(field_width, ui.available_height()),
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        egui::ComboBox::from_id_salt("target-release")
-                                            .selected_text(selected)
-                                            .width(field_width)
-                                            .wrap_mode(egui::TextWrapMode::Truncate)
-                                            .show_ui(ui, |ui| {
-                                                ui.selectable_value(
-                                                    &mut self.target_image,
-                                                    String::new(),
-                                                    auto_label,
-                                                );
-                                                for preset in [
-                                                    "debian:13",
-                                                    "ubuntu:24.04",
-                                                    "ubuntu:26.10",
-                                                    "fedora:45",
-                                                    "opensuse/leap:16.1",
-                                                ] {
-                                                    ui.selectable_value(
-                                                        &mut self.target_image,
-                                                        preset.to_string(),
-                                                        preset,
-                                                    );
-                                                }
-                                            });
-                                    },
-                                );
-                                if self.target_image != previous {
-                                    let family = effective_target_family(
-                                        self.target_distro,
-                                        &self.target_image,
-                                        &self.distro.family,
-                                    );
-                                    if family != self.distro.family {
-                                        self.cross_build_dialog = true;
-                                    }
-                                    // The release also determines the family: otherwise
-                                    // the target field keeps showing "Host" while
-                                    // internally it already builds for Ubuntu.
-                                    if let Some((distro, _)) =
-                                        crate::core::distro::parse_target(self.target_image.trim())
+                                let label = crate::core::distro::target_image_label(
+                                    self.target_image.trim(),
+                                )
+                                .to_string();
+                                let response = ui
+                                    .add_sized(
+                                        egui::vec2(release_width, ui.spacing().interact_size.y),
+                                        egui::TextEdit::singleline(&mut self.target_image)
+                                            .hint_text(hint),
+                                    )
+                                    .on_hover_text(label);
+                                let mut chosen: Option<&'static str> = None;
+                                ui.menu_button(presets_label, |ui| {
+                                    for (image, label) in
+                                        crate::core::distro::target_presets().iter()
                                     {
-                                        self.target_distro = distro;
+                                        if ui.button(format!("{label} ({image})")).clicked() {
+                                            chosen = Some(image);
+                                            ui.close();
+                                        }
                                     }
-                                    self.persist_settings();
+                                });
+                                if let Some(image) = chosen {
+                                    self.target_image = image.to_string();
+                                }
+                                // Commit on Enter or focus loss, not on every key.
+                                let committed = chosen.is_some()
+                                    || response.lost_focus()
+                                    || (response.changed()
+                                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                                if committed && (chosen.is_some() || self.target_image != previous)
+                                {
+                                    self.apply_target_release();
                                 }
                             });
 
