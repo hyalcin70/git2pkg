@@ -884,7 +884,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 12;
+pub const RECIPE_SCHEMA_VERSION: u32 = 13;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1182,6 +1182,25 @@ fn abstract_error_line(line: &str) -> String {
 ///
 /// Only an explicit example command inside an error line counts: guessing
 /// features is dangerous because many crates have mutually exclusive ones.
+/// Namespaces from CMake's generate-time error
+/// `Target "..." links to: <Ns>::<Target> but the target was not found`.
+///
+/// A forced `<Ns>_DIR` makes CMake use a config file that may not define the
+/// imported target, while the standard `Find<Ns>.cmake` would.
+pub fn missing_imported_namespaces(output: &str) -> Vec<String> {
+    let regex = compiled_regex(
+        r"(?i)links to:\s*([A-Za-z0-9_]+)::[A-Za-z0-9_:+.\-]+\s+but the target was not found",
+    );
+    let mut namespaces: Vec<String> = Vec::new();
+    for captures in regex.captures_iter(output) {
+        let namespace = captures[1].to_string();
+        if !namespaces.contains(&namespace) {
+            namespaces.push(namespace);
+        }
+    }
+    namespaces
+}
+
 pub fn cargo_feature_hint(output: &str) -> Option<String> {
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
@@ -4300,6 +4319,30 @@ mod tests {
             .expect("recipe");
         assert_eq!(recipe.cargo_features, "--features sqlite");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn imported_target_namespaces_are_read_from_generate_errors() {
+        let output = "CMake Error at CMakeLists.txt:120 (target_link_libraries):\n  Target \"example-app\" links to:\n    Freetype::Freetype\n\n  but the target was not found.  Possible reasons include:\n";
+        assert_eq!(
+            missing_imported_namespaces(output),
+            vec!["Freetype".to_string()]
+        );
+        // Case-insensitive, multiple namespaces, duplicates only once.
+        let multiple = "target \"a\" links to: zlib::zlib but the target was not found.\nTarget \"b\" links to: ZLIB::ZLIB but the target was not found.\n";
+        assert_eq!(
+            missing_imported_namespaces(multiple),
+            vec!["zlib".to_string(), "ZLIB".to_string()]
+        );
+        // Ordinary missing-library errors are not this generate-time error.
+        assert!(missing_imported_namespaces(
+            "error while loading shared libraries: libexample.so.1: cannot open shared object file"
+        )
+        .is_empty());
+        assert!(
+            missing_imported_namespaces("Could NOT find Example (missing: EXAMPLE_LIBRARY)")
+                .is_empty()
+        );
     }
 
     #[test]

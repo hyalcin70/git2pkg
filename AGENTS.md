@@ -113,13 +113,19 @@ the repository structure or the workflow changes.
   become package names. A broken or empty version probe (`FinderBroken`) never
   penalizes a verified mapping: it switches to CMake config mode and sets
   `<Module>_DIR` when an installed config is found, without guessing package
-  names. When the project ships its own `Find<Pkg>.cmake`, `<Pkg>_DIR` is never
-  pointed at a CMake config directory such as `/usr/lib/cmake/<pkg>`: a classic
-  finder reads it as an installation prefix. It then gets a real prefix with
-  `include/` and `lib/` (or `lib64/`), or the variable stays unset so the finder
-  searches `CMAKE_PREFIX_PATH`. Learned or script-supplied
-  `-D<Pkg>_DIR=.../cmake/...` flags for such a module are dropped before the
-  script is generated. A
+  names. A `<Pkg>_DIR` is only set in the error resolver, and only when a
+  `find_package` really failed on a missing config file. It is never set when
+  CMake ships its own standard `Find<Pkg>.cmake` module (those modules create
+  the `<Pkg>::<Pkg>` imported targets that a config file may lack) or when the
+  project ships its own classic finder. In both cases the package is resolved
+  through `CMAKE_PREFIX_PATH`; a speculative pre-injection for every declared
+  `find_package` does not happen. Learned or script-supplied
+  `-D<Pkg>_DIR=.../cmake/...` flags are dropped when their prefix is already in
+  `CMAKE_PREFIX_PATH` or when they would override a project finder. If CMake
+  still reports `Target "..." links to: <Ns>::<Target> but the target was not
+  found`, the active `<Ns>_DIR` flag is dropped, `CMakeCache.txt` is deleted
+  (compiled objects stay) and the attempt repeats so `Find<Ns>.cmake` can create
+  the target. A
   `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
   missing dependency; a finder installed by a package is valid evidence only
   when it sits in a directory named after the module (OpenVDB installs
@@ -314,8 +320,11 @@ the repository structure or the workflow changes.
   CMake probe binaries in `CMakeFiles/` are never treated as programs.
 - Before a CMake build starts, the `find_package(...)` names in the project's own
   CMakeLists are translated through the package table and installed up front
-  (`[pre] declared dependencies ...`). Healing is otherwise reactive: the first
-  useful error only appears after the dependency build, which costs minutes.
+  (`[pre] declared dependencies ...`). This step only installs packages; it does
+  not inject `<Pkg>_DIR` flags, because `CMAKE_PREFIX_PATH` already covers the
+  search paths and standard find modules must keep creating their imported
+  targets. Healing is otherwise reactive: the first useful error only appears
+  after the dependency build, which costs minutes.
 - For CMake projects the `-D` switches are also read from the project's own build
   scripts (any `*.sh` in the root that names neither another platform nor another
   distribution; container and CI helpers are ignored, and a switch that appears

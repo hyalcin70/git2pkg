@@ -10,10 +10,10 @@ use crate::core::resolver::{
     cmake_option_flags_from_text, dependency_id, detect_abi_mismatch, detect_build_fixes,
     detect_repo_script_distro_rejection, detect_source_group_error, dso_missing_libraries,
     family_key, file_database_packages, is_cmake_policy_error, is_compiled_build_system,
-    is_compiler_too_old, is_transient_network_error, last_build_error, packages_from_file_database,
-    packages_from_search, probe_commands, search_command, should_penalize_mapping,
-    tool_file_database_commands, valid_package_name, BuildRecipe, FailureKind, HealingRule,
-    MappingStore, MissingDep, SourceGroupError,
+    is_compiler_too_old, is_transient_network_error, last_build_error, missing_imported_namespaces,
+    packages_from_file_database, packages_from_search, probe_commands, search_command,
+    should_penalize_mapping, tool_file_database_commands, valid_package_name, BuildRecipe,
+    FailureKind, HealingRule, MappingStore, MissingDep, SourceGroupError,
 };
 use crate::gui::i18n::{Language, Texts};
 use regex::Regex;
@@ -401,47 +401,6 @@ fn static_switch_is_on(flag: &str) -> bool {
             value.to_ascii_uppercase().as_str(),
             "1" | "ON" | "TRUE" | "YES"
         )
-}
-
-/// Does a CMake config offer a static variant?
-///
-/// A config that only knows shared libraries cannot satisfy a static build: the
-/// project then trips over a missing `*::*_s` or `*::*-static` target.
-/// Does a CMake config offer a shared variant?
-fn config_has_shared_variant(
-    container: &BuildContainer,
-    config: &str,
-    tx: &Sender<BuildEvent>,
-) -> bool {
-    let Some(dir) = std::path::Path::new(config).parent() else {
-        return false;
-    };
-    let command = format!(
-        "grep -rlE 'SHARED IMPORTED|\\.so' {} 2>/dev/null",
-        shell_quote(&dir.display().to_string())
-    );
-    container
-        .exec(&command, tx)
-        .map(|output| first_output_line(&output).is_some())
-        .unwrap_or(false)
-}
-
-fn config_has_static_variant(
-    container: &BuildContainer,
-    config: &str,
-    tx: &Sender<BuildEvent>,
-) -> bool {
-    let Some(dir) = std::path::Path::new(config).parent() else {
-        return false;
-    };
-    let command = format!(
-        "grep -rlE 'STATIC IMPORTED|\\.a(\"|$)' {} 2>/dev/null",
-        shell_quote(&dir.display().to_string())
-    );
-    container
-        .exec(&command, tx)
-        .map(|output| first_output_line(&output).is_some())
-        .unwrap_or(false)
 }
 
 fn relaxed_static_flags(current: &[String]) -> Vec<String> {
@@ -2821,6 +2780,25 @@ fn find_cmake_finder_module(
     finder_is_evidence(&path, safe).then_some(path)
 }
 
+/// Is this name one of CMake's own standard find modules (`Find<Pkg>.cmake`
+/// below `/usr/share/cmake*/Modules`)? Such a module creates the usual
+/// `<Pkg>::<Pkg>` imported target; forcing config mode would bypass it.
+fn standard_cmake_finder_exists(
+    container: &BuildContainer,
+    module: &str,
+    tx: &Sender<BuildEvent>,
+) -> bool {
+    let command = format!(
+        "find /usr/share /usr/local/share -maxdepth 5 -path '*/Modules/Find{}.cmake' -print -quit 2>/dev/null",
+        module
+    );
+    container
+        .exec(&command, tx)
+        .ok()
+        .and_then(|output| first_output_line(&output))
+        .is_some()
+}
+
 /// A finder alone does not prove that the library is installed.
 ///
 /// A finder shipped by the library's own package sits in a directory named
@@ -2929,6 +2907,72 @@ fn drop_finder_config_dir_flags(flags: &mut Vec<String>, finders: &HashSet<Strin
     before - flags.len()
 }
 
+/// Split `-D<Name>=<value>` (also shell-quoted) into name and value.
+fn dir_flag_parts(flag: &str) -> Option<(&str, &str)> {
+    let trimmed = flag.trim().trim_matches('\'');
+    let rest = trimmed.strip_prefix("-D")?;
+    let (name, value) = rest.split_once('=')?;
+    Some((name, value.trim().trim_matches('\'')))
+}
+
+/// Install prefix of a value that points at a CMake config directory
+/// (`<prefix>/lib/cmake/<pkg>`, `<prefix>/share/cmake/<pkg>`, ...).
+fn cmake_config_dir_prefix(value: &str) -> Option<&str> {
+    for marker in ["/lib/cmake/", "/lib64/cmake/", "/share/cmake/"] {
+        if let Some(index) = value.find(marker) {
+            return Some(&value[..index]);
+        }
+    }
+    for suffix in ["/lib/cmake", "/lib64/cmake", "/share/cmake"] {
+        if let Some(prefix) = value.strip_suffix(suffix) {
+            return Some(prefix);
+        }
+    }
+    None
+}
+
+/// A config-directory override below a prefix that CMAKE_PREFIX_PATH already
+/// contains is redundant: CMake finds the config by itself.
+fn redundant_standard_dir_flag(flag: &str) -> bool {
+    let Some((name, value)) = dir_flag_parts(flag) else {
+        return false;
+    };
+    if !name.ends_with("_DIR") {
+        return false;
+    }
+    let Some(prefix) = cmake_config_dir_prefix(value) else {
+        return false;
+    };
+    matches!(prefix, "/usr" | "/usr/local")
+        || prefix == "/work/deps-build/destdir"
+        || prefix.starts_with("/work/deps-build/destdir/")
+        || prefix.starts_with("/work/deps-install")
+        || prefix.starts_with("/work/install")
+}
+
+/// Removes redundant config-directory overrides under standard prefixes.
+fn drop_standard_prefix_dir_flags(flags: &mut Vec<String>) -> usize {
+    let before = flags.len();
+    flags.retain(|flag| !redundant_standard_dir_flag(flag));
+    before - flags.len()
+}
+
+/// Removes every `-D<Namespace>_DIR=...` flag (case-insensitive).
+fn drop_dir_flags_for_namespace(flags: &mut Vec<String>, namespace: &str) -> usize {
+    let namespace = namespace.to_ascii_lowercase();
+    let before = flags.len();
+    flags.retain(|flag| {
+        let Some((name, _)) = dir_flag_parts(flag) else {
+            return true;
+        };
+        let Some(module) = name.strip_suffix("_DIR") else {
+            return true;
+        };
+        module.to_ascii_lowercase() != namespace
+    });
+    before - flags.len()
+}
+
 /// First instalment prefix in the container that has both headers and
 /// libraries. The freshly built superbuild comes before the system paths.
 fn install_prefix_for_finder(
@@ -2957,36 +3001,39 @@ fn finder_broken_flags(
     let Some(safe) = sanitized_cmake_name(module) else {
         return flags;
     };
+    let standard_finder = standard_cmake_finder_exists(container, &safe, tx);
     let config = find_cmake_config(container, &safe, tx);
-    if config.is_some() {
-        if safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            if project_finder {
-                // A classic Find<Pkg>.cmake reads <Pkg>_DIR as an installation
-                // prefix, not as a config directory. Point it at the prefix
-                // with headers and libraries; when there is none, leave the
-                // variable unset so the finder searches CMAKE_PREFIX_PATH.
-                if let Some(prefix) = install_prefix_for_finder(container, tx) {
-                    flags.push(shell_quote(&format!("-D{}_DIR={}", safe, prefix)));
-                }
-            } else if let Some(dir) = config
-                .as_deref()
-                .and_then(|config| Path::new(config).parent())
-            {
-                // CMake expects <PackageName>_DIR; set it only for simple names.
+    if let Some(config) = config {
+        let simple = safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if simple && project_finder {
+            // A classic Find<Pkg>.cmake reads <Pkg>_DIR as an installation
+            // prefix. Point it at a prefix with headers and libraries; when
+            // there is none, leave the variable unset so the finder searches
+            // CMAKE_PREFIX_PATH.
+            if let Some(prefix) = install_prefix_for_finder(container, tx) {
+                flags.push(shell_quote(&format!("-D{}_DIR={}", safe, prefix)));
+            }
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] project ships Find{0}.cmake - keeping its prefix lookup via CMAKE_PREFIX_PATH",
+                safe
+            )));
+        } else if simple && !standard_finder {
+            // No find module would be bypassed: a targeted config pointer is
+            // the only way to reach this installed package.
+            if let Some(dir) = Path::new(&config).parent() {
                 flags.push(shell_quote(&format!("-D{}_DIR={}", safe, dir.display())));
             }
+            flags.push("-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string());
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] installed config for '{}' found at {}",
+                safe, config
+            )));
+        } else {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] standard Find{}.cmake exists - resolving through CMAKE_PREFIX_PATH",
+                safe
+            )));
         }
-        // The project may ship an outdated Find<Name>.cmake that checks
-        // paths the distribution no longer uses. Preferring the installed
-        // config for this retry makes CMake use the distribution's file.
-        // Only set here, for a module whose own finder already failed -
-        // never for the whole build.
-        flags.push("-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON".to_string());
-        let _ = tx.send(BuildEvent::Log(format!(
-            "[cmake] installed config for '{}' found at {}",
-            safe,
-            config.unwrap_or_default()
-        )));
     }
     flags
 }
@@ -4342,6 +4389,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Modules that are provably present in the container but are still
     // rejected by the project's own find module.
     let mut rejected_modules: HashSet<String> = HashSet::new();
+    // Namespaces whose forced <Ns>_DIR was already dropped once.
+    let mut dropped_imported_namespaces: HashSet<String> = HashSet::new();
     // The MSRV healing is applied at most once per run.
     let mut toolchain_healed = false;
     // Cargo feature recovery is applied at most once per run.
@@ -4506,61 +4555,6 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 extra_packages.extend(fresh);
                 send_resolved_packages(tx, &target_key, &extra_packages);
             }
-            // The project declares what it looks for: `find_package(X)` in its
-            // own CMakeLists. When the distribution ships a config for X, point
-            // the project at it right away. A project-owned finder otherwise
-            // fails on "(missing: X_DIR)" although everything is installed.
-            let bundled_disabled = config.skip_deps;
-            for name in crate::core::detector::declared_cmake_modules(&src) {
-                let Some(safe) = sanitized_cmake_name(&name) else {
-                    continue;
-                };
-                if !safe.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    continue;
-                }
-                // A project-owned Find<Pkg>.cmake interprets <Pkg>_DIR as an
-                // installation prefix. Never hand it a config directory; it
-                // finds the library through CMAKE_PREFIX_PATH instead.
-                if project_finders.contains(&safe.to_ascii_lowercase()) {
-                    continue;
-                }
-                let Some(config) = find_cmake_config(&container, &safe, tx) else {
-                    continue;
-                };
-                let Some(dir) = std::path::Path::new(&config).parent() else {
-                    continue;
-                };
-                // A config must match the linkage of this build. A static build
-                // needs a static variant (the project asks for targets such as
-                // GLEW::glew_s); a system-libraries build needs a shared one, otherwise
-                // the project runs ldd on a bundled static archive. Leaving the config
-                // out lets CMake pick one that fits.
-                let static_build = cmake_flags.iter().any(|flag| static_switch_is_on(flag));
-                let wants_shared = bundled_disabled;
-                let fits = if wants_shared {
-                    config_has_shared_variant(&container, &config, tx)
-                } else {
-                    !static_build || config_has_static_variant(&container, &config, tx)
-                };
-                if !fits {
-                    let _ = tx.send(BuildEvent::Log(format!(
-                        "[cmake] {} config {} does not fit a {} build - not using it",
-                        safe,
-                        config,
-                        if wants_shared { "shared" } else { "static" }
-                    )));
-                    continue;
-                }
-                let flag = shell_quote(&format!("-D{}_DIR={}", safe, dir.display()));
-                if cmake_flags.iter().any(|seen| seen == &flag) {
-                    continue;
-                }
-                let _ = tx.send(BuildEvent::Log(format!(
-                    "[cmake] the project declares find_package({}) - using config {}",
-                    safe, config
-                )));
-                push_unique_string(&mut cmake_flags, flag);
-            }
             let flags = project_flags
                 .get_or_insert_with(|| crate::core::detector::project_cmake_flags(&src, family));
             if !flags.is_empty() {
@@ -4614,10 +4608,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // Learned or script-supplied flags may still carry a config directory
         // for a package whose finder belongs to the project. Such a value can
         // only fail; drop it and let the finder use CMAKE_PREFIX_PATH.
-        let dropped = drop_finder_config_dir_flags(&mut cmake_flags, &project_finders);
+        let dropped = drop_finder_config_dir_flags(&mut cmake_flags, &project_finders)
+            + drop_standard_prefix_dir_flags(&mut cmake_flags);
         if dropped > 0 {
             let _ = tx.send(BuildEvent::Log(format!(
-                "[cmake] dropped {} config-directory override(s) for the project's own find module",
+                "[cmake] dropped {} redundant <Pkg>_DIR override(s) - resolving through CMAKE_PREFIX_PATH",
                 dropped
             )));
         }
@@ -4730,6 +4725,34 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             let _ = tx.send(BuildEvent::Log(format!(
                 "[cmake] static archives were inspected as shared libraries - restoring the static switches: {}",
                 restored.join(" ")
+            )));
+            continue 'attempt;
+        }
+
+        // A forced <Ns>_DIR made CMake use a config file that does not define
+        // the imported target the project links. Drop the override and retry;
+        // the standard Find<Ns>.cmake then creates <Ns>::<Target> through
+        // CMAKE_PREFIX_PATH. Objects stay, only the configure cache goes.
+        let mut dropped_namespaces: Vec<String> = Vec::new();
+        for namespace in missing_imported_namespaces(&last_output) {
+            let key = namespace.to_ascii_lowercase();
+            if dropped_imported_namespaces.contains(&key) {
+                continue;
+            }
+            if drop_dir_flags_for_namespace(&mut cmake_flags, &namespace) > 0 {
+                dropped_imported_namespaces.insert(key);
+                dropped_namespaces.push(namespace);
+            }
+        }
+        if !dropped_namespaces.is_empty() {
+            let _ = reset_cmake_caches(&work);
+            let names: Vec<String> = dropped_namespaces
+                .iter()
+                .map(|name| format!("{name}_DIR"))
+                .collect();
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[cmake] target not found - dropping {} and retrying with the standard find module",
+                names.join(", ")
             )));
             continue 'attempt;
         }
@@ -11792,6 +11815,57 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prefix_covered_config_dir_overrides_are_dropped() {
+        // Everything CMake can reach through CMAKE_PREFIX_PATH needs no
+        // explicit <Pkg>_DIR; an unusual prefix keeps its pointer.
+        let mut flags = vec![
+            "-DEXAMPLE_DIR=/usr/lib/cmake/example".to_string(),
+            "'-DEXAMPLE_DIR=/usr/local/share/cmake/example'".to_string(),
+            "-DEXAMPLE_DIR=/work/deps-build/destdir/usr/local/lib/cmake/example".to_string(),
+            "-DEXAMPLE_DIR=/opt/example/lib/cmake/example".to_string(),
+            "-DEXAMPLE_DIR=/usr/local".to_string(),
+            "-DEXAMPLE_INCLUDE_DIR=/usr/include".to_string(),
+        ];
+        assert_eq!(drop_standard_prefix_dir_flags(&mut flags), 3);
+        assert_eq!(
+            flags,
+            vec![
+                "-DEXAMPLE_DIR=/opt/example/lib/cmake/example".to_string(),
+                "-DEXAMPLE_DIR=/usr/local".to_string(),
+                "-DEXAMPLE_INCLUDE_DIR=/usr/include".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_imported_target_drops_its_namespace_dir_flag() {
+        let mut flags = vec![
+            "-DFREETYPE_DIR=/work/deps-build/destdir/usr/local/lib/cmake/freetype".to_string(),
+            "'-DZLIB_DIR=/usr/lib/cmake/zlib'".to_string(),
+            "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
+            "-DFREETYPE_STATIC=1".to_string(),
+        ];
+        assert_eq!(drop_dir_flags_for_namespace(&mut flags, "Freetype"), 1);
+        assert_eq!(
+            flags,
+            vec![
+                "'-DZLIB_DIR=/usr/lib/cmake/zlib'".to_string(),
+                "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
+                "-DFREETYPE_STATIC=1".to_string(),
+            ]
+        );
+        // The name is case-insensitive in both directions.
+        assert_eq!(drop_dir_flags_for_namespace(&mut flags, "ZLIB"), 1);
+        assert_eq!(
+            flags,
+            vec![
+                "-DOTHER_DIR=/usr/lib/cmake/other".to_string(),
+                "-DFREETYPE_STATIC=1".to_string(),
+            ]
+        );
     }
 
     #[test]

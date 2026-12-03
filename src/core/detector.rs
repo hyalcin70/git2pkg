@@ -659,6 +659,7 @@ pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
 ///
 /// The package mapping loses the spelling: `find_package(TBB)` becomes the
 /// package `tbb-devel`, while CMake needs `TBB_DIR`. These names keep it.
+#[allow(dead_code)]
 pub fn declared_cmake_modules(root: &Path) -> Vec<String> {
     const MAX_MODULES: usize = 40;
     let mut files: Vec<PathBuf> = Vec::new();
