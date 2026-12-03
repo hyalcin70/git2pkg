@@ -1374,11 +1374,11 @@ impl Texts {
 
     pub fn clean_version_label(&self) -> &'static str {
         self.get(
-            "Clean release version (without Git hash)",
-            "Saubere Release-Version (ohne Git-Hash)",
-            "Temiz sürüm (Git karması olmadan)",
-            "Versión de lanzamiento limpia (sin hash de Git)",
-            "Version de publication propre (sans hash Git)",
+            "Package version without Git hash",
+            "Paketversion ohne Git-Hash",
+            "Git hash olmadan paket sürümü",
+            "Versión del paquete sin hash de Git",
+            "Version du paquet sans hash Git",
         )
     }
 

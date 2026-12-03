@@ -782,7 +782,7 @@ Current release: `v0.2.0-beta.10`.
   URLs and unknown commands. The import reports imported, already present and
   rejected.
 - **`v0.2.0-beta.10`:** package version and cache hygiene. `--release` (CLI) and
-  the checkbox "Clean release version (without Git hash)" (GUI, on by default)
+  the checkbox "Package version without Git hash" (GUI, on by default)
   drop the `.r<count>.g<hash>` snapshot suffix and a trailing
   `devel`/`dev`/`snapshot` marker, so an untagged checkout produces `2.1.5`
   instead of `2.1.5devel.gccf6f06`. Declarative healing filters on

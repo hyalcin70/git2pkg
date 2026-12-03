@@ -131,7 +131,7 @@ utilizable desde una interfaz gráfica sencilla.
   compilación y ver el comando exacto de instalación antes de ejecutarlo.
 - Modo headless opcional: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   La interfaz compila siempre la rama predeterminada del repositorio; `--ref` solo está disponible en la CLI headless.
-  `--release` elimina el sufijo de instantánea de Git de la versión del paquete (`2.2.4.g14e6df0` pasa a `2.2.4`); también se quita un marcador de desarrollo final como `devel` (`2.1.5devel` pasa a `2.1.5`). La interfaz ofrece el mismo ajuste como casilla «Versión de lanzamiento limpia (sin hash de Git)».
+  `--release` elimina el sufijo de instantánea de Git de la versión del paquete (`2.2.4.g14e6df0` pasa a `2.2.4`); también se quita un marcador de desarrollo final como `devel` (`2.1.5devel` pasa a `2.1.5`). La interfaz ofrece el mismo ajuste como casilla «Versión del paquete sin hash de Git».
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
 - Incluye los archivos `.desktop`, iconos, páginas man y archivos estandarizados de `packaging/` del proyecto (udev, polkit, systemd, sysusers, modprobe); las unidades systemd sin ruta `Exec` se omiten.

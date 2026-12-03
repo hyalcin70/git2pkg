@@ -129,7 +129,7 @@ per GUI nutzbar.
   exakten Installationsbefehl anzeigen, bevor etwas ausgeführt wird.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
   Die GUI baut immer den Standardbranch des Repositories; `--ref` gibt es nur im Headless-CLI.
-  `--release` entfernt den Git-Snapshot-Zusatz aus der Paketversion (`2.2.4.g14e6df0` wird zu `2.2.4`); ein abschließender Entwicklungs-Marker wie `devel` fällt ebenfalls weg (`2.1.5devel` wird zu `2.1.5`). Die GUI bietet denselben Schalter als Checkbox „Saubere Release-Version (ohne Git-Hash)“.
+  `--release` entfernt den Git-Snapshot-Zusatz aus der Paketversion (`2.2.4.g14e6df0` wird zu `2.2.4`); ein abschließender Entwicklungs-Marker wie `devel` fällt ebenfalls weg (`2.1.5devel` wird zu `2.1.5`). Die GUI bietet denselben Schalter als Checkbox „Paketversion ohne Git-Hash“.
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 - Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.
