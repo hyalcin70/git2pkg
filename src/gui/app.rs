@@ -5,8 +5,8 @@ use crate::core::container::{
     cached_repo_has_build_script, cached_repo_has_local_dependencies, cleanup_all_builds_with,
     cleanup_all_cache_with, container_engine_available, container_engine_installed,
     default_output_dir, detect_engine, directory_size, human_size, next_untried_strategy,
-    remove_repo_cache, repo_cache_path, repository_slug, run_build, BuildConfig, BuildEvent,
-    BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
+    remove_repo_cache, repo_cache_path, repository_slug, run_build, run_preflight, BuildConfig,
+    BuildEvent, BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
 };
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -128,6 +128,11 @@ pub struct Git2PkgApp {
     show_reset_confirm: bool,
     /// Package version without the Git snapshot suffix.
     clean_version: bool,
+    /// Experimental build options (prototype only).
+    build_defines: String,
+    build_features: String,
+    without_frontend: bool,
+    preflight_rx: Option<Receiver<Result<crate::core::container::PreflightReport, String>>>,
     /// Offer to delete the clone cache after a successful build.
     cache_prompt: Option<RepoCacheInfo>,
     /// Cache of the failed repository for the error dialog.
@@ -453,6 +458,10 @@ impl Git2PkgApp {
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
             clean_version: settings.clean_version.unwrap_or(true),
+            build_defines: String::new(),
+            build_features: String::new(),
+            without_frontend: false,
+            preflight_rx: None,
             cache_prompt: None,
             failed_cache: None,
             cleanup_rx: None,
@@ -865,6 +874,99 @@ impl Git2PkgApp {
         self.failed_cache = Some(RepoCacheInfo { url, path, size });
     }
 
+    /// Experimental CLI-style options from the form.
+    fn build_option_env(&self) -> (String, Vec<String>) {
+        let split = |text: &str| -> Vec<String> {
+            text.split(|ch: char| ch.is_whitespace() || ch == ',')
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let defines: Vec<String> = split(&self.build_defines)
+            .into_iter()
+            .filter(|define| {
+                let Some((name, value)) = define.split_once('=') else {
+                    return false;
+                };
+                !name.is_empty()
+                    && !name.starts_with(|ch: char| ch.is_ascii_digit())
+                    && name
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                    && !value.is_empty()
+                    && value
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || "._+-/:,".contains(ch))
+            })
+            .collect();
+        let features: Vec<String> = split(&self.build_features)
+            .into_iter()
+            .filter(|feature| {
+                !feature.is_empty()
+                    && !feature.starts_with(|ch: char| ch.is_ascii_digit() || ch == '-')
+                    && feature
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            })
+            .collect();
+        let mut env = Vec::new();
+        if !defines.is_empty() {
+            env.push(format!("G2P_DEFINES={}", defines.join(" ")));
+        }
+        if self.without_frontend {
+            env.push("G2P_SKIP_FRONTEND=1".to_string());
+        }
+        let cargo_features = if features.is_empty() {
+            String::new()
+        } else {
+            format!("--features {}", features.join(","))
+        };
+        (cargo_features, env)
+    }
+
+    fn build_config(&self, url: String, strategy: BuildStrategy, carry: bool) -> BuildConfig {
+        let (cargo_features, extra_env) = self.build_option_env();
+        BuildConfig {
+            url,
+            git_ref: None,
+            clean_version: self.clean_version,
+            target: self.target.clone(),
+            target_distro: self.target_distro,
+            target_image: crate::core::distro::parse_target(self.target_image.trim())
+                .and_then(|(_, image)| image),
+            drop_cmake_config: None,
+            jobs: None,
+            cargo_features,
+            distro: self.distro.clone(),
+            engine: self.engine.clone(),
+            output_dir: self.output_dir.clone(),
+            language: self.language,
+            strategy,
+            repo_script: None,
+            cmake_compat: false,
+            cstdint_fix: false,
+            submodule_fix: false,
+            rustup_fix: false,
+            newer_gxx: false,
+            skip_deps: false,
+            include_dirs: Vec::new(),
+            extra_env,
+            preinstall: if carry {
+                self.resolved_packages.clone()
+            } else {
+                Vec::new()
+            },
+            preinstall_target: if carry {
+                self.resolved_target.clone()
+            } else {
+                None
+            },
+            workspace: self.last_workspace.clone(),
+            cancel_flag: self.cancel_flag.clone(),
+            container_id: self.container_id.clone(),
+        }
+    }
+
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
         if self.building || !self.engine_available {
             return;
@@ -927,47 +1029,33 @@ impl Git2PkgApp {
         let carry = self.state_selection.as_deref() == Some(selection.as_str());
         self.state_selection = Some(selection);
         self.tried_strategies.insert(strategy.key());
-        let config = BuildConfig {
-            url,
-            git_ref: None,
-            clean_version: self.clean_version,
-            target: self.target.clone(),
-            target_distro: self.target_distro,
-            target_image: crate::core::distro::parse_target(self.target_image.trim())
-                .and_then(|(_, image)| image),
-            drop_cmake_config: None,
-            jobs: None,
-            cargo_features: String::new(),
-            distro: self.distro.clone(),
-            engine: self.engine.clone(),
-            output_dir: self.output_dir.clone(),
-            language: self.language,
-            strategy,
-            repo_script: None,
-            cmake_compat: false,
-            cstdint_fix: false,
-            submodule_fix: false,
-            rustup_fix: false,
-            newer_gxx: false,
-            skip_deps: false,
-            include_dirs: Vec::new(),
-            extra_env: Vec::new(),
-            preinstall: if carry {
-                self.resolved_packages.clone()
-            } else {
-                Vec::new()
-            },
-            preinstall_target: if carry {
-                self.resolved_target.clone()
-            } else {
-                None
-            },
-            workspace: self.last_workspace.clone(),
-            cancel_flag: self.cancel_flag.clone(),
-            container_id: self.container_id.clone(),
-        };
+        let config = self.build_config(url, strategy, carry);
         std::thread::spawn(move || run_build(config, tx));
         self.receiver = Some(rx);
+    }
+
+    /// Experimental preflight from the form.
+    fn start_preflight(&mut self) {
+        if self.building || !self.engine_available {
+            return;
+        }
+        let url = self.url.trim().to_string();
+        if url.is_empty() {
+            self.error = Some(self.texts().error_empty_url().to_string());
+            return;
+        }
+        if !crate::core::container::is_supported_url(&url) {
+            self.error = Some(self.texts().error_bad_scheme().to_string());
+            return;
+        }
+        let mut config = self.build_config(url, BuildStrategy::Default, false);
+        let (tx, rx) = mpsc::channel();
+        self.preflight_rx = Some(rx);
+        self.note_log("[preflight] checking the target toolchain...");
+        std::thread::spawn(move || {
+            let result = run_preflight(&mut config);
+            let _ = tx.send(result);
+        });
     }
 
     /// User cancellation: set the flag and release the interface immediately.
@@ -1012,6 +1100,27 @@ impl Git2PkgApp {
 
     fn poll(&mut self, ctx: &egui::Context) {
         let mut changed = false;
+        if let Some(rx) = self.preflight_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(report)) => {
+                    for line in &report.lines {
+                        self.append_live_log(line);
+                    }
+                    self.hint = Some(if report.ok {
+                        "Preflight: all declared requirements are satisfied.".to_string()
+                    } else {
+                        "Preflight: target cannot satisfy a declared requirement.".to_string()
+                    });
+                    changed = true;
+                }
+                Ok(Err(error)) => {
+                    self.error = Some(format!("Preflight: {error}"));
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => self.preflight_rx = Some(rx),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
         let mut clear_receiver = false;
         let mut clear_install_receiver = false;
         let mut offer_cache = false;
@@ -2559,6 +2668,39 @@ impl eframe::App for Git2PkgApp {
                                     .on_hover_text(texts.clean_version_hint());
                                 if checked.changed() {
                                     self.persist_settings();
+                                }
+                            });
+
+                            // Prototype rows: explicit build options.
+                            form_row(ui, label_area, control_area, "Build options", |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.build_defines)
+                                        .hint_text("KEY=VALUE KEY=VALUE")
+                                        .margin(text_margin)
+                                        .desired_width(field_width - text_padding),
+                                );
+                            });
+                            form_row(ui, label_area, control_area, "Cargo features", |ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.build_features)
+                                        .hint_text("feature1 feature2")
+                                        .margin(text_margin)
+                                        .desired_width(field_width - text_padding),
+                                );
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(
+                                    &mut self.without_frontend,
+                                    "Skip the Python web frontend",
+                                );
+                                if ui
+                                    .add_enabled(
+                                        !self.building && self.engine_available,
+                                        egui::Button::new("Preflight"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_preflight();
                                 }
                             });
 
