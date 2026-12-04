@@ -7670,11 +7670,11 @@ fn binary_build_step(system: &BuildSystem) -> String {
     match system {
         BuildSystem::Cargo => crate::core::packaging::cargo_build_step(),
         BuildSystem::CMake => {
-            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Meson => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" --wrap-mode=nodownload && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" --wrap-mode=nodownload $G2P_DEFINES && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
@@ -7682,9 +7682,11 @@ fn binary_build_step(system: &BuildSystem) -> String {
                 .to_string()
         }
         BuildSystem::Python => r#"ui_dir=""
-for candidate in src-ui frontend; do
-  if [ -f "$candidate/package.json" ]; then ui_dir="$candidate"; break; fi
-done
+if [ "${G2P_SKIP_FRONTEND:-0}" != "1" ]; then
+  for candidate in src-ui frontend; do
+    if [ -f "$candidate/package.json" ]; then ui_dir="$candidate"; break; fi
+  done
+fi
 if [ -n "$ui_dir" ]; then
   echo "[python] building the web frontend in $ui_dir" >&2
   ui_pm=npm
@@ -7894,7 +7896,7 @@ python3 -m pip wheel --no-deps -w /work/dist ."#
 fn binary_build_step_with_flags(system: &BuildSystem, flags: &[String]) -> String {
     if *system == BuildSystem::CMake {
         return format!(
-            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
+            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
             cmake_configure_flags(flags)
         );
     }
@@ -8283,7 +8285,7 @@ fn build_step_text_with_flags(
     if strategy == BuildStrategy::DirectStagingFallback {
         if *system == BuildSystem::CMake {
             return format!(
-                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
+                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
                 cmake_configure_flags(flags)
             );
         }
@@ -12962,6 +12964,16 @@ chmod +x "$G2P_BIN/pnpm""#,
             packages: vec!["example".to_string()],
         })
         .is_none());
+    }
+
+    #[test]
+    fn experimental_build_options_reach_the_generated_steps() {
+        let cmake = binary_build_step(&BuildSystem::CMake);
+        assert!(cmake.contains("$G2P_DEFINES"), "{cmake}");
+        let meson = binary_build_step(&BuildSystem::Meson);
+        assert!(meson.contains("$G2P_DEFINES"), "{meson}");
+        let python = binary_build_step(&BuildSystem::Python);
+        assert!(python.contains("G2P_SKIP_FRONTEND"), "{python}");
     }
 
     #[test]

@@ -16,6 +16,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+/// A `KEY=VALUE` definition for CMake/Meson. Only plain tokens are accepted;
+/// the value ends up in an environment variable and in a shell command.
+fn valid_define(define: &str) -> bool {
+    let Some((name, value)) = define.split_once('=') else {
+        return false;
+    };
+    let valid_name = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let valid_value = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+-/:,".contains(c));
+    valid_name && valid_value
+}
+
+fn valid_feature(feature: &str) -> bool {
+    !feature.is_empty()
+        && !feature.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+        && feature
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 /// Deletes the learned mapping file and confirms it on the command line.
 pub fn reset_learning() {
     let path = MappingStore::mappings_path();
@@ -249,6 +273,42 @@ pub fn run_cli(url: &str) {
             }
         };
 
+    // Experimental: explicit build options. The main program keeps its
+    // deterministic defaults; these are only an opt-in prototype.
+    let defines: Vec<String> = std::env::args()
+        .filter_map(|arg| arg.strip_prefix("--define=").map(str::to_string))
+        .collect();
+    for define in &defines {
+        if !valid_define(define) {
+            say_err(&format!(
+                "Invalid --define value '{define}'. Expected KEY=VALUE."
+            ));
+            std::process::exit(2);
+        }
+    }
+    let features: Vec<String> = std::env::args()
+        .filter_map(|arg| arg.strip_prefix("--feature=").map(str::to_string))
+        .collect();
+    for feature in &features {
+        if !valid_feature(feature) {
+            say_err(&format!("Invalid --feature value '{feature}'."));
+            std::process::exit(2);
+        }
+    }
+    let without_frontend = std::env::args().any(|arg| arg == "--without-frontend");
+    let mut extra_env: Vec<String> = Vec::new();
+    if !defines.is_empty() {
+        extra_env.push(format!("G2P_DEFINES={}", defines.join(" ")));
+    }
+    if without_frontend {
+        extra_env.push("G2P_SKIP_FRONTEND=1".to_string());
+    }
+    let cargo_features = if features.is_empty() {
+        String::new()
+    } else {
+        format!("--features {}", features.join(","))
+    };
+
     // Ctrl-C sets the same flag as cancel in the GUI. The watcher in the
     // build stops the container so nothing is left behind after the signal.
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -271,7 +331,7 @@ pub fn run_cli(url: &str) {
         target_image,
         drop_cmake_config: None,
         jobs: None,
-        cargo_features: String::new(),
+        cargo_features,
         distro: detect_distro(),
         engine: match detect_engine() {
             Some(engine) => engine,
@@ -293,7 +353,7 @@ pub fn run_cli(url: &str) {
         newer_gxx: false,
         skip_deps: false,
         include_dirs: Vec::new(),
-        extra_env: Vec::new(),
+        extra_env,
         preinstall: Vec::new(),
         preinstall_target: None,
         workspace: None,
@@ -374,6 +434,19 @@ pub fn run_cli(url: &str) {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn build_option_values_are_validated() {
+        assert!(valid_define("FOO=ON"));
+        assert!(valid_define("EXAMPLE_DIR=/usr/local"));
+        assert!(!valid_define("FOO"));
+        assert!(!valid_define("1FOO=ON"));
+        assert!(!valid_define("FOO=$(id)"));
+        assert!(valid_feature("sqlite"));
+        assert!(valid_feature("web-vault"));
+        assert!(!valid_feature("sqlite,postgres"));
+        assert!(!valid_feature("--all-features"));
+    }
 
     #[test]
     fn run_log_writes_buffered_lines() {
