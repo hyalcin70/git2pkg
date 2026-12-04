@@ -8,18 +8,13 @@ the repository structure or the workflow changes.
 > a file or an observed command output. If a statement cannot be verified, mark
 > it as unverified instead of guessing. Details: rule 7 in section 4.
 
-> User-facing documentation is maintained in five languages: `README.md`
-> (EN), `README.de.md` (DE), `README.tr.md` (TR), `README.es.md` (ES) and
-> `README.fr.md` (FR), plus the technical guide `docs/how-it-works.md` (EN),
-> `docs/how-it-works.de.md` (DE), `docs/how-it-works.tr.md` (TR),
-> `docs/how-it-works.es.md` (ES) and `docs/how-it-works.fr.md` (FR), and the
-> security policy `SECURITY.md` (EN) with `SECURITY.{de,tr,es,fr}.md`. This
+> User-facing documentation is maintained in five languages: the READMEs,
+> `docs/how-it-works.*.md` and `SECURITY.*.md`. Rule 4 is authoritative. This
 > agent guide is intentionally written in English.
 
 > **Repository.** `git2pkg` is maintained at
 > [`hyalcin70/git2pkg`](https://github.com/hyalcin70/git2pkg); `origin` is the
-> canonical remote with push access. Never push without an explicit request
-> from the maintainer. Commits stay local until then.
+> canonical remote. Authorization for pushes, tags and releases: section 5.
 
 ---
 
@@ -27,8 +22,8 @@ the repository structure or the workflow changes.
 
 ### Application & Supported Inputs
 
-- `git2pkg` is a **100 % deterministic, local Rust application**. It has an
-  `egui`/`eframe` desktop GUI and a headless CLI.
+- `git2pkg` is a local Rust application with an `egui`/`eframe` desktop GUI
+  and a headless CLI. Determinism is rule 1 in section 4.
 - It builds public Git repositories inside ephemeral `docker` or `podman`
   containers and produces native Linux packages (`.pkg.tar.zst`, `.deb`,
   `.rpm`) or a standalone binary. The host system needs no compiler toolchain
@@ -37,8 +32,7 @@ the repository structure or the workflow changes.
   C/C++, Rust, Go, Python CLI tools, Meson, CMake, Cargo, Make, qmake or
   Autotools.
 - Build decisions are rule-based: file detection, regular expressions over
-  compiler output, and the package manager inside the container. There are no
-  AI APIs, no LLM calls and no external services inside the shipped program.
+  compiler output, and the package manager inside the container.
 
 ### Code Layout & Orchestration
 
@@ -51,7 +45,7 @@ the repository structure or the workflow changes.
 
 ### Dependency Resolution & Learning Store
 
-- Dependency resolution is deterministic and self-learning. It lives in
+- Dependency resolution is self-learning. It lives in
   `src/core/resolver.rs` (NOT `src/resolver.rs`). Learned mappings, repository
   profiles and build recipes are persisted under
   `~/.config/git2pkg/learned_mappings.json`.
@@ -63,6 +57,15 @@ the repository structure or the workflow changes.
   them with an empty store. All sections are bounded by deterministic LRU eviction
   (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
   `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
+- The learning state is reset by `--reset-learning` or the GUI "Reset…" button.
+  The GUI asks first, keeps the repository cache, and reports a failed removal.
+  Schema migration does not require a manual reset.
+- Learned rules can be shared: `--export-learning` writes the package table,
+  verified healing rules and structure blocks under a schema and version,
+  without repository hashes, URLs or paths. `--import-learning` and the info
+  dialog merge such a file, validate every entry and reject shell syntax, URLs
+  and unknown commands. The import reports imported, already present and
+  rejected entries.
 - Declarative healing: repair rules are data, not Rust code. The built-in
   hypotheses live in `assets/healing_rules.json`; a run that fails on an unknown
   compiler/linker/configure/CMake error tries them one by one in the throwaway
@@ -114,57 +117,23 @@ the repository structure or the workflow changes.
   become package names. A broken or empty version probe (`FinderBroken`) never
   penalizes a verified mapping: it switches to CMake config mode and sets
   `<Module>_DIR` when an installed config is found, without guessing package
-  names. A `<Pkg>_DIR` is only set in the error resolver, and only when a
-  `find_package` really failed on a missing config file. It is never set when
-  CMake ships its own standard `Find<Pkg>.cmake` module (those modules create
-  the `<Pkg>::<Pkg>` imported targets that a config file may lack) or when the
-  project ships its own classic finder. In both cases the package is resolved
-  through `CMAKE_PREFIX_PATH`; a speculative pre-injection for every declared
-  `find_package` does not happen. Learned or script-supplied
-  `-D<Pkg>_DIR=.../cmake/...` flags are dropped when their prefix is already in
-  `CMAKE_PREFIX_PATH` or when they would override a project finder. If CMake
-  still reports `Target "..." links to: <Ns>::<Target> but the target was not
-  found`, the active `<Ns>_DIR` flag is dropped, `CMakeCache.txt` is deleted
-  (compiled objects stay) and the attempt repeats so `Find<Ns>.cmake` can create
-  the target. If the project's own `Find<Pkg>.cmake` itself fails and a real
-  `PkgConfig.cmake` exists, only the affected `find_package(<Pkg> ...)` calls in
-  the project's CMake files are rewritten to `CONFIG` and `-D<Pkg>_DIR=<config
-  dir>` is set; a global `CMAKE_FIND_PACKAGE_PREFER_CONFIG` is never used, so
-  every other package keeps its standard find module. The `deps-build/destdir`
-  config is preferred over `/usr`. That deliberate pointer is exempt from the
-  cleanup rules so it survives the next attempt. Config search is recursive, so
-  multiarch layouts such as `/usr/lib/<triplet>/cmake/<pkg>` are covered on
-  Debian and RPM distributions. A
-  `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never a
-  missing dependency; a finder installed by a package is valid evidence only
-  when it sits in a directory named after the module (OpenVDB installs
-  `.../cmake/OpenVDB/FindOpenVDB.cmake`). Module collections such as ECM also
-  ship finders for libraries they do not contain:
-  `/usr/share/ECM/find-modules/FindWayland.cmake` exists while the Wayland
-  client libraries are missing, so a finder alone proves nothing. CMake object
-  kinds (`TARGET`, `VARIABLE`, ...) are never dependency names.
-  `CMAKE_PREFIX_PATH` is assembled at configure time from existing superbuild
-  prefixes only; a nonexistent path must never be passed to CMake. The freshly
-  built `deps-build/destdir` prefixes (`destdir`, `destdir/usr`,
-  `destdir/usr/local`) come first, so `find_package` sees the local static
-  dependencies before `/usr`/`/usr/local`; the system prefixes stay at the end
-  as a fallback. An install counts as successful when the
-  package is in the package database afterwards, even if a post-transaction
-  hook returned a non-zero exit code.
+  names. The CMake finder and prefix rules are in the subsection below. An
+  install counts as successful when the package is in the package database
+  afterwards, even if a post-transaction hook returned a non-zero exit code.
 - **Generic include fallback:** when a compiler reports a missing header, the
   dependency resolution looks for the header below `/usr/include` /
   `/usr/local/include` and adds that directory via `BuildConfig::include_dirs`
   (exported as `CFLAGS`/`CXXFLAGS`). For pkg-config dependencies the `cflags`
   from `pkg-config` are added the same way. This is intentionally generic: never
   add project-specific include paths or macro definitions by name.
+- A failed build overrides a dependency probe that wrongly reported the
+  package as found; a probe is not proof when the build still fails.
 - A linker error is never turned into a package guess. `DSO missing from
   command line` names the missing library, which is added for the retry as
   `-Wl,--no-as-needed -l<name>` in `CMAKE_EXE_LINKER_FLAGS` and
-  `CMAKE_SHARED_LINKER_FLAGS`. `*_DIR-NOTFOUND` from subproject caches counts
-  only when the name appears in an error line of the current run; `Found Git:
-  ...` is not an error. CMake configs installed by the superbuild
-  (`deps-build/destdir`) are searched before `/usr`, so a system package cannot
-  silently replace the version the project built. The generic package search
+  `CMAKE_SHARED_LINKER_FLAGS`. CMake `*_DIR-NOTFOUND` handling and superbuild
+  config order are part of the CMake finder and prefix invariants above. The
+  generic package search
   ignores `golang-`, `librust-`, `libghc-`, `elpa-`, `r-bioc-` and `node-`
   packages for C/C++ dependencies; the curated mapping table carries the common
   module names (`Freetype`, `Git`, `GTK3`, `LIBSECRET`, ...). Every curated
@@ -261,6 +230,69 @@ the repository structure or the workflow changes.
   stubbed at most once per run. Libraries not listed for the target family are
   never stubbed.
 
+### CMake Finder & Prefix Invariants
+
+- `<Pkg>_DIR` is only set in the error resolver, and only when a
+  `find_package` really failed on a missing config file. It is never set when
+  CMake ships its own standard `Find<Pkg>.cmake` module (those modules create
+  the `<Pkg>::<Pkg>` imported targets that a config file may lack) or when the
+  project ships its own classic finder. In both cases the package is resolved
+  through `CMAKE_PREFIX_PATH`; a speculative pre-injection for every declared
+  `find_package` does not happen. Learned or script-supplied
+  `-D<Pkg>_DIR=.../cmake/...` flags are dropped when their prefix is already in
+  `CMAKE_PREFIX_PATH` or when they would override a project finder.
+- If CMake still reports `Target "..." links to: <Ns>::<Target> but the target
+  was not found`, the active `<Ns>_DIR` flag is dropped, `CMakeCache.txt` is
+  deleted (compiled objects stay) and the attempt repeats so `Find<Ns>.cmake`
+  can create the target. If the project's own `Find<Pkg>.cmake` itself fails and
+  a real `PkgConfig.cmake` exists, only the affected `find_package(<Pkg> ...)`
+  calls in the project's CMake files are rewritten to `CONFIG` and
+  `-D<Pkg>_DIR=<config dir>` is set; a global
+  `CMAKE_FIND_PACKAGE_PREFER_CONFIG` is never used, so every other package
+  keeps its standard find module.
+- The `deps-build/destdir` config is preferred over `/usr`. That deliberate
+  pointer is exempt from the cleanup rules so it survives the next attempt.
+  Config search is recursive, so multiarch layouts such as
+  `/usr/lib/<triplet>/cmake/<pkg>` are covered on Debian and RPM distributions.
+- A `Find<Name>.cmake` below `/usr/share/cmake` is CMake's own module and never
+  a missing dependency. A finder installed by a package is valid evidence only
+  when it sits in a directory named after the module (OpenVDB installs
+  `.../cmake/OpenVDB/FindOpenVDB.cmake`). Module collections such as ECM also
+  ship finders for libraries they do not contain:
+  `/usr/share/ECM/find-modules/FindWayland.cmake` exists while the Wayland
+  client libraries are missing, so a finder alone proves nothing. CMake object
+  kinds (`TARGET`, `VARIABLE`, ...) are never dependency names.
+- `CMAKE_PREFIX_PATH` is assembled at configure time from existing superbuild
+  prefixes only; a nonexistent path must never be passed to CMake. The freshly
+  built `deps-build/destdir` prefixes (`destdir`, `destdir/usr`,
+  `destdir/usr/local`) come first, so `find_package` sees the local static
+  dependencies before `/usr`/`/usr/local`; the system prefixes stay at the end
+  as a fallback.
+- A local superbuild (`deps/`, `third_party/`) installs into its own staging
+  tree. On a healing round only `CMakeCache.txt` is deleted there, never
+  `CMakeFiles/`: the cache holds "not found" results, while `CMakeFiles/` holds
+  the compiled objects. Those paths are handed to the main project as
+  `CMAKE_PREFIX_PATH`, with the `deps-build/destdir` prefixes first and
+  `/usr`/`/usr/local` last, and a `destdir` staging tree is additionally
+  overlaid onto the container root because generated CMake package files
+  reference absolute `/usr/local/...` paths. A bundled superbuild provides its
+  prefix and `PATH`. CMake configs must match the linkage of the build (static
+  vs shared). A project-owned `Find<Pkg>.cmake` is never handed a config
+  directory as `<Pkg>_DIR`; it uses the prefix or `CMAKE_PREFIX_PATH` instead.
+- Before a CMake build starts, the `find_package(...)` names in the project's
+  own CMakeLists are translated through the package table and installed up
+  front (`[pre] declared dependencies ...`). This step only installs packages;
+  it does not inject `<Pkg>_DIR` flags. Healing is otherwise reactive: the
+  first useful error only appears after the dependency build, which costs
+  minutes.
+- After package installs, `CMakeCache.txt`/`CMakeFiles` are reset. `option(...)`
+  flags in `CMakeLists.txt` are applied to system-lib and shared-lib
+  strategies. `*_DIR-NOTFOUND` from subproject caches counts only when the name
+  appears in an error line of the current run; `Found Git: ...` is not an
+  error. CMake configs installed by the superbuild (`deps-build/destdir`) are
+  searched before `/usr`, so a system package cannot silently replace the
+  version the project built.
+
 ### Build Orchestration & Healing
 
 - Static switches from a project's own build script are only relaxed for the
@@ -355,13 +387,9 @@ the repository structure or the workflow changes.
   rules (or with empty install rules) stage their built ELF programs to
   `/usr/bin` and shared libraries to `/usr/lib` as a generic fallback; internal
   CMake probe binaries in `CMakeFiles/` are never treated as programs.
-- Before a CMake build starts, the `find_package(...)` names in the project's own
-  CMakeLists are translated through the package table and installed up front
-  (`[pre] declared dependencies ...`). This step only installs packages; it does
-  not inject `<Pkg>_DIR` flags, because `CMAKE_PREFIX_PATH` already covers the
-  search paths and standard find modules must keep creating their imported
-  targets. Healing is otherwise reactive: the first useful error only appears
-  after the dependency build, which costs minutes.
+- Before a CMake build starts, the declared `find_package(...)` names are
+  installed up front; finder and prefix handling is in the CMake subsection
+  above.
 - For CMake projects the `-D` switches are also read from the project's own build
   scripts (any `*.sh` in the root that names neither another platform nor another
   distribution; container and CI helpers are ignored, and a switch that appears
@@ -371,19 +399,6 @@ the repository structure or the workflow changes.
   need shell variables are skipped. The same switches are also read from the
   project's CI files (`.github/workflows`, `.gitlab-ci.yml`); jobs whose
   `runs-on` names another platform are skipped, so only Linux intent is used.
-- A local superbuild (`deps/`, `third_party/`) installs into its own staging
-  tree. On a healing round only `CMakeCache.txt` is deleted there, never
-  `CMakeFiles/`: the cache holds "not found" results, while `CMakeFiles/` holds
-  the compiled objects, so deleting it would rebuild every dependency from
-  scratch. Those paths are handed to the main project as `CMAKE_PREFIX_PATH`,
-  with the `deps-build/destdir` prefixes first and `/usr`/`/usr/local` last,
-  and a `destdir` staging tree is additionally overlaid onto the container
-  root, because the generated CMake package files reference absolute
-  `/usr/local/...` paths. Without this the main project silently falls back to
-  system libraries and then fails on its own `Find` module, while the correctly
-  built library lies unused next to it. A project-owned `Find<Pkg>.cmake` is
-  never handed a config directory as `<Pkg>_DIR`; it uses the prefix or
-  `CMAKE_PREFIX_PATH` instead.
 - Autotools projects without a pre-generated `configure` run their own
   `./bootstrap` or `./autogen.sh` first (GNU projects fetch gnulib there), then
   `autoreconf -fi`. The rustup healing only applies to Cargo projects - learned
@@ -407,9 +422,8 @@ the repository structure or the workflow changes.
   of RAM, never more than CPU cores. Sixteen parallel C++ compilations on an
   8 GB machine end in the OOM killer, which looks like a compiler error in the
   log.
-- After package installs `CMakeCache.txt`/`CMakeFiles` are reset; missing CLI
-  tools are resolved through the package manager file database; `option(...)`
-  flags in `CMakeLists.txt` are applied to system-lib and shared-lib strategies.
+- After package installs, missing CLI tools are resolved through the package
+  manager file database.
 - Unresolvable (often optional) CMake modules do not abort a build when other
   dependencies were resolved in the same round; the build is retried.
 
@@ -460,6 +474,15 @@ the repository structure or the workflow changes.
   hard dependencies there. In Debian containers `apt-file update` must run
   without `-qq`: the quiet form leaves an empty cache and every later lookup
   fails.
+- **Install action:** the GUI "Install now" action refreshes the package index
+  before installing (`pacman -Sy`, `apt-get update`, `dnf --refresh`,
+  `zypper refresh`); a failed refresh is logged but does not stop the install,
+  and a remaining mirror/404 failure becomes a readable hint in all five
+  languages.
+- **Debian metadata:** `Depends` keeps one entry per package with the highest
+  version floor and drops duplicates. Optional dependencies are only versioned
+  sonames the binary does not already link; 32-bit hits are ignored. Debian
+  packages ship `copyright`, `changelog.Debian.gz` and `Installed-Size`.
 - **System files:** man pages under `man/man[1-9]/` and the standardized
   `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts are staged into
   the package. Debian uses `/lib/udev/rules.d`, `/lib/systemd/system`,
@@ -502,12 +525,16 @@ the repository structure or the workflow changes.
   runs `rpmbuild` with that spec (name and version are read from it), and falls
   back to the generated spec when the native run fails.
 - Project versions are read from Cargo, CMake, `pyproject.toml`,
-  `AC_INIT`/`PACKAGE_VERSION`, then Git tags. The clone is shallow, so tags are
-  fetched separately (`git fetch --tags --depth=1`); a tag directly at `HEAD`
-  wins, otherwise the newest version tag is used (stable releases before
-  alpha/beta/rc). If `HEAD` is not exactly at a tag, the version gets a snapshot
-  suffix (`.r<commits>.g<hash>`, or `.g<hash>` when the shallow history cannot
-  count), so an untagged `main` is never mistaken for the release. Untagged
+  `AC_INIT`/`PACKAGE_VERSION`, then Git tags. Prefixed tags (`jq-1.8.2`) are
+  recognized, and placeholders such as `%{myver}` do not hide the version. The
+  clone is shallow, so tags are fetched separately
+  (`git fetch --tags --depth=1`); a tag directly at `HEAD` wins, otherwise the
+  newest version tag is used (stable releases before alpha/beta/rc). If `HEAD`
+  is not exactly at a tag, the version gets a snapshot suffix
+  (`.r<commits>.g<hash>`, or `.g<hash>` when the shallow history cannot count),
+  so an untagged `main` is never mistaken for the release. `--release` (CLI) and
+  the GUI checkbox "Package version without Git hash" (on by default) drop the
+  snapshot suffix and a trailing `devel`/`dev`/`snapshot` marker. Untagged
   checkouts without a manifest fall back to `0.1.0`. Prerelease versions must
   sort *below* the final release in every package format, otherwise the later
   final version counts as a downgrade: Debian and RPM use the tilde
@@ -526,11 +553,13 @@ the repository structure or the workflow changes.
 - The part before the colon decides the family (package manager, package
   format) and the whole string is used as the container image, so a package
   built on any host matches that release's ABI. The GUI offers the same choice
-  as "Target release" next to the format dropdown and stores it in the
-  settings. Without a tag the family default stays (`debian` = Debian stable).
-  Unknown repositories are rejected instead of silently guessing an image. An
-  unsupported host distribution is never mapped to a foreign family: the build
-  aborts with a diagnostic, and only an explicit target lets it run.
+  as "Target release" next to the format dropdown for the current session; the
+  picker is described below. Without a tag the family default stays
+  (`debian` = Debian stable). An unknown `--target` value or repository is
+  rejected instead of silently falling back to the host or guessing an image. A
+  rolling release such as openSUSE Tumbleweed uses its own image. An unsupported
+  host distribution is never mapped to a foreign family: the build aborts with a
+  diagnostic, and only an explicit target lets it run.
 - The GUI release picker is a free text field with presets. A preset names the
   official image and the derivatives it also serves (Mint, Pop!_OS, MX,
   CachyOS, Manjaro, EndeavourOS, AlmaLinux, Rocky, Slowroll); the image tag is
@@ -603,10 +632,6 @@ the repository structure or the workflow changes.
   dropped and unverified or invalid entries (`loading`, `reading`, `name`, ...)
   removed. One `[learn] migrated learned state to schema vX (kept N verified
   rules, cleared stale recipes/failures)` line reports it.
-- Learned rules and recipes are deleted by the CLI flag `--reset-learning` and by
-  the "Reset…" button next to export/import in the main view. The GUI asks first
-  and keeps the repository cache; a failed removal is reported instead of being
-  shown as "nothing to delete".
 
 ---
 
@@ -623,29 +648,25 @@ Strictly out of scope — never add support or special cases for:
 
 Do not add repository-specific or product-specific hacks to make such projects
 build. Generalize all changes to build systems, file structures and error
-classes instead.
+classes instead; section 4, rule 2 is authoritative.
 
-Concretely, the code must never branch on a repository URL or project name, and
-must not contain fixed lists of one project's files. Detect patterns (script
-names containing `build`/`compile`, error classes, file types) instead. Repo build
-scripts are selected by target distribution family (`arch`, `debian`, `fedora`,
-`suse`); scripts naming another distribution or a foreign OS are ignored. Tests,
-scripts and documentation must not use real application names as fixtures or
-examples. The dependency table in `assets/default_mappings.json`, the stub table in
-`assets/stub_libraries.json`, the Python table in
+Repo build scripts are selected by target distribution family (`arch`, `debian`,
+`fedora`, `suse`); scripts naming another distribution or a foreign OS are
+ignored. The dependency table in `assets/default_mappings.json`, the stub table
+in `assets/stub_libraries.json`, the Python table in
 `assets/python_packages.json` and `distro_package_name` are generic library
 metadata (CMake module names, pkg-config identifiers and removed libraries
-mapped to distro packages or build-only stubs) and are explicitly allowed;
-they apply to every project and never special-case one.
+mapped to distro packages or build-only stubs) and are explicitly allowed; they
+apply to every project and never special-case one.
 
 Positioning is deliberately narrow: never claim that `git2pkg` builds "any" or
-"all" projects. Keep the support matrix in the five READMEs accurate and speak
-of "supported projects", not universal support. Do not add feature promises to
+"all" projects. Keep the support matrix in the user documentation accurate and
+speak of "supported projects", not universal support. Do not add feature promises to
 release notes or the repository description. A public repository does not imply
 Linux support: projects that officially target only Windows/macOS, or whose
 Linux build is explicitly a community or unsupported port, are outside the
-support matrix. Never add URL-based warnings, blocklists or project-name lists
-for them.
+support matrix. URL-based warnings, blocklists and project-name lists are
+prohibited by rule 2.
 
 ---
 
@@ -654,7 +675,7 @@ for them.
 ### Entry points
 
 - `src/main.rs` — application entry point, GUI/CLI dispatch
-- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`, `--reset-learning`); Ctrl-C
+- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`); Ctrl-C
   cancels the build through the normal cancel flag and removes its container
 
 ### Core logic
@@ -662,10 +683,11 @@ for them.
 - `src/core/mod.rs` — core module exports
 - `src/core/container.rs` — container lifecycle, build loop, retry strategies,
   cleanup, cache handling, progress events
-- `src/core/resolver.rs` — deterministic dependency analysis, package mappings,
+- `src/core/resolver.rs` — dependency analysis, package mappings,
   learned profiles and build recipes
 - `src/core/detector.rs` — build-system detection and project fingerprinting
-- `src/core/python.rs` — Python runtime requirements from `pyproject.toml`, mapped to distro packages
+- `src/core/python.rs` — Python runtime requirements from `pyproject.toml`,
+  mapped to distro packages
 - `src/core/distro.rs` — host/target distribution detection and package-manager
   metadata
 
@@ -685,7 +707,8 @@ for them.
 ### GUI
 
 - `src/gui/mod.rs` — GUI module exports
-- `src/gui/app.rs` — **the main GUI** (there is NO `src/ui.rs`)
+- `src/gui/app.rs` — **the main GUI**; never create `src/ui.rs` as the primary
+  GUI module
 - `src/gui/i18n.rs` — EN/DE/TR/ES/FR string catalog
 - `src/gui/settings.rs` — persisted settings
 - `src/gui/fonts.rs` — embedded Noto Sans / Noto Sans Mono fonts
@@ -698,8 +721,11 @@ for them.
 - `assets/badges/` — badge assets (currently `opencode-deepseek.svg`, built from the
   official OpenCode mark and the DeepSeek wordmark)
 - `assets/default_mappings.json`
-- `assets/python_packages.json` — Python distribution → distro package overrides, optional/heavy names and extras; generic library metadata
-- `assets/healing_rules.json` — declarative healing hypotheses (regex `pattern`, optional `build_systems`, one generic `action`: env append, cmake flag, pre-configure command, job limit); generic, no project names
+- `assets/python_packages.json` — Python distribution → distro package
+  overrides, optional/heavy names and extras; generic library metadata
+- `assets/healing_rules.json` — declarative healing hypotheses (regex
+  `pattern`, optional `build_systems`, one generic `action`: env append, cmake
+  flag, pre-configure command, job limit); generic, no project names
 - `assets/stub_libraries.json` — build-only stub candidates per family
   (`family:linker_name` → archive name); generic library metadata.
 - `assets/NotoSans-Regular.ttf`
@@ -755,8 +781,9 @@ for them.
    `assets/app_icon.png`) unless the user explicitly orders that exact asset
    change. Do not rename or swap assets.
 4. **Multilingual documentation.** Whenever a user-facing feature, scope or
-   support statement changes, update all five READMEs (`EN`, `DE`, `TR`, `ES`,
-   `FR`) consistently.
+   support statement changes, update all five READMEs, all five
+   `docs/how-it-works.*.md` files and all five `SECURITY*.md` files consistently
+   (`EN`, `DE`, `TR`, `ES`, `FR`).
 5. **Mandatory `AGENTS.md` maintenance.** Every AI coding agent working on this
    repository MUST keep `AGENTS.md` (and therefore the `CLAUDE.md` symlink)
    permanently up to date whenever new files or modules are added under `src/`,
@@ -785,24 +812,15 @@ for them.
 
 8. **English-only repository.** Every file is written in English: code comments,
    doc comments, generated shell snippets, scripts, packaging files, CI
-   configuration and release notes. The only exceptions are the five
-   `README*.md` files, the four translated technical guides
-   `docs/how-it-works.{de,tr,es,fr}.md` (the English `docs/how-it-works.md` is
-   the source), the four translated security policies
-   `SECURITY.{de,tr,es,fr}.md` (the English `SECURITY.md` is the source) and
-   `src/gui/i18n.rs`, which *is* the five-language UI catalog.
-   These translations do not imply maintainer support in every language:
-   support is German, Turkish and English, and other languages may be limited
-   to English. Build logs, diagnostics and test function names are English as
-   well. A German string in a log line or a CLI message is a bug.
+   configuration and release notes. The only exceptions are the files covered by
+   rule 4 and `src/gui/i18n.rs`, which *is* the five-language UI catalog. These
+   translations do not imply maintainer support in every language: support is
+   German, Turkish and English, and other languages may be limited to English.
+   Build logs, diagnostics and test function names are English as well. A German
+   string in a log line or a CLI message is a bug.
 
 Additional practical rules:
 
-- The main GUI is `src/gui/app.rs`; never look for or create `src/ui.rs` as the
-  primary GUI module.
-- After each completed code change: run QA, restart the GUI with the current
-  release binary and commit locally. Do not push unless the maintainer asks
-  explicitly.
 - Create physical backups under `/home/hakan/Privat/projects/` when a backup
   folder is requested and work is happening locally on the maintainer's machine;
   never delete old backups.
@@ -834,9 +852,9 @@ Additional practical rules:
   fabricated sample only proves that the parser agrees with its author.
 - Package content verification: a package that contains
   `usr/share/applications/*.desktop` must also contain the executable named by
-  the desktop file's `Exec=` key. A package that fails this check is rejected,
-  its strategy is marked incomplete, and it must never be recorded as a
-  verified recipe.
+  the desktop file's `Exec=` key; start scripts below `/usr/share` count as
+  valid. A package that fails this check is rejected, its strategy is marked
+  incomplete, and it must never be recorded as a verified recipe.
 
 ---
 
@@ -859,12 +877,13 @@ cargo build --release
 
 Then:
 
-- Review `git diff` and confirm no hardcoded project names or repository URLs
-  were introduced in Rust code.
+- Review `git diff` for rule 2 violations (hardcoded project names or repository
+  URLs in Rust code).
 - Restart the GUI with the freshly built `target/release/git2pkg`.
-- Commit locally with a clear message. **Do not push.**
+- Commit locally with a clear message.
 
-**Push gate.** Nothing is pushed - no commit, tag or release - without both:
+**Git authorization and release gate.** Nothing is pushed - no commit, tag or
+release - without both:
 
 1. a thorough test round: the four gates above plus the relevant end-to-end
    build/install/run checks for the changed path (the affected package formats
@@ -891,14 +910,14 @@ Version bumps happen **only when cutting a release**:
 - Add curated release notes under `.github/release-notes/<tag>.md` with
   `Highlights` and `Changes`; the release workflow uses that file and falls
   back to a generated commit list when it is missing.
-- Do not push tags unless the maintainer asks explicitly.
+- Tags follow the authorization gate above; do not push them without an
+  explicit maintainer request.
 
 **Release policy.** Public GitHub Releases are for beta, rc and stable
 milestones only. Alpha tags are internal snapshots: they may be pushed for
 history, but the release workflow skips them, so no public Release is created.
-Never create a tag or Release without an explicit maintainer request; batch
-fixes instead of releasing each one. Deleting a Release entry does not delete
-its Git tag.
+Batch fixes instead of releasing each one. Deleting a Release entry does not
+delete its Git tag.
 
 **Version semantics.** A pre-release chain belongs to the next stable release:
 `0.2.0-alpha.N` → `-beta.N` → `-rc.N` are all candidates for `0.2.0`, so
@@ -913,9 +932,6 @@ VM matrix stands.
 Alpha tags are internal snapshots and get no changelog entry, so both files stay
 short and agree with the release page.
 
-`--reset-learning` deletes `learned_mappings.json` without touching the Git
-repository cache and prints a confirmation.
-
 Documentation-only commits do **not** require a version bump or release tag.
 
 ---
@@ -924,131 +940,23 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 Current release: `v0.2.0-beta.15`.
 
-- **`v0.2.0-alpha.21` → `v0.2.0-alpha.55`**: hardening tests on CachyOS —
-  C++/CMake superbuilds, Meson/C projects and Go projects. Fix real failures
-  generically; never hardcode application or project names into the code.
-- **`v0.2.0-beta.1`**: feature freeze. The fresh VM round is done: Mint 22.3,
-  Ubuntu 26.10, Fedora 45 and openSUSE Tumbleweed, all with Podman (the GUI
-  also built itself with Podman). The portable tarball is now built on Ubuntu
-  24.04, so it runs on glibc 2.39 targets such as Mint 22.3 / Ubuntu 24.04
-  instead of requiring 2.43.
-- **Deferred (feature freeze; do not implement during beta/rc):** support
-  source archives (`.tar.gz`, `.tar.xz`, `.zip`) and local source directories in
-  addition to Git URLs. Read version and metadata from project manifests; do not
-  assume Git tags, submodules or LFS. CLI first, GUI path picker later. No
-  project names or special cases in code.
-- **`v0.2.0-beta.2`:** conservative system-file support - man pages,
-  standardized `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts and
-  valid `*.policy` files from the source tree, with systemd units skipped when
-  their `Exec` path is missing. Helper programs and maintainer triggers remain
-  out of scope.
-- **`v0.2.0-beta.3`:** package metadata only. Arch writes `optdepend` (the
-  field was silently ignored before), Debian drops the duplicate `Depends`
-  entry, ships `copyright`, `changelog.Debian.gz` and `Installed-Size`, finds
-  optional dependencies through `apt-file`, ignores 32-bit hits and recommends
-  only versioned sonames the binary does not already link. The desktop check
-  accepts start scripts below `/usr/share`; the native changelogs list
-  published milestones only.
-- **`v0.2.0-beta.4`:** dependency and target hardening. An unknown `--target`
-  is rejected instead of building for the host, an unsupported host distribution
-  aborts with a diagnosis, and openSUSE Tumbleweed uses its own image. CMake
-  configs must match the linkage of the build, a bundled superbuild provides its
-  prefix and `PATH`, and a failed build overrides a probe that wrongly found a
-  dependency. Package verification fails closed, a damaged `learned_mappings.json`
-  is preserved, and CLI build logs are English.
-- **`v0.2.0-beta.5`:** build log names carry the repository and keep the attempt
-  number: `git2pkg-build-<repo>-<n>.log` for the manual save, the automatic save
-  before a strategy retry and the CLI run log. The collision suffix stays, so no
-  log is ever overwritten. The slug is derived from the Git URL and reduced to
-  `[a-zA-Z0-9._-]`, with `repo` as fallback.
-- **`v0.2.0-beta.6`:** package content hardening. Versions are read from prefixed
-  tags (`jq-1.8.2`) and placeholders such as `%{myver}` no longer hide them; the
-  Debian `Depends` field keeps one entry per package with the highest version
-  floor; runtime packages drop libtool archives and unused linker symlinks; and
-  programs and libraries are stripped for every format, so the Arch and Debian
-  packages are no longer three times the size of the RPM.
-- **`v0.2.0-beta.7`:** verified dependencies survive a manual strategy retry. The
-  run reports its packages with a target key, the GUI keeps them with the
-  selection (repository URL, target family, release) and hands them back as a
-  pre-install list for the next attempt; a change of URL or target drops them.
-- **`v0.2.0-beta.8`:** self-healing from data. Declarative rules
-  (`assets/healing_rules.json` plus verified ones in `learned_mappings.json`)
-  replace hardcoded repairs: unknown compiler, linker, configure and CMake errors
-  are tried as hypotheses in the container, and a successful one is abstracted
-  (no paths, numbers or symbols) and stored for other projects. A retry never
-  repeats a failed strategy, strategies without their precondition are skipped,
-  the pre-install step refreshes a stale package database, only the owner of an
-  artifact is learned, and changed flags rebuild the old objects.
-- **`v0.2.0-beta.9`:** learned rules can be shared. `--export-learning` writes the
-  package table, verified healing rules and structure blocks under a schema and
-  version, without repository hashes, URLs or paths; `--import-learning` and the
-  info dialog merge such a file, validate every entry and reject shell syntax,
-  URLs and unknown commands. The import reports imported, already present and
-  rejected.
-- **`v0.2.0-beta.10`:** package version and cache hygiene. `--release` (CLI) and
-  the checkbox "Package version without Git hash" (GUI, on by default)
-  drop the `.r<count>.g<hash>` snapshot suffix and a trailing
-  `devel`/`dev`/`snapshot` marker, so an untagged checkout produces `2.1.5`
-  instead of `2.1.5devel.gccf6f06`. Declarative healing filters on
-  `BuildSystem::key()`
-  instead of the display label, so the hypotheses really run. Stale build
-  workspaces (24 h, process gone) and clones unused for 14 days are cleaned at
-  every start and after each build, the clone cache is capped at 2 GB / 20
-  entries, and the GUI asks after a successful build whether to keep or delete
-  the clone (the error dialog can delete it too). The info dialog stays pure
-  information; learned-rule reset moved to the main view.
-- **`v0.2.0-beta.11`:** multi-track projects and a Python build that ships its
-  web UI. `RepoProfile` scans the clone for the primary build system and the
-  side tracks next to it (web frontend with npm/pnpm/yarn, documentation
-  generator, systemd units, shell completions) and logs
-  `[profile] primary=python, side_tracks=[web-frontend:pnpm]`. Recipes are also
-  stored under `tracks:<primary+side tracks>:<family>` with the plain primary as
-  fallback, so experience from one project helps another with the same track
-  composition. The Python build installs the wheel it built instead of
-  rebuilding the source, drops a top-level `conftest.py` from the staging tree,
-  builds a frontend with the detected package manager (nodejs/npm are installed
-  for that even with a prebuilt builder image) and copies its `dist`/`build`
-  output into `<package>/static/frontend/` or
-  `usr/share/<package>/frontend/`.
-- **`v0.2.0-beta.12`:** install and recipe safety. The GUI "Install now" action
-  refreshes the package index before the install (`pacman -Sy`, `apt-get
-  update`, `dnf --refresh`, `zypper refresh`), logs a failed refresh but keeps
-  going, and turns a remaining mirror/404 failure into a readable hint in all
-  five languages. Build recipes carry `recipe_schema_version`
-  (`RECIPE_SCHEMA_VERSION`): a recipe from an older or missing version is
-  ignored, logged as `[learn] refreshing outdated recipe for '<key>'` and
-  rewritten by the next successful build, so an update never needs a manual
-  reset. Python dependencies drop a doubled distribution prefix, are checked
-  against the configured repositories before the metadata is written, and a
-  Django-style app gets the built frontend in its own `static/frontend/`.
-- **`v0.2.0-beta.13`:** lean frontend packages. The web build prefers a
-  `build:prod`/`build:production` script or an Angular production configuration,
-  and `*.js.map`/`*.css.map` files are dropped after staging, so a dev build or
-  debug maps no longer balloon a package. Frontend assets go to one primary
-  web-app package (project package, routing/view modules, name match; test
-  packages skipped) instead of every top-level directory, and recipes from an
-  older engine refresh themselves (`RECIPE_SCHEMA_VERSION` 4).
-- **`v0.2.0-beta.14`:** learning state and build recovery. The learning file
-  carries `schema_version`; on a mismatch the load keeps verified dependency
-  rules and verified healing rules, drops build recipes, failed-strategy
-  markers, the negative cache and unverified/invalid entries, and logs
-  `[learn] migrated learned state ...` - no manual reset after an update. The
-  GUI always starts with the detected host target. A failed Cargo build whose
-  error names `--features ...` is retried once with those flags, stored in the
-  recipe; a normal `cargo build --release` stays unchanged. Frontend output
-  written straight into a backend `static/` directory is found by a repo-wide
-  before/after comparison, pnpm/yarn receive build flags without a duplicated
-  `--`, and the zypper parser ignores status/header lines in both paths.
-- **`v0.2.0-beta.15`:** build and CMake hardening. Static switches stay active
-  while a bundled deps prefix is used and are restored after a
-  `GetPrerequisites`/`ldd` error. Complete logs live in a temporary run file,
-  compiled objects are reused, learned packages are filtered by track
-  composition, PolicyKit actions are staged generically, speculative
-  `<Pkg>_DIR` injection is gone, and a failed project finder falls back to
-  config mode only for its own `find_package` call. Multiarch CMake config paths
-  are found. The cache deletion asks for confirmation.
-- **Deferred UX:** copy the CLI log into the output directory before the
-  workspace is removed. Saved logs already name the repository and the attempt.
+Completed through `beta.15`: see Git history and the published changelogs; the
+durable behavior is documented in section 1.
+
+Current focus: build/CMake hardening and cross-distribution release testing.
+
+**Release criterion:** the VM matrix (Mint 22.3, Ubuntu 26.10, Fedora 45,
+openSUSE Tumbleweed; all with Podman) must stand.
+
+**Deferred (see rule 6; do not implement during beta/rc):** support source
+archives (`.tar.gz`, `.tar.xz`, `.zip`) and local source directories in addition
+to Git URLs. Read version and metadata from project manifests; do not assume Git
+tags, submodules or LFS. CLI first, GUI path picker later. No project names or
+special cases in code.
+
+**Deferred UX:** copy the CLI log into the output directory before the workspace
+is removed. Saved logs already name the repository and the attempt.
+
 - **`v0.2.0-rc.1` → `v0.2.0`**: release candidate, then the first stable
   release. `0.2.0` means "the first release that is usable"; the whole
   `alpha.N` → `beta.N` → `rc.N` chain belongs to it.

@@ -19,8 +19,6 @@ pub struct GuiSettings {
     pub theme: Option<ThemeMode>,
     /// Last used folder for build logs (manual or automatic).
     pub last_log_dir: Option<PathBuf>,
-    /// Optional target release as a container image (e.g. `ubuntu:24.04`).
-    pub target_image: Option<String>,
     /// Package version without the Git snapshot suffix.
     pub clean_version: Option<bool>,
 }
@@ -105,11 +103,26 @@ mod tests {
             output_dir: Some(PathBuf::from("/tmp/example-output")),
             theme: Some(ThemeMode::Dark),
             last_log_dir: Some(PathBuf::from("/tmp/example-logs")),
-            target_image: Some("ubuntu:24.04".to_string()),
             clean_version: Some(true),
         };
         assert!(settings.save_to(&path));
         assert_eq!(GuiSettings::load_from(&path), settings);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_old_target_release_setting_is_ignored_and_not_rewritten() {
+        let path = test_path("old-target");
+        fs::write(
+            &path,
+            r#"{"version":1,"target_image":"ubuntu:24.04","clean_version":true}"#,
+        )
+        .unwrap();
+        let settings = GuiSettings::load_from(&path);
+        assert_eq!(settings.clean_version, Some(true));
+        assert!(settings.save_to(&path));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("target_image"), "{text}");
         let _ = fs::remove_file(path);
     }
 

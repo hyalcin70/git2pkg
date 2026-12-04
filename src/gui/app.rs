@@ -593,9 +593,6 @@ impl Git2PkgApp {
             output_dir: Some(self.output_dir.clone()),
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
-            // The release is session state, not a preference: the next start
-            // detects the host again.
-            target_image: None,
             clean_version: Some(self.clean_version),
         }
         .save();
