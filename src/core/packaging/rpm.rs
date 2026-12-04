@@ -5,6 +5,7 @@ use super::{line_echo, metadata_line, PackageContext};
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     // RPM also sorts `~` before the final release (rpm >= 4.10).
     let package_version = super::tilde_version(ctx.version);
+    let target = ctx.target;
     let mut lines = vec![line_echo("[pkg] building RPM package")];
     // If the project ships its own `.spec`, `rpmbuild` takes over with this
     // recipe: file lists, dependencies (AutoReqProv) and docs then come from
@@ -20,7 +21,7 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
   for rpm_file in $(find "$topdir/RPMS" -type f -name '*.rpm' 2>/dev/null | sort); do
     case "$rpm_file" in *-debuginfo-*|*-debugsource-*|*-dbgsym-*) continue;; esac
     if rpm -qlp "$rpm_file" 2>/dev/null | grep -E '^/usr/(bin|sbin|lib|lib64|share)/' >/dev/null; then
-      cp "$rpm_file" /work/dist/
+      cp "$rpm_file" "/work/dist/$(basename "$rpm_file" .rpm)-{target}.rpm"
       echo "[pkg] native package: $(basename "$rpm_file")" >&2
       got=1
     fi
@@ -108,12 +109,16 @@ fi"#.to_string()
         "QA_RPATHS=0x0001 rpmbuild -bb --clean --define \"_topdir /root/rpmbuild\" /root/rpmbuild/SPECS/{}.spec",
         ctx.name
     ));
+    let copy_line = format!(
+        "  cp \"$rpm_file\" \"/work/dist/$(basename \"$rpm_file\" .rpm)-{}.rpm\"",
+        ctx.target
+    );
     lines.push(
         [
             "got=0",
             "for rpm_file in $(find /root/rpmbuild/RPMS /usr/src/packages/RPMS -type f -name \"*.rpm\" 2>/dev/null | sort); do",
             "  case \"$rpm_file\" in *-debuginfo-*|*-debugsource-*|*-dbgsym-*) continue;; esac",
-            "  cp \"$rpm_file\" /work/dist/",
+            &copy_line,
             "  got=1",
             "done",
             "if [ \"$got\" = 0 ]; then",
@@ -151,6 +156,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
         };
         let script = script(&ctx).join("\n");
         assert!(script.contains("[pkg] in-tree RPM spec detected"));
@@ -174,6 +180,7 @@ mod tests {
                 asset_step: "true",
                 runtime_deps: &[],
                 optional_deps: &[],
+                target: "test-target",
                 description: "Test package",
                 license: "MIT",
                 url: "https://example.invalid",
@@ -217,6 +224,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -241,6 +249,7 @@ mod tests {
                 asset_step: "true",
                 runtime_deps: &[],
                 optional_deps: &[],
+                target: "test-target",
                 description: "Test package",
                 license: "MIT",
                 url: "https://example.invalid",
@@ -251,7 +260,10 @@ mod tests {
             assert!(script.contains("--define \"_topdir /root/rpmbuild\""));
             assert!(script.contains("for rpm_file in $(find /root/rpmbuild/RPMS"));
             assert!(script.contains("*-debuginfo-*"));
-            assert!(script.contains("cp \"$rpm_file\" /work/dist/"));
+            assert!(script.contains(
+                "cp \"$rpm_file\" \"/work/dist/$(basename \"$rpm_file\" .rpm)-test-target.rpm\""
+            ));
+            assert!(script.contains("-test-target.rpm"), "{script}");
             assert!(!script.contains("cp \"$HOME\"/rpmbuild/RPMS/*/*.rpm"));
         }
     }

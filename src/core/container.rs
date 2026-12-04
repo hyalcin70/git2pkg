@@ -9172,6 +9172,7 @@ fn build_script_full(
         asset_staging_step(&identity.name, &identity.version),
         system_files_step(&target.family)
     );
+    let target_slug = crate::core::packaging::target_slug(&target.base_image);
     let pkg_ctx = crate::core::packaging::PackageContext {
         name: &identity.name,
         version: &identity.version,
@@ -9179,6 +9180,7 @@ fn build_script_full(
         license: &identity.license,
         url: &identity.url,
         family: &target.family,
+        target: &target_slug,
         strategy,
         has_pkgbuild,
         arch: crate::core::packaging::PackageArch::detect(),
@@ -13447,7 +13449,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             BuildStrategy::Default,
             false,
         );
-        assert!(deb.contains("repo_1.0.0.13_amd64.deb"));
+        assert!(deb.contains("repo_1.0.0.13_amd64-"));
+        assert!(deb.contains(".deb"));
         assert!(deb.contains("rm -f /work/dist/*-dbgsym*.deb"));
 
         let rpm_config = config(DistroFamily::Fedora, TargetFormat::NativePackage);
@@ -14295,7 +14298,8 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(deb.contains("Arch PKGBUILD ignored for this target format"));
         assert!(deb.contains("cmake --install build"));
         assert!(deb.contains("if [ -f build/cmake_install.cmake ]; then DESTDIR="));
-        assert!(deb.contains("dpkg-deb --build /work/deb /work/dist/repo_0.1.0_amd64.deb"));
+        assert!(deb.contains("dpkg-deb --build /work/deb /work/dist/repo_0.1.0_amd64-"));
+        assert!(deb.contains(".deb"));
         assert!(!deb.contains("makepkg"));
 
         let rpm_cfg = config(DistroFamily::Fedora, TargetFormat::NativePackage);
@@ -14330,7 +14334,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             true,
         );
         assert!(with_repo.contains("cd /work/src && makepkg -s --noconfirm"));
-        assert!(with_repo.contains("cp /work/src/*.pkg.tar.zst /work/dist/"));
+        assert!(with_repo.contains("for pkgfile in /work/src/*.pkg.tar.zst"));
+        assert!(with_repo.contains(".pkg.tar.zst\""));
         assert!(!with_repo.contains("cat > /work/pkg/PKGBUILD"));
 
         let generated = build_script_with(
@@ -14371,7 +14376,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             &[],
         );
         assert!(script.contains("dpkg-deb"));
-        assert!(script.contains("example-app_0.1.0_amd64.deb"));
+        assert!(script.contains("example-app_0.1.0_amd64-"));
+        assert!(script.contains(".deb"));
     }
 
     #[test]

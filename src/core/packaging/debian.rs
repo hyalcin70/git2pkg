@@ -63,6 +63,7 @@ add_dep() {
 
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     let package_version = super::tilde_version(ctx.version);
+    let target = ctx.target;
     let mut lines = vec![line_echo("[pkg] building Debian package")];
     // If the project ships its own Debian packaging, `dpkg-buildpackage`
     // takes over with *its* recipe: file layout, dependencies and documentation
@@ -77,7 +78,7 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     for candidate in /work/*.deb; do
       case "$candidate" in *-dbgsym_*|*-dbg_*|*.ddeb) continue;; esac
       if dpkg-deb -c "$candidate" 2>/dev/null | grep -E 'usr/(bin|sbin|lib|lib64|share)/' >/dev/null; then
-        cp "$candidate" /work/dist/
+        cp "$candidate" "/work/dist/$(basename "$candidate" .deb)-{target}.deb"
         echo "[pkg] native package: $(basename "$candidate")" >&2
         got=1
       fi
@@ -259,10 +260,11 @@ fi"#.to_string(),
         r#"if [ -d /work/deb/etc ]; then (cd /work/deb && find etc -type f | sed 's|^|/|') > /work/deb/DEBIAN/conffiles; fi"#.to_string(),
     );
     lines.push(format!(
-        "fakeroot dpkg-deb --build /work/deb /work/dist/{}_{}_{}.deb",
+        "fakeroot dpkg-deb --build /work/deb /work/dist/{}_{}_{}-{}.deb",
         ctx.name,
         package_version,
-        ctx.arch.deb()
+        ctx.arch.deb(),
+        ctx.target
     ));
     lines.push("rm -f /work/dist/*-dbgsym*.deb".to_string());
     lines
@@ -314,13 +316,14 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
         };
         let script = script(&ctx).join("\n");
         assert!(
-            script.contains("example-app_0.2.0~alpha.39_amd64.deb"),
+            script.contains("example-app_0.2.0~alpha.39_amd64-test-target.deb"),
             "{script}"
         );
-        assert!(!script.contains("example-app_0.2.0.alpha.39_amd64.deb"));
+        assert!(!script.contains("example-app_0.2.0.alpha.39_amd64-test-target.deb"));
         assert!(script.contains("Version: 0.2.0~alpha.39"));
         assert!(script.contains("DEBIAN/conffiles"), "{script}");
     }
@@ -342,12 +345,15 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
         };
         let script = script(&ctx).join("\n");
         assert!(script.contains("[ -f /work/src/debian/control ]"));
         assert!(script.contains("dpkg-buildpackage -b -us -uc -tc"));
         assert!(script.contains("in-tree packaging failed - using the generated build"));
-        assert!(script.contains("cp \"$candidate\" /work/dist/"));
+        assert!(script.contains(
+            "cp \"$candidate\" \"/work/dist/$(basename \"$candidate\" .deb)-test-target.deb\""
+        ));
         assert!(script.contains("*-dbgsym_*|*-dbg_*|*.ddeb"));
     }
 
@@ -366,6 +372,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -399,6 +406,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -508,6 +516,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &["example-runtime".to_string()],
             optional_deps: &[],
+            target: "test-target",
             description: "Example application",
             license: "MIT",
             url: "https://example.invalid/app",
@@ -537,6 +546,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Example application",
             license: "MIT OR Apache-2.0",
             url: "https://example.invalid/app",
