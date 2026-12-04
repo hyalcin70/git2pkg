@@ -10819,6 +10819,27 @@ mod tests {
     }
 
     #[test]
+    fn cargo_toolchain_is_installed_up_front() {
+        for family in [
+            DistroFamily::Arch,
+            DistroFamily::Debian,
+            DistroFamily::Fedora,
+            DistroFamily::Suse,
+        ] {
+            let setup = base_dependencies(&family, &BuildSystem::Cargo);
+            assert!(
+                setup.contains("cargo") || setup.contains("rust"),
+                "{family:?}: {setup}"
+            );
+        }
+        let debian = base_dependencies(&DistroFamily::Debian, &BuildSystem::Cargo);
+        assert!(
+            debian.contains("cargo") && debian.contains("rustc"),
+            "{debian}"
+        );
+    }
+
+    #[test]
     fn node_is_installed_even_with_a_prebuilt_builder_image() {
         for prebuilt in [false, true] {
             let lines = toolchain_setup_lines(&DistroFamily::Arch, &BuildSystem::Python, prebuilt);

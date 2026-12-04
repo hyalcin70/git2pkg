@@ -544,6 +544,9 @@ fn is_toolchain_too_old(output: &str) -> bool {
     if lower.contains("lock file version") && lower.contains("next-lockfile-bump") {
         return true;
     }
+    if lower.contains("edition2024") && lower.contains("not stabilized in this version of cargo") {
+        return true;
+    }
     lower.contains("is not supported by the following packages")
         || lower.contains("requires rustc ")
         || lower.contains("minimum supported rust version")
@@ -3028,6 +3031,15 @@ pub fn detect_outdated_rustc(output: &str) -> bool {
     // A too-old Cargo does not understand modern lockfiles (version 4 needs
     // Cargo >= 1.78). That is the same case as a too-old rustc.
     if lower.contains("lock file version") && lower.contains("next-lockfile-bump") {
+        return true;
+    }
+    // Cargo itself can be too old for the manifest. Ubuntu 24.04 ships Cargo
+    // 1.75, which cannot read edition2024 at all. This is not a rustc line,
+    // so it needs its own check.
+    if lower.contains("edition2024")
+        && (lower.contains("not stabilized in this version of cargo")
+            || lower.contains("feature `edition2024` is required"))
+    {
         return true;
     }
     if !lower.contains("rustc") {
@@ -5517,6 +5529,20 @@ but this file does not exist"
 
         let cannot_build = "error: some_crate cannot be built because it requires rustc 1.89.0";
         assert!(detect_outdated_rustc(cannot_build));
+
+        let edition = concat!(
+            "error: failed to parse manifest at `/work/src/Cargo.toml`\n",
+            "Caused by:\n",
+            "  feature `edition2024` is required\n",
+            "  The package requires the Cargo feature called `edition2024`, but that\n",
+            "  feature is not stabilized in this version of Cargo (1.75.0).\n"
+        );
+        assert!(detect_outdated_rustc(edition));
+        assert!(is_toolchain_too_old(edition));
+        assert_eq!(classify_failure(edition), FailureKind::Toolchain);
+        assert!(detect_build_fixes(edition)
+            .iter()
+            .any(|fix| fix.key == "rustup_toolchain"));
 
         assert!(!detect_outdated_rustc(
             "error: could not compile some_crate"
