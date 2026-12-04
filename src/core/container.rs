@@ -7058,7 +7058,7 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
             // findutils is missing in the minimal image and in the optional
             // builder images; nearly every healing step searches files with
             // `find` and silently found nothing without it.
-            "zypper --non-interactive install git pkgconf-pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils"
+            "zypper --non-interactive refresh >/dev/null 2>&1 || true; zypper --non-interactive install git pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils"
         }
         DistroFamily::Unknown => "true",
     };
@@ -10839,6 +10839,14 @@ mod tests {
             debian.contains("cargo") && debian.contains("rustc"),
             "{debian}"
         );
+        let suse = base_dependencies(&DistroFamily::Suse, &BuildSystem::Cargo);
+        assert!(
+            suse.contains("zypper --non-interactive refresh")
+                && suse.contains("zypper --non-interactive install")
+                && suse.split_whitespace().any(|part| part == "pkg-config"),
+            "{suse}"
+        );
+        assert!(!suse.contains("pkgconf-pkg-config"), "{suse}");
     }
 
     #[test]
