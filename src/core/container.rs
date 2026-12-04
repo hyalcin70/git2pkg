@@ -7078,32 +7078,37 @@ fn frontend_setup_step(family: &DistroFamily, system: &BuildSystem) -> Option<St
 }
 
 fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
-    let base = match family {
-        DistroFamily::Arch => {
-            "pacman -Syu --noconfirm --needed -- base-devel git pkgconf python python-pip cmake meson ninja"
-        }
-        DistroFamily::Debian => {
-            "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev apt-file; apt-file update >/dev/null 2>&1 || echo '[pkg] apt-file database unavailable - continuing without it' >&2"
-        }
-        DistroFamily::Fedora => {
+    let (base, suffix) = match family {
+        DistroFamily::Arch => (
+            "pacman -Syu --noconfirm --needed -- base-devel git pkgconf python python-pip cmake meson ninja",
+            "",
+        ),
+        DistroFamily::Debian => (
+            "apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential git pkg-config python3-pip cmake meson ninja-build debhelper devscripts fakeroot dpkg-dev apt-file",
+            "; apt-file update >/dev/null 2>&1 || echo '[pkg] apt-file database unavailable - continuing without it' >&2",
+        ),
+        DistroFamily::Fedora => (
             // `@development-tools` in newer Fedora versions no longer includes a C++
             // compiler; CMake projects absolutely need it.
-            "dnf install -y @development-tools gcc gcc-c++ make git pkgconf-pkg-config python3-pip cmake meson ninja-build rpm-build rpmdevtools dnf-plugins-core findutils"
-        }
-        DistroFamily::Suse => {
+            "dnf install -y @development-tools gcc gcc-c++ make git pkgconf-pkg-config python3-pip cmake meson ninja-build rpm-build rpmdevtools dnf-plugins-core findutils",
+            "",
+        ),
+        DistroFamily::Suse => (
             // findutils is missing in the minimal image and in the optional
             // builder images; nearly every healing step searches files with
             // `find` and silently found nothing without it.
-            "zypper --non-interactive refresh >/dev/null 2>&1 || true; zypper --non-interactive install git pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils"
-        }
-        DistroFamily::Unknown => "true",
+            "zypper --non-interactive refresh >/dev/null 2>&1 || true; zypper --non-interactive install git pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils",
+            "",
+        ),
+        DistroFamily::Unknown => ("true", ""),
     };
     let tools = toolchain_packages(family, system).join(" ");
-    if tools.is_empty() {
+    let command = if tools.is_empty() {
         base.to_string()
     } else {
         format!("{base} {tools}")
-    }
+    };
+    format!("{command}{suffix}")
 }
 
 /// Installs a current stable toolchain via rustup when the system `rustc` is
@@ -10874,6 +10879,12 @@ mod tests {
         assert!(
             debian.contains("cargo") && debian.contains("rustc"),
             "{debian}"
+        );
+        let tools = debian.find(" cargo rustc").expect("cargo/rustc in install");
+        let apt_file = debian.find("apt-file update").expect("apt-file update");
+        assert!(
+            tools < apt_file,
+            "tools must precede apt-file update: {debian}"
         );
         let suse = base_dependencies(&DistroFamily::Suse, &BuildSystem::Cargo);
         assert!(

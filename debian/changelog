@@ -1,3 +1,13 @@
+git2pkg (0.2.0~beta.17) unstable; urgency=medium
+
+  * Fix the Debian base dependency command: cargo/rustc were appended after
+    the apt-file fallback and became echo arguments, so Cargo projects could
+    start without a toolchain and the preflight reported rustc MISSING.
+  * Install cargo/rustc before the apt-file fallback so Debian and Ubuntu
+    builds and preflight use the toolchain immediately.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Fri, 04 Dec 2026 17:00:00 +0100
+
 git2pkg (0.2.0~beta.16) unstable; urgency=medium
 
   * Add a build-option popup for Cargo, CMake and Meson options, with a
