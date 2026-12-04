@@ -52,7 +52,7 @@ impl BuildSystem {
         match self {
             BuildSystem::Cargo => "cargo build --release",
             BuildSystem::CMake => "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build",
-            BuildSystem::Meson => "meson setup build --prefix=/usr && ninja -C build",
+            BuildSystem::Meson => "meson setup build --prefix=/usr --wrap-mode=nodownload && ninja -C build",
             BuildSystem::Qmake => "qmake6 . 2>/dev/null || qmake .; make",
             BuildSystem::Go => "go build -o app .",
             BuildSystem::Python => "python3 -m pip wheel --no-deps -w dist .",

@@ -292,6 +292,11 @@ the repository structure or the workflow changes.
   project's effective deps flags (`project_cmake_flags` plus `cmake_compat`,
   `cstdint_fix`, `skip_deps`). `RECIPE_SCHEMA_VERSION` is not part of it, so an
   engine update never discards built superbuild dependencies.
+- Meson is configured with `--wrap-mode=nodownload`: optional fallback
+  subprojects are not downloaded during a build, while subprojects shipped in
+  the repository still work. If the source contains `.scd` files or `scdoc` in
+  a `meson.build`, `scdoc` is pre-installed so the project's man pages are
+  actually generated.
 - A linker error where a static archive references another archive
   (`undefined reference` together with `.a(`) is retried once with
   `-Wl,--start-group` in `CMAKE_EXE_LINKER_FLAGS` and `-Wl,--end-group` in

@@ -2989,6 +2989,59 @@ fn standard_cmake_finder_exists(
         .is_some()
 }
 
+/// Does the Meson project generate man pages with scdoc? Such a project
+/// silently ships no man pages when the tool is missing.
+fn project_uses_scdoc(src: &Path) -> bool {
+    fn walk(dir: &Path, depth: usize) -> bool {
+        if depth > 5 {
+            return false;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if matches!(
+                    name.as_str(),
+                    ".git"
+                        | "build"
+                        | "target"
+                        | "dist"
+                        | "node_modules"
+                        | "subprojects"
+                        | "vendor"
+                        | "third_party"
+                        | "deps"
+                        | "test"
+                        | "tests"
+                ) {
+                    continue;
+                }
+                if walk(&entry.path(), depth + 1) {
+                    return true;
+                }
+            } else if kind.is_file() {
+                if name.ends_with(".scd") {
+                    return true;
+                }
+                if name == "meson.build" {
+                    if let Ok(text) = fs::read_to_string(entry.path()) {
+                        if text.to_ascii_lowercase().contains("scdoc") {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+    walk(src, 0)
+}
+
 /// A linker error where a static archive references symbols of another
 /// archive. GNU ld processes archives once, so the order decides whether the
 /// second archive is rescanned. A linker group makes the order irrelevant.
@@ -4616,6 +4669,17 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         let _ = tx.send(BuildEvent::Log(
             "[pkg] packages from the previous attempt belong to another target - resolving again"
                 .to_string(),
+        ));
+    }
+    // A Meson project with scdoc sources silently drops its man pages when the
+    // generator is missing. Install it up front, like the other build tools.
+    if system == BuildSystem::Meson
+        && project_uses_scdoc(&src)
+        && !extra_packages.iter().any(|package| package == "scdoc")
+    {
+        extra_packages.push("scdoc".to_string());
+        let _ = tx.send(BuildEvent::Log(
+            "[pre] scdoc needed for the project's man pages - installing it".to_string(),
         ));
     }
     // Two runs with the same structure taught these packages; pre-install them
@@ -7610,7 +7674,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
                 .to_string()
         }
         BuildSystem::Meson => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" --wrap-mode=nodownload && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
@@ -12898,6 +12962,28 @@ chmod +x "$G2P_BIN/pnpm""#,
             packages: vec!["example".to_string()],
         })
         .is_none());
+    }
+
+    #[test]
+    fn meson_projects_do_not_download_fallbacks_and_scdoc_is_detected() {
+        let step = binary_build_step(&BuildSystem::Meson);
+        assert!(step.contains("--wrap-mode=nodownload"), "{step}");
+        let root = std::env::temp_dir().join(format!(
+            "g2p-scdoc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("man")).unwrap();
+        assert!(!project_uses_scdoc(&root));
+        fs::write(root.join("man/example.5.scd"), "").unwrap();
+        assert!(project_uses_scdoc(&root));
+        fs::remove_dir_all(root.join("man")).unwrap();
+        fs::write(root.join("meson.build"), "scdoc = find_program('scdoc')\n").unwrap();
+        assert!(project_uses_scdoc(&root));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
