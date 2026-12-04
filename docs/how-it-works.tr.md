@@ -57,6 +57,44 @@ günlüğe yazar:
 Aynı bileşime sahip yeni bir proje deneyimi doğrudan devralır; farklı yan izleri
 olan proje ana ize geri düşer.
 
+## Derleme seçenekleri ve ön denetim
+
+URL gönderildikten sonra arayüz proje bildirimlerini okur ve derleme başlamadan
+önce bir derleme seçenekleri penceresi açar:
+
+- `Cargo.toml` içindeki `[features]` bölümünden **Cargo özellikleri**.
+- `CMakeLists.txt` içindeki `option(...)` girdilerinden **CMake seçenekleri**.
+- `meson.options` veya `meson_options.txt` dosyasından **Meson seçenekleri**
+  (mantıksal, açılır liste ve metin seçenekleri).
+
+Projenin varsayılanları seçili kalır. Yalnızca varsayılandan farklı değerler
+aktarılır: Cargo `--features` alır (bir varsayılan özelliğin işareti
+kaldırıldıysa ayrıca `--no-default-features`), CMake ve Meson `-DKEY=VALUE`
+alır. Yalnızca Cargo kullanan projelerde sadece özellik onay kutuları görünür.
+`src-ui/package.json` veya `frontend/package.json` içeren Python projelerinde
+doğrudan bir "Python ön yüzünü atla" anahtarı bulunur. Elle CMake/Meson girişi
+bir bağlantının arkasında gizlidir ve yalnızca proje `-D` tanımlarını
+kullanabiliyorsa gösterilir.
+
+Pencere önbellekteki klondan açılır. **Yenile** klonu yalnızca istendiğinde
+günceller, bildirimleri yeniden okur ve hâlâ var olan seçeneklerdeki seçimleri
+korur. Hedef imaj asla değiştirilmez ve ek bir depo karıştırılmaz.
+
+**Ön denetim** (`--preflight` veya arayüzdeki "Gereksinimleri denetle") CMake,
+Meson, Cargo, `pyproject.toml` ve bir ön yüz `package.json` dosyasındaki
+bildirilen asgari sürümleri okur, ardından hedef konteyneri yoklar. Her
+gereksinimi kaynak dosyasıyla birlikte bildirir ve şu kodla çıkar:
+
+```text
+0  bildirilen tüm gereksinimler karşılandı
+3  bildirilen bir gereksinim karşılanmadı
+2  ön denetimin kendisi başarısız oldu
+```
+
+Rapor bilgilendiricidir. Çok eski bir Rust araç zinciri derleme sırasında
+Rustup ile yine de onarılabilir; ön denetim onarım sonrası durumu değil, hedef
+imajın temel araç zincirini bildirir.
+
 ## Bağımlılık çözümü
 
 Eksik başlıklar, pkg-config modülleri, CMake modülleri, araçlar ve bağlayıcı
@@ -96,6 +134,12 @@ genel hipotezleri dener – yalnızca konteynerde, asla tahminle:
 - **Cargo özellikleri**: Hata iletisi `cargo build --features sqlite` (veya
   `--all-features`) diyorsa derleme tam bu bayraklarla bir kez yinelenir ve
   tarife kaydedilir. Normal `cargo build --release` değişmez.
+- **Eski Cargo**: `edition2024` için çok eski olan dağıtım Cargo'su bir araç
+  zinciri sorunu sayılır ve Rustup üzerinden güncel kararlı Rust ile yeniden
+  denenir. Cargo projeleri `cargo`/`rustc` paketlerini başlangıçta kurar.
+- **Eski SUSE meta verileri**: temel hazırlık adımı zypper meta verilerini
+  yeniler ve Leap 15.6 ile daha yeni sürümlerin sunduğu `pkg-config` yeteneğini
+  ister.
 
 Hatayı aşan bir hipotez soyutlanır – yollar, sayılar ve tırnak içindeki adlar
 yer tutucuya dönüşür – ve doğrulanmış kural olarak saklanır. Aynı hata sınıfına
@@ -125,6 +169,12 @@ sıfırlama gerekmez.
 - **Fedora/RHEL ve openSUSE**: `.rpm` `rpmbuild` ile; projenin kendi `*.spec`
   dosyası tercih edilir.
 - **Tek dosya**: derlenen program tek bir dosya olarak.
+
+Paket dosya adları hedef imajı içerir, örneğin
+`name_1.0_amd64-ubuntu-24.04.deb`,
+`name-1.0-1.x86_64-fedora-45.rpm` veya
+`name-1.0-1-x86_64-opensuse-leap-16.1.pkg.tar.zst`; böylece farklı sürümlerin
+çıktıları birbirinin üzerine yazmaz.
 
 Meta veriler (ad, sürüm, açıklama, lisans, URL) projenin bildirimlerinden veya
 Git etiketlerinden gelir. `HEAD` tam olarak bir etikette değilse sürüme anlık
@@ -179,6 +229,8 @@ silineceğini sorar; boyut gösterilir.
   AlmaLinux/Rocky, openSUSE Leap/Tumbleweed ve Arch için hazır ayarlı serbest
   metin), çıktı klasörü, "Git karması olmadan paket sürümü" seçeneği ve dışa
   aktarma, içe aktarma ve sıfırlama içeren "Öğrenilen kurallar" satırı.
+  **Gereksinimleri denetle** ön denetimi çalıştırır. **Derlemeyi başlat**,
+  derleme başlamadan önce derleme seçenekleri penceresini açar.
 - **Derleme görünümü**: renkli satırlarla canlı günlük, adım göstergesi ve
   turlar.
 - **Başarı penceresi**: paketi kur (otomatik dizin yenilemesi ve yansı
@@ -192,7 +244,8 @@ silineceğini sorar; boyut gösterilir.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<aile>:<etiket>] [--ref=<tag|branch|commit>]
-        [--release]
+        [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--without-frontend] [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <dosya.json>

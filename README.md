@@ -78,6 +78,16 @@ simple GUI.
 ## Features
 
 - Paste a Git repository URL, pick a target format, click **Start build**.
+- **Build options before the build:** git2pkg reads Cargo features and
+  CMake/Meson options from the project manifests and shows them in a popup.
+  Defaults stay selected; only values you change are passed to the build. A
+  Refresh action updates the cached clone and keeps choices for options that
+  still exist.
+- **Preflight:** `--preflight` in the CLI or **Check requirements** in the GUI
+  compares declared CMake, Meson, Rust, Python and Node minimums with the
+  target image. Exit code 3 means a declared requirement is not satisfied.
+- **Explicit build options:** `--define=KEY=VALUE` for CMake/Meson,
+  `--feature=NAME` for Cargo and `--without-frontend` for Python projects.
 - **Automatic theme**: follows the desktop light/dark setting at startup (via
   the `dark-light` crate); falls back to light when it cannot be detected. An
   **Auto / Light / Dark** button in the top-right corner overrides it.
@@ -115,7 +125,10 @@ simple GUI.
   distribution matches the target release - the GUI offers the same choice as
   "Target release". The release field is editable: its presets name the official
   image plus the derivatives it serves (Mint, Pop!_OS, CachyOS, Manjaro,
-  AlmaLinux, Rocky, Slowroll), and any valid image tag can be typed.
+  AlmaLinux, Rocky, Slowroll), and any valid image tag can be typed. Package
+  filenames include the target image, for example
+  `name_1.0_amd64-ubuntu-24.04.deb`, so different releases do not overwrite
+  each other.
 - Optional prebuilt builder images (`packaging/builders/build.sh`) carry the
   complete toolchain for each distribution and make repeated builds several
   times faster; without them everything works as before.
@@ -126,9 +139,17 @@ simple GUI.
   refreshes the package index first (`pacman -Sy`, `apt-get update`,
   `dnf --refresh`, `zypper refresh`), so stale mirrors do not break the
   dependency download; a remaining mirror error is reported with a hint.
-- Optional headless mode: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
-  The GUI always builds the repository's default branch; `--ref` is available in the headless CLI only.
-  `--release` drops the Git snapshot suffix from the package version (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the same switch as the checkbox "Package version without Git hash".
+- Optional headless mode: `git2pkg --cli <url> [options]`. The GUI always
+  builds the repository's default branch; `--ref` is available in the headless
+  CLI only. `--release` drops the Git snapshot suffix from the package version
+  (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as
+  `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the
+  same switch as the checkbox "Package version without Git hash".
+- Explicit build options in the CLI: `--define=KEY=VALUE` (repeatable) for
+  CMake/Meson, `--feature=NAME` (repeatable) for Cargo and
+  `--without-frontend` for Python projects. `--preflight` checks the declared
+  minimum versions and exits with 0 (satisfied), 3 (requirement not satisfied)
+  or 2 (preflight failed).
 - Multi-track projects: the scanner logs the primary build system and the side tracks it found
   (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). A web frontend in `src-ui/` or
   `frontend/` is built with npm, pnpm or yarn, and its compiled assets are shipped in the package

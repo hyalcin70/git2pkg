@@ -82,6 +82,17 @@ kullanılabiliyor.
 
 - Git deposu URL'sini yapıştırın, hedef biçimi seçin, **Derlemeyi başlat**a
   tıklayın.
+- **Derlemeden önce derleme seçenekleri:** git2pkg, Cargo özelliklerini ve
+  CMake/Meson seçeneklerini proje bildirimlerinden okur ve bir derleme
+  seçenekleri penceresinde gösterir. Varsayılanlar seçili kalır; derlemeye
+  yalnızca değiştirdiğiniz değerler aktarılır. **Yenile** işlemi önbellekteki
+  klonu günceller ve hâlâ var olan seçeneklerdeki seçimleri korur.
+- **Ön denetim:** CLI'deki `--preflight` veya arayüzdeki **Gereksinimleri
+  denetle** seçeneği, bildirilen CMake, Meson, Rust, Python ve Node asgari
+  sürümlerini hedef imajla karşılaştırır. Çıkış kodu 3, bildirilen bir
+  gereksinimin karşılanmadığı anlamına gelir.
+- **Açık derleme seçenekleri:** CMake/Meson için `--define=KEY=VALUE`, Cargo
+  için `--feature=NAME` ve Python projeleri için `--without-frontend`.
 - **Otomatik tema**: masaüstünün açık/koyu ayarını başlangıçta algılar
   (`dark-light` crate); algılanamazsa açık tema kullanılır. Sağ üstteki
   **Otomatik / Açık / Koyu** düğmesiyle elle değiştirilebilir.
@@ -120,7 +131,9 @@ kullanılabiliyor.
   `--target=fedora:45`); arayüzde de "Hedef sürüm" olarak sunulur. Alan
   düzenlenebilir: Hazır ayarlar resmi imajı ve hizmet ettiği türevleri (Mint,
   Pop!_OS, CachyOS, Manjaro, AlmaLinux, Rocky, Slowroll) gösterir; geçerli her
-  imaj etiketi yazılabilir.
+  imaj etiketi yazılabilir. Paket dosya adları hedef imajı içerir, örneğin
+  `name_1.0_amd64-ubuntu-24.04.deb`; böylece farklı sürümler birbirinin üzerine
+  yazmaz.
 - İsteğe bağlı hazır builder imajları (`packaging/builders/build.sh`) her
   dağıtım için tam araç zincirini sağlar ve tekrarlanan derlemeleri birkaç kat
   hızlandırır; onlar olmadan her şey eskisi gibi çalışır.
@@ -132,9 +145,14 @@ kullanılabiliyor.
   dizinini yeniler (`pacman -Sy`, `apt-get update`, `dnf --refresh`,
   `zypper refresh`); böylece eski yansılar bağımlılık indirmesini engellemez.
   Kalan bir yansı hatası ipucuyla bildirilir.
-- İsteğe bağlı başsız mod: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
-  Arayüz her zaman deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
+- İsteğe bağlı başsız mod: `git2pkg --cli <url> [seçenekler]`. Arayüz her zaman
+  deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
   `--release`, paket sürümünden Git anlık görüntü ekini kaldırır (`2.2.4.g14e6df0` -> `2.2.4`); sondaki `devel` gibi bir geliştirme işareti de kaldırılır (`2.1.5devel` -> `2.1.5`). Arayüz aynı anahtarı „Git hash olmadan paket sürümü“ onay kutusu olarak sunar.
+- CLI'de açık derleme seçenekleri: CMake/Meson için `--define=KEY=VALUE`
+  (yinelenebilir), Cargo için `--feature=NAME` (yinelenebilir) ve Python
+  projeleri için `--without-frontend`. `--preflight`, bildirilen asgari
+  sürümleri denetler ve 0 (karşılandı), 3 (gereksinim karşılanmadı) veya
+  2 (ön denetim başarısız) koduyla çıkar.
 - Çok izli projeler: Tarayıcı, ana derleme sistemini ve bulduğu yan izleri günlüğe yazar
   (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). `src-ui/` veya `frontend/` altındaki
   web arayüzü npm, pnpm ya da yarn ile derlenir; derlenen dosyalar pakete eklenir

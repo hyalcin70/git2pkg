@@ -84,6 +84,19 @@ utilizable desde una interfaz gráfica sencilla.
 
 - Pegue la URL de un repositorio Git, elija el formato de destino y pulse
   **Iniciar compilación**.
+- **Opciones de compilación antes de compilar:** git2pkg lee las características
+  de Cargo y las opciones de CMake/Meson de los manifiestos del proyecto y las
+  muestra en una ventana emergente. Los valores predeterminados permanecen
+  seleccionados; solo se pasan a la compilación los valores que cambie. La
+  acción Actualizar pone al día el clon en caché y conserva las elecciones de
+  las opciones que aún existen.
+- **Verificación previa:** `--preflight` en la CLI o **Comprobar requisitos** en
+  la interfaz compara los mínimos declarados de CMake, Meson, Rust, Python y
+  Node con la imagen destino. El código de salida 3 significa que un requisito
+  declarado no se cumple.
+- **Opciones de compilación explícitas:** `--define=CLAVE=VALOR` para
+  CMake/Meson, `--feature=NOMBRE` para Cargo y `--without-frontend` para
+  proyectos Python.
 - **Tema automático**: detecta al inicio la preferencia clara/oscura del
   escritorio (mediante `dark-light`); si no se puede determinar, usa el tema
   claro. Un botón **Automático / Claro / Oscuro** arriba a la derecha lo anula.
@@ -124,6 +137,9 @@ utilizable desde una interfaz gráfica sencilla.
   opción como «Versión objetivo». El campo es editable: los ajustes nombran la
   imagen oficial y las derivadas que sirve (Mint, Pop!_OS, CachyOS, Manjaro,
   AlmaLinux, Rocky, Slowroll), y se puede escribir cualquier etiqueta válida.
+  Los nombres de los paquetes incluyen la imagen destino, por ejemplo
+  `nombre_1.0_amd64-ubuntu-24.04.deb`, de modo que distintas versiones no se
+  sobrescriben entre sí.
 - Imágenes de compilación opcionales (`packaging/builders/build.sh`) aportan la
   cadena de herramientas completa de cada distribución y aceleran varias veces
   las compilaciones repetidas; sin ellas todo funciona como antes.
@@ -135,9 +151,18 @@ utilizable desde una interfaz gráfica sencilla.
   (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) para que
   los espejos obsoletos no bloqueen la descarga de dependencias; un error de
   espejo restante se informa con una pista.
-- Modo headless opcional: `git2pkg --cli <url> [--format=package|binary] [--ref=<tag|branch|commit>] [--release]`.
-  La interfaz compila siempre la rama predeterminada del repositorio; `--ref` solo está disponible en la CLI headless.
-  `--release` elimina el sufijo de instantánea de Git de la versión del paquete (`2.2.4.g14e6df0` pasa a `2.2.4`); también se quita un marcador de desarrollo final como `devel` (`2.1.5devel` pasa a `2.1.5`). La interfaz ofrece el mismo ajuste como casilla «Versión del paquete sin hash de Git».
+- Modo headless opcional: `git2pkg --cli <url> [opciones]`. La interfaz compila
+  siempre la rama predeterminada del repositorio; `--ref` solo está disponible
+  en la CLI headless. `--release` elimina el sufijo de instantánea de Git de la
+  versión del paquete (`2.2.4.g14e6df0` pasa a `2.2.4`); también se quita un
+  marcador de desarrollo final como `devel` (`2.1.5devel` pasa a `2.1.5`). La
+  interfaz ofrece el mismo ajuste como casilla «Versión del paquete sin hash de
+  Git».
+- Opciones de compilación explícitas en la CLI: `--define=CLAVE=VALOR`
+  (repetible) para CMake/Meson, `--feature=NOMBRE` (repetible) para Cargo y
+  `--without-frontend` para proyectos Python. `--preflight` comprueba las
+  versiones mínimas declaradas y termina con 0 (se cumplen), 3 (un requisito
+  no se cumple) o 2 (falló la verificación previa).
 - Proyectos de varias pistas: el escáner registra el sistema de compilación principal y las pistas
   secundarias encontradas (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Un frontend web
   en `src-ui/` o `frontend/` se compila con npm, pnpm o yarn, y sus archivos compilados se incluyen en el

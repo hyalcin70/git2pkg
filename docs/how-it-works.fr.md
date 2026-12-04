@@ -60,6 +60,45 @@ Les recettes apprises sont enregistrées sous la clé combinée (par exemple
 Un nouveau projet avec la même composition hérite directement de l'expérience ;
 un projet avec d'autres pistes secondaires retombe sur la principale.
 
+## Options de compilation et contrôle préalable
+
+Après l'envoi de l'URL, l'interface lit les manifests du projet et ouvre une
+fenêtre d'options de compilation avant que la compilation ne démarre :
+
+- **Fonctionnalités Cargo** depuis `[features]` dans `Cargo.toml`.
+- **Options CMake** depuis `option(...)` dans `CMakeLists.txt`.
+- **Options Meson** depuis `meson.options` ou `meson_options.txt` (options
+  booléennes, à choix et de type chaîne).
+
+Les valeurs par défaut du projet restent sélectionnées. Seules les valeurs qui
+diffèrent de la valeur par défaut sont transmises : Cargo reçoit `--features`
+(et `--no-default-features` lorsqu'une fonctionnalité par défaut a été
+décochée), CMake et Meson reçoivent `-DKEY=VALUE`. Les projets uniquement Cargo
+n'affichent que leurs cases de fonctionnalités. Les projets Python avec
+`src-ui/package.json` ou `frontend/package.json` disposent d'un réglage direct
+« Ignorer le frontend Python ». Le repli manuel CMake/Meson est masqué derrière
+un lien et n'est affiché que lorsque le projet peut accepter des définitions.
+
+La fenêtre s'ouvre à partir du clone en cache. **Actualiser** ne met à jour le
+clone que sur demande, relit les manifests et conserve les choix des options qui
+existent encore. L'image cible n'est jamais modifiée et aucun dépôt
+supplémentaire n'est ajouté.
+
+**Contrôle préalable** (`--preflight`, ou « Vérifier les prérequis » dans
+l'interface) lit les versions minimales déclarées dans CMake, Meson, Cargo,
+`pyproject.toml` et un `package.json` de frontend, puis sonde le conteneur
+cible. Il signale chaque exigence avec son fichier source et se termine avec :
+
+```text
+0  toutes les exigences déclarées sont satisfaites
+3  une exigence déclarée n'est pas satisfaite
+2  le contrôle préalable lui-même a échoué
+```
+
+Le rapport est indicatif. Une chaîne Rust trop ancienne peut encore être réparée
+via Rustup pendant la compilation ; le contrôle préalable signale la chaîne de
+base de l'image cible, pas l'état après réparation.
+
 ## Résolution des dépendances
 
 Les en-têtes, modules pkg-config, modules CMake, outils et bibliothèques de
@@ -106,6 +145,12 @@ jamais au hasard :
   `cargo build --features sqlite` (ou `--all-features`), la compilation est
   retentée une fois avec exactement ces drapeaux et ils sont mémorisés dans la
   recette. Un `cargo build --release` normal reste inchangé.
+- **Cargo obsolète** : un Cargo de distribution trop ancien pour `edition2024`
+  est traité comme un problème de chaîne d'outils et retenté avec le Rust stable
+  actuel via Rustup. Les projets Cargo installent `cargo`/`rustc` dès le départ.
+- **Métadonnées SUSE obsolètes** : la préparation de base actualise les
+  métadonnées de zypper et demande la capacité `pkg-config`, que fournissent
+  Leap 15.6 et les versions plus récentes.
 
 Une hypothèse qui fait passer l'erreur est abstraite (chemins, nombres et noms
 entre guillemets deviennent des jetons) et enregistrée comme règle vérifiée. Un
@@ -138,6 +183,12 @@ n'est pas nécessaire.
 - **Fedora/RHEL et openSUSE** : `.rpm` via `rpmbuild` ; un `*.spec` propre au
   projet est préféré.
 - **Autonome** : le programme compilé sous forme d'un fichier unique.
+
+Les noms de fichiers des paquets incluent l'image cible, par exemple
+`name_1.0_amd64-ubuntu-24.04.deb`,
+`name-1.0-1.x86_64-fedora-45.rpm` ou
+`name-1.0-1-x86_64-opensuse-leap-16.1.pkg.tar.zst`, afin que les artefacts de
+versions différentes ne s'écrasent pas.
 
 Les métadonnées (nom, version, description, licence, URL) viennent des manifests
 du projet ou des étiquettes Git. Si `HEAD` n'est pas exactement sur une
@@ -194,7 +245,9 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
   préréglages pour Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed et Arch), dossier de sortie, l'option « Version du paquet sans
   hash Git » et la ligne « Règles apprises » avec exporter, importer et
-  réinitialiser.
+  réinitialiser. **Vérifier les prérequis** exécute le contrôle préalable.
+  **Lancer la compilation** ouvre la fenêtre des options de compilation avant le
+  démarrage.
 - **Vue de compilation** : journal en direct avec lignes colorées, étapes et
   tours.
 - **Fenêtre de succès** : installer le paquet (avec actualisation automatique de
@@ -210,7 +263,8 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<famille>:<étiquette>] [--ref=<tag|branch|
-        commit>] [--release]
+        commit>] [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--without-frontend] [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <fichier.json>

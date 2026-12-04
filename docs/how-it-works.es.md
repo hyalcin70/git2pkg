@@ -62,6 +62,48 @@ Las recetas aprendidas se guardan bajo la clave combinada (por ejemplo
 Un proyecto nuevo con la misma composición hereda la experiencia directamente;
 un proyecto con otras pistas secundarias recurre a la principal.
 
+## Opciones de compilación y verificación previa
+
+Después de enviar la URL, la interfaz lee los manifiestos del proyecto y abre
+una ventana de opciones de compilación antes de que empiece la compilación:
+
+- **Características de Cargo** de `[features]` en `Cargo.toml`.
+- **Opciones de CMake** de `option(...)` en `CMakeLists.txt`.
+- **Opciones de Meson** de `meson.options` o `meson_options.txt` (opciones
+  booleanas, de lista y de texto).
+
+Los valores predeterminados del proyecto permanecen seleccionados. Solo se
+transmiten los valores que difieren del predeterminado: Cargo recibe
+`--features` (y `--no-default-features` cuando se desmarca una característica
+predeterminada), CMake y Meson reciben `-DCLAVE=VALOR`. Los proyectos solo de
+Cargo muestran únicamente sus casillas de características. Los proyectos Python
+con `src-ui/package.json` o `frontend/package.json` reciben un interruptor
+directo «Omitir el frontend de Python». El respaldo manual de CMake/Meson está
+oculto tras un enlace y solo aparece cuando el proyecto puede consumir
+definiciones `-D`.
+
+La ventana se abre desde el clon en caché. **Actualizar** pone al día el clon
+solo cuando se solicita, vuelve a leer los manifiestos y conserva las
+elecciones de las opciones que aún existen. La imagen destino nunca se cambia y
+no se mezcla ningún repositorio adicional.
+
+La **verificación previa** (`--preflight`, o «Comprobar requisitos» en la
+interfaz) lee las versiones mínimas declaradas en CMake, Meson, Cargo,
+`pyproject.toml` y el `package.json` de un frontend, y después sondea el
+contenedor destino. Informa de cada requisito con su archivo de origen y
+termina con:
+
+```text
+0  se cumplen todos los requisitos declarados
+3  un requisito declarado no se cumple
+2  falló la propia verificación previa
+```
+
+El informe es orientativo. Una cadena de herramientas Rust demasiado antigua
+puede curarse igualmente mediante Rustup durante la compilación; la verificación
+previa informa de la cadena de herramientas base de la imagen destino, no del
+estado posterior a la curación.
+
 ## Resolución de dependencias
 
 Las cabeceras, módulos pkg-config, módulos CMake, herramientas y bibliotecas de
@@ -108,6 +150,13 @@ adivinación:
   `cargo build --features sqlite` (o `--all-features`), la compilación se
   reintenta una vez con exactamente esos indicadores y se guardan en la receta.
   Un `cargo build --release` normal no cambia.
+- **Cargo obsoleto**: un Cargo de la distribución demasiado antiguo para
+  `edition2024` se trata como un problema de cadena de herramientas y se
+  reintenta con Rust estable actual mediante Rustup. Los proyectos Cargo
+  instalan `cargo`/`rustc` por adelantado.
+- **Metadatos de SUSE obsoletos**: la preparación base actualiza los metadatos
+  de zypper y solicita la capacidad `pkg-config`, que Leap 15.6 y las versiones
+  más recientes ofrecen.
 
 Una hipótesis que supera el error se abstrae (rutas, números y nombres entre
 comillas se convierten en marcadores) y se guarda como regla verificada. Un
@@ -140,6 +189,12 @@ actualización.
 - **Fedora/RHEL y openSUSE**: `.rpm` con `rpmbuild`; se prefiere un `*.spec`
   propio del proyecto.
 - **Independiente**: el programa compilado como un único archivo.
+
+Los nombres de los paquetes incluyen la imagen destino, por ejemplo
+`nombre_1.0_amd64-ubuntu-24.04.deb`,
+`nombre-1.0-1.x86_64-fedora-45.rpm` o
+`nombre-1.0-1-x86_64-opensuse-leap-16.1.pkg.tar.zst`, de modo que los
+artefactos de distintas versiones no se sobrescriben entre sí.
 
 Los metadatos (nombre, versión, descripción, licencia, URL) provienen de los
 manifiestos del proyecto o de las etiquetas Git. Si `HEAD` no está exactamente en
@@ -196,7 +251,9 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
   libre con ajustes para Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed y Arch), carpeta de salida, la opción «Versión del paquete sin
   hash de Git» y la fila «Reglas aprendidas» con exportar, importar y
-  restablecer.
+  restablecer. **Comprobar requisitos** ejecuta la verificación previa.
+  **Iniciar compilación** abre la ventana de opciones de compilación antes de
+  compilar.
 - **Vista de compilación**: registro en vivo con líneas coloreadas, pasos y
   rondas.
 - **Diálogo de éxito**: instalar el paquete (con actualización automática del
@@ -212,7 +269,8 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<familia>:<etiqueta>] [--ref=<tag|branch|
-        commit>] [--release]
+        commit>] [--release] [--define=CLAVE=VALOR] [--feature=NOMBRE]
+        [--without-frontend] [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <archivo.json>

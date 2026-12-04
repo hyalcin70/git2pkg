@@ -59,6 +59,46 @@ Gelernte Rezepte werden unter dem kombinierten Schlüssel gespeichert (etwa
 Hauptspur. Ein neues Projekt mit derselben Kombination erbt die Erfahrungen
 direkt; ein Projekt mit anderer Seitenspur greift auf die Hauptspur zurück.
 
+## Build-Optionen und Vorabprüfung
+
+Nach dem Absenden der URL liest die GUI die Projektmanifeste und öffnet vor dem
+Build ein Popup mit den Build-Optionen:
+
+- **Cargo-Features** aus `[features]` in `Cargo.toml`.
+- **CMake-Optionen** aus `option(...)` in `CMakeLists.txt`.
+- **Meson-Optionen** aus `meson.options` oder `meson_options.txt` (Boolesche
+  Werte, Auswahl- und Textoptionen).
+
+Die Projektstandards bleiben ausgewählt. Nur vom Standard abweichende Werte
+werden weitergegeben: Cargo erhält `--features` (und `--no-default-features`,
+wenn ein Standard-Feature abgewählt wurde), CMake und Meson erhalten
+`-DKEY=VALUE`. Reine Cargo-Projekte zeigen nur ihre Feature-Checkboxen.
+Python-Projekte mit `src-ui/package.json` oder `frontend/package.json` erhalten
+einen direkten Schalter „Python-Frontend überspringen“. Der manuelle
+CMake-/Meson-Fallback ist hinter einem Link verborgen und erscheint nur, wenn
+das Projekt Defines verarbeiten kann.
+
+Das Popup öffnet sich aus dem zwischengespeicherten Clone. **Aktualisieren**
+aktualisiert den Clone nur auf Anfrage, liest die Manifeste neu ein und behält
+Auswahlen für Optionen, die weiterhin existieren. Das Ziel-Image wird nie
+geändert und kein zusätzliches Repository eingebunden.
+
+Die **Vorabprüfung** (`--preflight` oder „Anforderungen prüfen“ in der GUI)
+liest die deklarierten Mindestversionen aus CMake, Meson, Cargo,
+`pyproject.toml` und einem Frontend-`package.json` und prüft dann den
+Ziel-Container. Sie meldet jede Anforderung mit ihrer Quelldatei und beendet
+sich mit:
+
+```text
+0  alle deklarierten Anforderungen sind erfüllt
+3  eine deklarierte Anforderung ist nicht erfüllt
+2  die Vorabprüfung selbst ist fehlgeschlagen
+```
+
+Der Bericht ist beratend. Eine zu alte Rust-Toolchain lässt sich während des
+Builds möglicherweise noch über Rustup heilen; die Vorabprüfung meldet die
+Basis-Toolchain des Ziel-Images, nicht den Zustand nach der Heilung.
+
 ## Abhängigkeitsauflösung
 
 Fehlende Header, pkg-config-Module, CMake-Module, Werkzeuge und
@@ -102,6 +142,12 @@ Schlägt ein Build an einem Fehler fehl, den kein Paket beheben kann, versucht
   `cargo build --features sqlite` (oder `--all-features`), wird der Build genau
   einmal mit diesen Flags wiederholt und merkt sie sich im Rezept. Ein normaler
   `cargo build --release` bleibt unverändert.
+- **Veraltetes Cargo**: Ein Distributions-Cargo, das zu alt für `edition2024`
+  ist, gilt als Toolchain-Problem und wird mit aktuellem stabilem Rust über
+  Rustup wiederholt. Cargo-Projekte installieren `cargo`/`rustc` vorab.
+- **Veraltete SUSE-Metadaten**: Das Basis-Setup aktualisiert die
+  zypper-Metadaten und fragt die Capability `pkg-config` ab, die Leap 15.6 und
+  neuere Releases bereitstellen.
 
 Eine Hypothese, die den Fehler überwindet, wird abstrahiert – Pfade, Zahlen und
 Namen in Anführungszeichen werden zu Platzhaltern – und als verifizierte Regel
@@ -133,6 +179,12 @@ verworfen. Ein manuelles Zurücksetzen nach einem Update ist nicht nötig.
 - **Fedora/RHEL und openSUSE**: `.rpm` über `rpmbuild`; ein projekt-eigener
   `*.spec` wird bevorzugt.
 - **Standalone**: das gebaute Programm als einzelne Datei.
+
+Paketdateinamen enthalten das Ziel-Image, zum Beispiel
+`name_1.0_amd64-ubuntu-24.04.deb`,
+`name-1.0-1.x86_64-fedora-45.rpm` oder
+`name-1.0-1-x86_64-opensuse-leap-16.1.pkg.tar.zst`, damit sich Artefakte
+verschiedener Releases nicht gegenseitig überschreiben.
 
 Metadaten (Name, Version, Beschreibung, Lizenz, URL) kommen aus den Manifesten
 des Projekts oder aus Git-Tags. Liegt `HEAD` nicht exakt auf einem Tag, erhält
@@ -187,6 +239,8 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
   Vorlagen für Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed und Arch), Ausgabeordner, die Option „Paketversion ohne
   Git-Hash“ und die Zeile „Gelernte Regeln“ mit Export, Import und Zurücksetzen.
+  **Anforderungen prüfen** führt die Vorabprüfung aus. **Build starten** öffnet
+  vor dem Build das Popup mit den Build-Optionen.
 - **Build-Ansicht**: Live-Log mit farbigen Zeilen, Schrittanzeige und Runden.
 - **Erfolgsdialog**: Paket installieren (mit automatischer Index-Aktualisierung
   und verständlichem Hinweis bei Mirror-Problemen), Ausgabeordner öffnen oder
@@ -201,7 +255,8 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<familie>:<tag>] [--ref=<tag|branch|commit>]
-        [--release]
+        [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--without-frontend] [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <datei.json>

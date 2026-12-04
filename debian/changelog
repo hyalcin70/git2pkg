@@ -1,3 +1,17 @@
+git2pkg (0.2.0~beta.16) unstable; urgency=medium
+
+  * Add a build-option popup for Cargo, CMake and Meson options, with a
+    refresh action that keeps choices for options that still exist.
+  * Add --define, --feature, --without-frontend and --preflight to the CLI.
+  * Include the target image in package filenames so Debian/Ubuntu and
+    Fedora/openSUSE artifacts no longer overwrite each other.
+  * Heal an outdated Cargo that cannot read edition2024 via Rustup, and
+    install cargo/rustc up front on Cargo projects.
+  * Refresh SUSE metadata before the base install and use the pkg-config
+    capability available on Leap 15.6 and newer.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Fri, 04 Dec 2026 16:00:00 +0100
+
 git2pkg (0.2.0~beta.15) unstable; urgency=medium
 
   * Keep static switches while local deps are built and restore them after

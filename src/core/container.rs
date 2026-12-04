@@ -2479,16 +2479,6 @@ fn version_at_least(have: &str, minimum: &str) -> bool {
     true
 }
 
-fn newer_target_examples(family: &DistroFamily) -> &'static str {
-    match family {
-        DistroFamily::Debian => "debian:sid or ubuntu:26.10",
-        DistroFamily::Fedora => "fedora:rawhide",
-        DistroFamily::Suse => "opensuse/tumbleweed",
-        DistroFamily::Arch => "a newer Arch image",
-        DistroFamily::Unknown => "a supported release image",
-    }
-}
-
 fn probe_version_lines() -> Vec<String> {
     let probes = [
         ("cmake", "cmake --version 2>/dev/null | sed -n '1s/.* //p'"),

@@ -293,6 +293,30 @@ the repository structure or the workflow changes.
   searched before `/usr`, so a system package cannot silently replace the
   version the project built.
 
+### Build Options & Preflight
+
+- The GUI reads build options after the URL is submitted and shows them in a
+  popup before the build starts. Cargo features come from `[features]` in
+  `Cargo.toml`; CMake options from `option(...)` in `CMakeLists.txt`; Meson
+  options from `meson.options`/`meson_options.txt` (boolean, combo, string).
+  Defaults stay preselected and only values that differ from the project
+  default are passed. Cargo receives `--features` (and
+  `--no-default-features` when a default was unchecked); CMake/Meson receive
+  `-DKEY=VALUE`.
+- The popup refreshes the cached clone only on an explicit Refresh action and
+  keeps choices for options that still exist. Cargo-only projects show no
+  manual CMake/Meson field. The Python frontend switch appears only when
+  `src-ui/package.json` or `frontend/package.json` exists.
+- The CLI exposes the same controls as `--define=KEY=VALUE` (repeatable),
+  `--feature=NAME` (repeatable) and `--without-frontend`.
+- `--preflight` (CLI) and the GUI "Check requirements" action read declared
+  minimum versions from CMake, Meson, Cargo, `pyproject.toml` and frontend
+  `package.json`, then compare them with the target container. Exit code 0
+  means satisfied, 3 means a declared requirement is not satisfied, 2 means
+  the preflight itself failed. The report is advisory: Rustup may still heal a
+  too-old Rust toolchain during the build. The target is never switched
+  automatically and no repository is mixed in.
+
 ### Build Orchestration & Healing
 
 - Static switches from a project's own build script are only relaxed for the
@@ -380,7 +404,10 @@ the repository structure or the workflow changes.
   feature (`compiler doesn't support std::...`, missing
   `__cpp_lib_ranges_to_container`) makes git2pkg install the newest `g++` the
   distribution offers (Ubuntu 24.04: `g++-14`) and export `CC`/`CXX` before the
-  retry.
+  retry. Cargo projects install `cargo`/`rustc` up front. A Cargo too old for
+  `edition2024` is treated as an outdated toolchain and retried with stable
+  Rust via Rustup.
+
 - Strategy profiles marked "incomplete" are skipped, but if every strategy is
   marked for a repository the markers are cleared and one real attempt runs
   instead of failing without a build. CMake and Meson projects without install
@@ -497,6 +524,11 @@ the repository structure or the workflow changes.
   container are skipped with a `[pkg]` warning. Helper programs are never
   guessed and no maintainer scripts are generated: udev, sysusers and
   modules-load take effect on the next boot.
+- Generated package filenames include a filename-safe target label such as
+  `debian-13` or `ubuntu-24.04` (for example
+  `name_1.0_amd64-ubuntu-24.04.deb` and
+  `name-1.0-1.x86_64-fedora-45.rpm`), so artifacts for different target images
+  do not overwrite each other.
 - Generated Arch packages (`.pkg.tar.zst`) are assembled directly with `bsdtar`
   from `.PKGINFO`/`.MTREE`, because `makepkg`'s `fakeroot` step is unreliable
   inside root containers. In-tree `PKGBUILD` files still use `makepkg`. Debian
@@ -583,6 +615,9 @@ the repository structure or the workflow changes.
   cannot be installed on the host (Mint 22.3 = Ubuntu 24.04, while
   `ubuntu:latest` already had glibc 2.43). Version-pinned images are never
   replaced by a family builder image.
+- SUSE base setup refreshes zypper metadata before installing the base
+  packages and requests the `pkg-config` capability, which Leap 15.6 provides
+  as `pkg-config` while newer releases provide it through `pkgconf-pkg-config`.
 - Optional prebuilt builder images (`git2pkg-builder:arch`, `:debian`,
   `:fedora`, `:suse`) carry the complete toolchain and are built with
   `packaging/builders/build.sh`. When one exists locally, git2pkg uses it
@@ -675,8 +710,9 @@ prohibited by rule 2.
 ### Entry points
 
 - `src/main.rs` — application entry point, GUI/CLI dispatch
-- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`); Ctrl-C
-  cancels the build through the normal cancel flag and removes its container
+- `src/cli.rs` — headless CLI (`--cli <url> --target=... --ref=...`,
+  `--define`, `--feature`, `--without-frontend`, `--preflight`); Ctrl-C cancels
+  the build through the normal cancel flag and removes its container
 
 ### Core logic
 
@@ -936,9 +972,9 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.15`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.16`)
 
-Current release: `v0.2.0-beta.15`.
+Current release: `v0.2.0-beta.16`.
 
 Completed through `beta.15`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.

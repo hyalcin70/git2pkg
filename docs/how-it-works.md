@@ -58,6 +58,43 @@ Learned recipes are stored under the combined key (for example
 new project with the same composition inherits the experience directly; a
 project with other side tracks falls back to the primary.
 
+## Build options and preflight
+
+After the URL is submitted, the GUI reads the project manifests and opens a
+build-options popup before the build starts:
+
+- **Cargo features** from `[features]` in `Cargo.toml`.
+- **CMake options** from `option(...)` in `CMakeLists.txt`.
+- **Meson options** from `meson.options` or `meson_options.txt` (boolean,
+  combo and string options).
+
+The project defaults stay selected. Only values that differ from the default
+are passed on: Cargo receives `--features` (and `--no-default-features` when a
+default feature was unchecked), CMake and Meson receive `-DKEY=VALUE`.
+Cargo-only projects show only their feature checkboxes. Python projects with
+`src-ui/package.json` or `frontend/package.json` get a direct
+"Skip the Python frontend" switch. The manual CMake/Meson fallback is hidden
+behind a link and is only shown when the project can consume defines.
+
+The popup opens from the cached clone. **Refresh** updates the clone only when
+requested, rereads the manifests and keeps choices for options that still
+exist. The target image is never changed and no extra repository is mixed in.
+
+**Preflight** (`--preflight`, or "Check requirements" in the GUI) reads the
+declared minimum versions from CMake, Meson, Cargo, `pyproject.toml` and a
+frontend `package.json`, then probes the target container. It reports each
+requirement with its source file and exits with:
+
+```text
+0  all declared requirements are satisfied
+3  a declared requirement is not satisfied
+2  the preflight itself failed
+```
+
+The report is advisory. A too-old Rust toolchain may still be healed through
+Rustup during the build; the preflight reports the baseline toolchain of the
+target image, not the post-healing state.
+
 ## Dependency resolution
 
 Missing headers, pkg-config modules, CMake modules, tools and linker libraries
@@ -102,6 +139,11 @@ hypotheses - inside the container only, never guessed:
   `cargo build --features sqlite` (or `--all-features`), the build is retried
   once with exactly those flags and remembers them in the recipe. A normal
   `cargo build --release` stays unchanged.
+- **Outdated Cargo**: a distribution Cargo too old for `edition2024` is treated
+  as a toolchain problem and retried with current stable Rust through Rustup.
+  Cargo projects install `cargo`/`rustc` up front.
+- **Stale SUSE metadata**: the base setup refreshes zypper metadata and asks
+  for the `pkg-config` capability, which Leap 15.6 and newer releases provide.
 
 A hypothesis that carries the build past its error is abstracted - paths,
 numbers and quoted names become placeholders - and stored as a verified rule.
@@ -133,6 +175,12 @@ needed.
 - **Fedora/RHEL and openSUSE**: `.rpm` through `rpmbuild`; a project-owned
   `*.spec` is preferred.
 - **Standalone**: the built program as a single file.
+
+Package filenames include the target image, for example
+`name_1.0_amd64-ubuntu-24.04.deb`,
+`name-1.0-1.x86_64-fedora-45.rpm` or
+`name-1.0-1-x86_64-opensuse-leap-16.1.pkg.tar.zst`, so artifacts for different
+releases do not overwrite each other.
 
 Metadata (name, version, description, license, URL) comes from the project's
 manifests or Git tags. When `HEAD` is not exactly on a tag, the version gets a
@@ -184,6 +232,8 @@ repository should be kept or deleted; the size is shown.
   presets for Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed and Arch), output folder, the "Package version without Git
   hash" option and the "Learned rules" row with export, import and reset.
+  **Check requirements** runs the preflight. **Start build** opens the build
+  options popup before the build starts.
 - **Build view**: live log with colored lines, step display and rounds.
 - **Success dialog**: install the package (with an automatic index refresh and
   a readable hint for mirror problems), open the output folder or just close.
@@ -197,7 +247,8 @@ repository should be kept or deleted; the size is shown.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<family>:<tag>] [--ref=<tag|branch|commit>]
-        [--release]
+        [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--without-frontend] [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <file.json>
