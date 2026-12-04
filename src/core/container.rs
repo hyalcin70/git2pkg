@@ -2260,16 +2260,28 @@ fn meson_option_options(text: &str) -> Vec<BuildOption> {
     }
     options
 }
+/// Project scan for the option popup. It carries the build system and whether
+/// a Python web frontend exists, so the dialog can show only relevant switches.
+pub struct BuildOptionScan {
+    pub options: Vec<BuildOption>,
+    pub build_system: BuildSystem,
+    pub python_frontend: bool,
+}
+
 /// Clone the project and read its Cargo features and CMake/Meson options.
 /// The caller never applies an option automatically; this only feeds the
 /// selection dialog.
-pub fn detect_build_options(config: &BuildConfig) -> Result<Vec<BuildOption>, String> {
+pub fn detect_build_options(config: &BuildConfig) -> Result<BuildOptionScan, String> {
     let texts = Texts::new(config.language);
     let work = temp_workdir(&config.url)?;
     let src = work.join("src");
     let (tx, rx) = std::sync::mpsc::channel();
-    let result = (|| -> Result<Vec<BuildOption>, String> {
+    let result = (|| -> Result<BuildOptionScan, String> {
         prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), &tx, &texts)?;
+        let build_system = detect_build_system(&src);
+        let python_frontend = ["src-ui", "frontend"]
+            .iter()
+            .any(|dir| src.join(dir).join("package.json").is_file());
         let mut options = Vec::new();
         if let Ok(text) = fs::read_to_string(src.join("Cargo.toml")) {
             options.extend(cargo_feature_options(&text));
@@ -2282,7 +2294,11 @@ pub fn detect_build_options(config: &BuildConfig) -> Result<Vec<BuildOption>, St
                 options.extend(meson_option_options(&text));
             }
         }
-        Ok(options)
+        Ok(BuildOptionScan {
+            options,
+            build_system,
+            python_frontend,
+        })
     })();
     drop(rx);
     let _ = remove_build_dir_recursively(&work);

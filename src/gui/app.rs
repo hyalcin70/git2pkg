@@ -6,9 +6,10 @@ use crate::core::container::{
     cleanup_all_cache_with, container_engine_available, container_engine_installed,
     default_output_dir, detect_build_options, detect_engine, directory_size, human_size,
     next_untried_strategy, remove_repo_cache, repo_cache_path, repository_slug, run_build,
-    run_preflight, BuildConfig, BuildEvent, BuildOption, BuildOptionKind, BuildOutcome,
-    BuildStrategy, ContainerEngine, TargetFormat,
+    run_preflight, BuildConfig, BuildEvent, BuildOption, BuildOptionKind, BuildOptionScan,
+    BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
 };
+use crate::core::detector::BuildSystem;
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
 use crate::gui::i18n::{Language, Texts, ThemeMode};
@@ -53,6 +54,8 @@ struct OptionDialog {
     error: Option<String>,
     extra_defines: String,
     without_frontend: bool,
+    build_system: BuildSystem,
+    python_frontend: bool,
     /// The manual fallback is hidden until the user asks for it.
     show_extra: bool,
 }
@@ -150,7 +153,7 @@ pub struct Git2PkgApp {
     build_features: String,
     no_default_features: bool,
     without_frontend: bool,
-    option_rx: Option<Receiver<Result<Vec<BuildOption>, String>>>,
+    option_rx: Option<Receiver<Result<BuildOptionScan, String>>>,
     option_dialog: Option<OptionDialog>,
     preflight_rx: Option<Receiver<Result<crate::core::container::PreflightReport, String>>>,
     /// Offer to delete the clone cache after a successful build.
@@ -804,6 +807,8 @@ impl Git2PkgApp {
             error: None,
             extra_defines: String::new(),
             without_frontend: false,
+            build_system: BuildSystem::Unknown,
+            python_frontend: false,
             show_extra: false,
         });
         let config = self.build_config(url, BuildStrategy::Default, false);
@@ -1303,9 +1308,11 @@ impl Git2PkgApp {
         let mut changed = false;
         if let Some(rx) = self.option_rx.take() {
             match rx.try_recv() {
-                Ok(Ok(options)) => {
+                Ok(Ok(scan)) => {
                     if let Some(dialog) = self.option_dialog.as_mut() {
-                        dialog.options = options;
+                        dialog.options = scan.options;
+                        dialog.build_system = scan.build_system;
+                        dialog.python_frontend = scan.python_frontend;
                         dialog.loading = false;
                         dialog.error = None;
                     }
@@ -2064,11 +2071,22 @@ impl eframe::App for Git2PkgApp {
                                     }
                                 });
                         }
+                        if dialog.python_frontend {
+                            ui.separator();
+                            ui.checkbox(
+                                &mut dialog.without_frontend,
+                                texts.build_options_skip_frontend(),
+                            );
+                        }
                         // The manual field is a fallback for options that are
                         // not declared in the manifests. Hide it unless the
                         // project can actually consume CMake/Meson defines.
-                        let can_take_manual = dialog.options.is_empty()
-                            || dialog.options.iter().any(|option| option.source != "cargo");
+                        let can_take_manual =
+                            dialog.options.iter().any(|option| option.source != "cargo")
+                                || matches!(
+                                    dialog.build_system,
+                                    BuildSystem::CMake | BuildSystem::Meson | BuildSystem::Unknown
+                                );
                         if can_take_manual {
                             ui.separator();
                             if dialog.show_extra {
@@ -2077,10 +2095,6 @@ impl eframe::App for Git2PkgApp {
                                     egui::TextEdit::singleline(&mut dialog.extra_defines)
                                         .hint_text("KEY=VALUE KEY=VALUE")
                                         .desired_width(420.0),
-                                );
-                                ui.checkbox(
-                                    &mut dialog.without_frontend,
-                                    texts.build_options_skip_frontend(),
                                 );
                                 ui.label(
                                     egui::RichText::new(texts.build_options_note())
