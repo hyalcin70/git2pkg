@@ -2445,14 +2445,19 @@ impl MappingStore {
         let track_key = track_recipe_key(&recipe.tracks, &recipe.family);
         recipe.verified = true;
         recipe.recipe_schema_version = RECIPE_SCHEMA_VERSION;
+        // Only the repository-specific recipe may carry Cargo features; a
+        // generic recipe must never leak them into another project.
+        let mut generic = recipe.clone();
+        generic.cargo_features.clear();
         let changed = self.build_recipes.get(&repo_key) != Some(&recipe)
-            || self.build_recipes.get(&signature_key) != Some(&recipe);
+            || self.build_recipes.get(&signature_key) != Some(&generic);
         self.build_recipes.insert(repo_key.clone(), recipe.clone());
         self.build_recipes
-            .insert(signature_key.clone(), recipe.clone());
+            .insert(signature_key.clone(), generic.clone());
         if let Some(track_key) = track_key {
             if track_key != signature_key {
-                self.build_recipes.insert(track_key.clone(), recipe.clone());
+                self.build_recipes
+                    .insert(track_key.clone(), generic.clone());
                 self.touch(format!("recipes:{}", track_key));
             }
         }
@@ -4344,6 +4349,41 @@ mod tests {
         let mut store = MappingStore::from_path(path);
         assert!(store.take_migration_note().is_none());
         assert!(store.build_recipes.contains_key("sig:sample:arch"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cargo_features_do_not_leak_to_another_repository() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-cargo-leak-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        store.record_build_recipe(
+            "https://example.invalid/a",
+            BuildRecipe {
+                signature: "arch|cargo||".to_string(),
+                family: "arch".to_string(),
+                tracks: "cargo".to_string(),
+                cargo_features: "--features sqlite".to_string(),
+                strategy: "Default".to_string(),
+                ..BuildRecipe::default()
+            },
+        );
+        let (other, exact) = store
+            .apply_learned_recipe(
+                "https://example.invalid/b",
+                "arch|cargo||",
+                "arch",
+                &["cargo".to_string()],
+            )
+            .expect("generic recipe");
+        assert!(!exact);
+        assert!(other.cargo_features.is_empty(), "{other:?}");
+        let (same, exact) = store
+            .apply_learned_recipe("https://example.invalid/a", "arch|cargo||", "arch", &[])
+            .expect("repository recipe");
+        assert!(exact);
+        assert_eq!(same.cargo_features, "--features sqlite");
         let _ = fs::remove_dir_all(&dir);
     }
 

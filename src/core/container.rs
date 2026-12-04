@@ -5016,13 +5016,15 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             "[learn] refreshing outdated recipe for '{key}'"
         )));
     }
-    if let Some((recipe, _exact)) = mappings.apply_learned_recipe(
+    if let Some((recipe, exact)) = mappings.apply_learned_recipe(
         &config.url,
         &fingerprint.signature,
         family,
         &profile.recipe_keys(),
     ) {
-        if !recipe.cargo_features.is_empty() {
+        // Cargo features are project-specific. A generic recipe from another
+        // project with the same structure must never inject e.g. "sqlite".
+        if exact && !recipe.cargo_features.is_empty() {
             config.cargo_features = recipe.cargo_features.clone();
         }
         if let Some(strategy) = BuildStrategy::from_key(&recipe.strategy) {
@@ -8250,7 +8252,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
                 .to_string()
         }
         BuildSystem::Meson => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" --wrap-mode=nodownload $G2P_DEFINES && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; setup_args="--prefix=/usr --libdir=${libdir##*/} --wrap-mode=nodownload $G2P_DEFINES"; if [ -d build ]; then meson setup --wipe build $setup_args; else meson setup build $setup_args; fi && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
@@ -12368,6 +12370,13 @@ chmod +x "$G2P_BIN/pnpm""#,
             pick_version_tag("v1.0.0\nrelease-1.0.0").as_deref(),
             Some("v1.0.0")
         );
+    }
+
+    #[test]
+    fn meson_reconfigures_an_existing_build_directory() {
+        let step = binary_build_step(&BuildSystem::Meson);
+        assert!(step.contains("meson setup --wipe build"), "{step}");
+        assert!(step.contains("else meson setup build"), "{step}");
     }
 
     #[test]
