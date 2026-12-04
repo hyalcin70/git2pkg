@@ -1351,6 +1351,44 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
     Ok(())
 }
 
+/// Fast path for the option popup: use the existing clone as-is, or create a
+/// shallow clone without tags. Tags are only needed for the package version,
+/// not for reading build options.
+fn quick_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
+    if cache.join(".git").is_dir() {
+        return Ok(());
+    }
+    if cache.exists() {
+        remove_build_dir_recursively(cache)?;
+    }
+    let Some(parent) = cache.parent() else {
+        return Err(format!(
+            "repository cache '{}' has no parent directory",
+            cache.display()
+        ));
+    };
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let cloned = run_streamed(
+        "git",
+        &[
+            "clone".to_string(),
+            "--depth".to_string(),
+            "1".to_string(),
+            "--single-branch".to_string(),
+            "--no-tags".to_string(),
+            "--".to_string(),
+            url.to_string(),
+            cache.to_string_lossy().into_owned(),
+        ],
+        tx,
+    )?;
+    if !cloned.success {
+        let _ = remove_build_dir_recursively(cache);
+        return Err("clone failed".to_string());
+    }
+    Ok(())
+}
+
 /// Updates the durable repo cache and provides a fresh
 /// workspace under `builds/<id>/src`. The cache itself stays clean.
 fn prepare_source_workspace(
@@ -2273,11 +2311,31 @@ pub struct BuildOptionScan {
 /// selection dialog.
 pub fn detect_build_options(config: &BuildConfig) -> Result<BuildOptionScan, String> {
     let texts = Texts::new(config.language);
-    let work = temp_workdir(&config.url)?;
-    let src = work.join("src");
     let (tx, rx) = std::sync::mpsc::channel();
+    let mut work: Option<PathBuf> = None;
     let result = (|| -> Result<BuildOptionScan, String> {
-        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), &tx, &texts)?;
+        // A fixed ref still needs the normal checkout path. The GUI has no ref
+        // field, so the common case reads the durable clone directly.
+        let src = if let Some(reference) = config.git_ref.as_deref() {
+            let work_dir = temp_workdir(&config.url)?;
+            let src = work_dir.join("src");
+            prepare_source_workspace(&config.url, &src, Some(reference), &tx, &texts)?;
+            work = Some(work_dir);
+            src
+        } else {
+            let cache = repo_cache_path(&config.url);
+            if let Err(error) = quick_repo_cache(&config.url, &cache, &tx) {
+                return Err(if error == "clone failed" {
+                    texts.err_clone_failed().to_string()
+                } else {
+                    error
+                });
+            }
+            // Reading options must not let the age/LRU cleanup remove the
+            // clone that is being read right now.
+            touch_repo_cache(&cache);
+            cache
+        };
         let build_system = detect_build_system(&src);
         let python_frontend = ["src-ui", "frontend"]
             .iter()
@@ -2301,10 +2359,11 @@ pub fn detect_build_options(config: &BuildConfig) -> Result<BuildOptionScan, Str
         })
     })();
     drop(rx);
-    let _ = remove_build_dir_recursively(&work);
+    if let Some(work) = work {
+        let _ = remove_build_dir_recursively(&work);
+    }
     result
 }
-
 /// Result of the experimental preflight mode.
 pub struct PreflightReport {
     pub lines: Vec<String>,
