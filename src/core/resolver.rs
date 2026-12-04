@@ -884,7 +884,7 @@ pub fn is_compiled_build_system(label: &str) -> bool {
 /// logic changes in a way that invalidates earlier recipes: every stored
 /// recipe with another value is ignored once and rewritten by the next
 /// successful build.
-pub const RECIPE_SCHEMA_VERSION: u32 = 19;
+pub const RECIPE_SCHEMA_VERSION: u32 = 20;
 
 /// Successful, generic build method for a repo or a structure class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -3663,11 +3663,17 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         compiled_regex(r"(?i)using the following names:\s*([A-Za-z0-9_+.\-]+)");
     let cmake_missing_header_re = compiled_regex(r#"(?i)Cannot find .*?header file\s+'([^']+)'"#);
     let cmake_missing_library_re = compiled_regex(r#"(?i)Cannot find .*?library\s+'([^']+)'"#);
-    // Meson: `Dependency "libavformat" not found (tried pkg-config and cmake)`
-    // as well as `Run-time dependency libavformat found: NO`.
+    // Meson: `Dependency "libavformat" not found (tried pkg-config and cmake)`.
+    // A plain `Run-time dependency X found: NO` is only the feature summary:
+    // when the configure step succeeds it names an optional dependency that
+    // the project already decided to build without, so it must not become a
+    // package installation. Required dependencies abort with the ERROR line.
     let meson_dep_re = compiled_regex(r#"(?i)dependency\s+"?([A-Za-z0-9_+.\-]+)"?\s+not found"#);
-    let meson_found_no_re = compiled_regex(
-        r"(?i)(?:run-time|build-time)?\s*dependency\s+([A-Za-z0-9_+.\-]+)\s+found:\s*NO",
+    // With --wrap-mode=nodownload a required dependency that only exists as a
+    // downloadable fallback aborts here. The dependency is named on the line
+    // before; optional fallbacks are disabled without this ERROR.
+    let meson_wrap_re = compiled_regex(
+        r"(?i)Looking for a fallback subproject for the dependency\s+([A-Za-z0-9_+.\-]+)",
     );
     let meson_program_re = compiled_regex(r"(?i)program\s+'([^']+)'\s+found:\s*NO");
     // Bundled find modules: "Neither Imath (OpenEXR v3) nor IlmBase ... can be found!"
@@ -3681,6 +3687,7 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let mut deps: Vec<MissingDep> = Vec::new();
     let mut in_cmake_error = false;
     let mut cmake_block_has_module = false;
+    let mut meson_wrap_dependency: Option<String> = None;
 
     for line in output.lines() {
         let trimmed = line.trim();
@@ -3748,10 +3755,20 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         for caps in pkg2_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
         }
-        for caps in meson_dep_re.captures_iter(trimmed) {
-            push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
+        if let Some(caps) = meson_wrap_re.captures(trimmed) {
+            meson_wrap_dependency = Some(caps[1].to_string());
         }
-        for caps in meson_found_no_re.captures_iter(trimmed) {
+        if lower.contains("error: automatic wrap-based subproject downloading is disabled") {
+            if let Some(name) = meson_wrap_dependency.take() {
+                push_unique(&mut deps, MissingDep::PkgConfig(name));
+            }
+        } else if !lower.contains("error")
+            && lower.contains("subproject ")
+            && lower.contains("is buildable: no")
+        {
+            meson_wrap_dependency = None;
+        }
+        for caps in meson_dep_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
         }
         for caps in meson_program_re.captures_iter(trimmed) {
@@ -6182,6 +6199,49 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             deps.iter()
                 .any(|dep| matches!(dep, MissingDep::PkgConfig(name) if name == "libavformat")),
             "{deps:?}"
+        );
+
+        // A successful Meson configure lists optional dependencies as
+        // "found: NO". They are already disabled and must not be installed.
+        let optional = analyze_output(
+            "Run-time dependency libinotify found: NO (tried pkgconfig and cmake)\n\
+             Run-time dependency epoll-shim found: NO (tried pkgconfig and cmake)\n\
+             Build targets in project: 42\n",
+        );
+        assert!(
+            !optional.iter().any(|dep| matches!(
+                dep,
+                MissingDep::PkgConfig(name) if name == "libinotify" || name == "epoll-shim"
+            )),
+            "{optional:?}"
+        );
+
+        // A required dependency that exists only as a downloadable fallback
+        // reports the wrap error; the preceding line names the package.
+        let wrapped = analyze_output(
+            "Run-time dependency fmt found: NO (tried pkgconfig and cmake)\n\
+             Looking for a fallback subproject for the dependency fmt\n\
+             ERROR: Subproject fmt is buildable: NO\n\
+             ERROR: Automatic wrap-based subproject downloading is disabled\n",
+        );
+        assert!(
+            wrapped
+                .iter()
+                .any(|dep| matches!(dep, MissingDep::PkgConfig(name) if name == "fmt")),
+            "{wrapped:?}"
+        );
+        // An optional fallback is disabled without the fatal wrap error.
+        let optional_wrap = analyze_output(
+            "Looking for a fallback subproject for the dependency libcava\n\
+             Automatic wrap-based subproject downloading is disabled\n\
+             Subproject libcava is buildable: NO (disabling)\n\
+             Message: cava is not found. Building waybar without cava\n",
+        );
+        assert!(
+            !optional_wrap
+                .iter()
+                .any(|dep| matches!(dep, MissingDep::PkgConfig(name) if name == "libcava")),
+            "{optional_wrap:?}"
         );
 
         let tools = analyze_output("Program 'nasm' found: NO");

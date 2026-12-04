@@ -296,7 +296,11 @@ the repository structure or the workflow changes.
   subprojects are not downloaded during a build, while subprojects shipped in
   the repository still work. If the source contains `.scd` files or `scdoc` in
   a `meson.build`, `scdoc` is pre-installed so the project's man pages are
-  actually generated.
+  actually generated. Only an explicit Meson `ERROR: Dependency ... not found`
+  names a required missing dependency; `Run-time dependency ... found: NO` in a
+  successful configure is an optional feature and is not installed. If a
+  required dependency exists only as a downloadable fallback, the wrap error
+  names it and the distribution package is installed instead.
 - A linker error where a static archive references another archive
   (`undefined reference` together with `.a(`) is retried once with
   `-Wl,--start-group` in `CMAKE_EXE_LINKER_FLAGS` and `-Wl,--end-group` in
