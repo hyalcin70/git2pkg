@@ -184,6 +184,15 @@ impl Texts {
             "Options de compilation",
         )
     }
+    pub fn build_options_refresh(&self) -> &'static str {
+        self.get(
+            "Refresh",
+            "Aktualisieren",
+            "Yenile",
+            "Actualizar",
+            "Actualiser",
+        )
+    }
     pub fn build_options_project(&self) -> &'static str {
         self.get("Project:", "Projekt:", "Proje:", "Proyecto:", "Projet :")
     }

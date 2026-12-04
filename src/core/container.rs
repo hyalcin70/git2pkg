@@ -2309,7 +2309,10 @@ pub struct BuildOptionScan {
 /// Clone the project and read its Cargo features and CMake/Meson options.
 /// The caller never applies an option automatically; this only feeds the
 /// selection dialog.
-pub fn detect_build_options(config: &BuildConfig) -> Result<BuildOptionScan, String> {
+pub fn detect_build_options(
+    config: &BuildConfig,
+    refresh: bool,
+) -> Result<BuildOptionScan, String> {
     let texts = Texts::new(config.language);
     let (tx, rx) = std::sync::mpsc::channel();
     let mut work: Option<PathBuf> = None;
@@ -2324,7 +2327,12 @@ pub fn detect_build_options(config: &BuildConfig) -> Result<BuildOptionScan, Str
             src
         } else {
             let cache = repo_cache_path(&config.url);
-            if let Err(error) = quick_repo_cache(&config.url, &cache, &tx) {
+            let prepared = if refresh {
+                prepare_repo_cache(&config.url, &cache, &tx)
+            } else {
+                quick_repo_cache(&config.url, &cache, &tx)
+            };
+            if let Err(error) = prepared {
                 return Err(if error == "clone failed" {
                     texts.err_clone_failed().to_string()
                 } else {

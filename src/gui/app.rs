@@ -18,7 +18,7 @@ use arboard::GetExtLinux;
 #[cfg(target_os = "linux")]
 use arboard::{LinuxClipboardKind, SetExtLinux};
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -815,7 +815,29 @@ impl Git2PkgApp {
         let (tx, rx) = mpsc::channel();
         self.option_rx = Some(rx);
         std::thread::spawn(move || {
-            let result = detect_build_options(&config);
+            let result = detect_build_options(&config, false);
+            let _ = tx.send(result);
+        });
+    }
+
+    /// Reload the repository and its options on explicit request.
+    fn refresh_build_options(&mut self) {
+        if self.option_rx.is_some() || self.building {
+            return;
+        }
+        let (url, strategy) = {
+            let Some(dialog) = self.option_dialog.as_mut() else {
+                return;
+            };
+            dialog.loading = true;
+            dialog.error = None;
+            (dialog.url.clone(), dialog.strategy)
+        };
+        let config = self.build_config(url, strategy, false);
+        let (tx, rx) = mpsc::channel();
+        self.option_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = detect_build_options(&config, true);
             let _ = tx.send(result);
         });
     }
@@ -1310,7 +1332,31 @@ impl Git2PkgApp {
             match rx.try_recv() {
                 Ok(Ok(scan)) => {
                     if let Some(dialog) = self.option_dialog.as_mut() {
-                        dialog.options = scan.options;
+                        // A refresh keeps the user's choices for options that
+                        // still exist; newly declared options start at their
+                        // project default.
+                        let previous: HashMap<(String, String), (bool, String)> = dialog
+                            .options
+                            .iter()
+                            .map(|option| {
+                                (
+                                    (option.source.clone(), option.name.clone()),
+                                    (option.selected, option.value.clone()),
+                                )
+                            })
+                            .collect();
+                        let mut options = scan.options;
+                        for option in &mut options {
+                            if let Some((selected, value)) =
+                                previous.get(&(option.source.clone(), option.name.clone()))
+                            {
+                                option.selected = *selected;
+                                if !value.is_empty() {
+                                    option.value = value.clone();
+                                }
+                            }
+                        }
+                        dialog.options = options;
                         dialog.build_system = scan.build_system;
                         dialog.python_frontend = scan.python_frontend;
                         dialog.loading = false;
@@ -1974,6 +2020,7 @@ impl eframe::App for Git2PkgApp {
         if let Some(mut dialog) = self.option_dialog.take() {
             let mut start = false;
             let mut cancel = false;
+            let mut refresh = false;
             egui::Window::new(texts.build_options_title())
                 .default_pos(ctx.available_rect().center() - egui::vec2(330.0, 260.0))
                 .resizable(true)
@@ -1983,7 +2030,12 @@ impl eframe::App for Git2PkgApp {
                 .frame(dialog_frame(ctx))
                 .show(ctx, |ui| {
                     ui.set_max_width(660.0);
-                    ui.label(texts.build_options_project());
+                    ui.horizontal(|ui| {
+                        ui.label(texts.build_options_project());
+                        if !dialog.loading && ui.link(texts.build_options_refresh()).clicked() {
+                            refresh = true;
+                        }
+                    });
                     ui.monospace(dialog.url.as_str());
                     ui.add_space(4.0);
                     if dialog.loading {
@@ -2128,6 +2180,9 @@ impl eframe::App for Git2PkgApp {
                 self.hint = Some(texts.build_cancelled_hint().to_string());
             } else {
                 self.option_dialog = Some(dialog);
+                if refresh {
+                    self.refresh_build_options();
+                }
             }
         }
 
@@ -3645,6 +3700,7 @@ mod tests {
             for text in [
                 texts.build_options_title(),
                 texts.build_options_project(),
+                texts.build_options_refresh(),
                 texts.build_options_loading(),
                 texts.build_options_none(),
                 texts.build_options_extra(),
