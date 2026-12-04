@@ -7655,15 +7655,76 @@ if [ -n "$ui_dir" ]; then
   find "$ui_repo" -path "$ui_repo/$ui_dir" -prune -o \( -name node_modules -o -name .git -o -name __pycache__ \) -prune -o -type f \( -name 'index.html' -o -name '*.js' -o -name '*.css' \) -print 2>/dev/null | sort > "$ui_before" || true
   # npm needs a writable cache when the build runs as root; a failing build
   # must never leave a Python package without its frontend assets.
+  ui_frontend_run() {
   ( export HOME=/tmp; cd "$ui_dir"
     case "$ui_pm" in
       pnpm) command -v pnpm >/dev/null 2>&1 || corepack enable pnpm >/dev/null 2>&1 || npm install -g pnpm
-            ( pnpm install --frozen-lockfile || pnpm install ) && pnpm run "$ui_build" $ui_build_args ;;
+            # Corepack can hand out a pnpm that its own Node.js cannot load
+            # (for example pnpm 11 on Node 20). Install a compatible major into
+            # a private prefix and call it directly, so no corepack shim or
+            # global PATH entry can shadow it.
+            ui_pnpm=pnpm
+            ui_pnpm_tool="${G2P_PNPM_TOOL:-/work/.pnpm-tool}"
+            if ! pnpm --version >/dev/null 2>&1; then
+              echo "[python] pnpm cannot run with this Node.js - installing a compatible version" >&2
+              for fallback in 10 9; do
+                rm -rf "$ui_pnpm_tool"
+                npm install --prefix "$ui_pnpm_tool" "pnpm@$fallback" >/dev/null 2>&1 || continue
+                if "$ui_pnpm_tool/node_modules/.bin/pnpm" --version >/dev/null 2>&1; then
+                  ui_pnpm="$ui_pnpm_tool/node_modules/.bin/pnpm"
+                  break
+                fi
+              done
+            fi
+            "$ui_pnpm" --version >/dev/null 2>&1 || { echo "[python] no usable pnpm available" >&2; exit 1; }
+            ( "$ui_pnpm" install --frozen-lockfile || "$ui_pnpm" install ) && "$ui_pnpm" run "$ui_build" $ui_build_args ;;
       yarn) command -v yarn >/dev/null 2>&1 || corepack enable yarn >/dev/null 2>&1 || npm install -g yarn
             ( yarn install --frozen-lockfile || yarn install ) && yarn run "$ui_build" $ui_build_args ;;
       *)    ( npm ci || npm install ) && npm run "$ui_build" $ui_build_args ;;
     esac
-  ) || exit 1
+  )
+  }
+  ui_frontend_log=/tmp/g2p_frontend_build.$$
+  if ! ui_frontend_run 2>&1 | tee "$ui_frontend_log"; then
+    node_req=$(grep -m1 -oE 'requires a minimum Node.js version of v[0-9][0-9.]*' "$ui_frontend_log" || true)
+    node_req=${node_req##*v}
+    if [ -z "$node_req" ]; then
+      exit 1
+    fi
+    echo "[python] frontend needs Node.js $node_req - installing it locally" >&2
+    node_arch=$(uname -m)
+    case "$node_arch" in
+      x86_64|amd64) node_arch=x64 ;;
+      aarch64|arm64) node_arch=arm64 ;;
+      *) echo "[python] unsupported CPU for the Node.js download: $node_arch" >&2; exit 1 ;;
+    esac
+    rm -rf /work/node
+    mkdir -p /work/node
+    python3 - "$node_req" "$node_arch" /work/node <<'G2P_NODE_EOF'
+import os
+import sys
+import tarfile
+import urllib.request
+
+version, arch, dest = sys.argv[1], sys.argv[2], sys.argv[3]
+url = f"https://nodejs.org/dist/v{version}/node-v{version}-linux-{arch}.tar.gz"
+archive = os.path.join(dest, "node.tar.gz")
+urllib.request.urlretrieve(url, archive)
+with tarfile.open(archive, "r:gz") as tar:
+    try:
+        tar.extractall(dest, filter="data")
+    except TypeError:
+        tar.extractall(dest)
+os.remove(archive)
+G2P_NODE_EOF
+    export PATH="/work/node/node-v$node_req-linux-$node_arch/bin:$PATH"
+    # Native addons were installed against the old Node ABI.
+    rm -rf "$ui_dir/node_modules"
+    if ! ui_frontend_run 2>&1 | tee -a "$ui_frontend_log"; then
+      echo "[python] frontend build still fails with Node.js $node_req" >&2
+      exit 1
+    fi
+  fi
   # Nested layouts are common: dist/<app>/browser/index.html sits three
   # levels deep, so the search goes down and takes the directory of the hit.
   ui_out=""
@@ -10235,6 +10296,7 @@ mod tests {
             .env("G2P_BIN", bin)
             .env("G2P_FRONTEND_DIR", staged)
             .env("G2P_SOURCE_DIR", &work)
+            .env("G2P_PNPM_TOOL", root.join("pnpm-tool"))
             .status()
             .expect("bash");
         let calls = fs::read_to_string(&marker)
@@ -10347,6 +10409,63 @@ mod tests {
         assert!(ok, "{calls:?}");
         assert!(
             calls.iter().any(|call| call == "corepack enable pnpm"),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|call| call == "pnpm run build"),
+            "{calls:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_corepack_pnpm_that_cannot_run_falls_back_to_a_compatible_major() {
+        let root =
+            std::env::temp_dir().join(format!("g2p-py-pnpm-fallback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(root.join("work")).unwrap();
+        let staged = root.join("staged");
+
+        fake_frontend_tool(
+            &bin,
+            "npm",
+            r#"echo "npm $*" >> "$G2P_MARKER"
+case "$*" in
+  *"pnpm@10"*)
+    mkdir -p "$G2P_PNPM_TOOL/node_modules/.bin"
+    printf '#!/bin/sh
+echo "pnpm $*" >> "$G2P_MARKER"
+' > "$G2P_PNPM_TOOL/node_modules/.bin/pnpm"
+    chmod +x "$G2P_PNPM_TOOL/node_modules/.bin/pnpm" ;;
+esac"#,
+        );
+        fake_frontend_tool(
+            &bin,
+            "corepack",
+            r#"echo "corepack $*" >> "$G2P_MARKER"
+printf '#!/bin/sh
+if [ "$1" = "--version" ]; then exit 1; fi
+echo "pnpm $*" >> "$G2P_MARKER"
+' > "$G2P_BIN/pnpm"
+chmod +x "$G2P_BIN/pnpm""#,
+        );
+        fake_frontend_tool(&bin, "python3", "echo \"python3 $*\" >> \"$G2P_MARKER\"");
+
+        let (ok, calls) = run_frontend_build(
+            &root,
+            &bin,
+            "{\"packageManager\":\"pnpm@11.15.1\"}",
+            Some(("pnpm-lock.yaml", "lockfileVersion: 9.0\n")),
+            &[],
+            &staged,
+        );
+        assert!(ok, "{calls:?}");
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.contains("--prefix") && call.contains("pnpm@10")),
             "{calls:?}"
         );
         assert!(
@@ -10820,7 +10939,13 @@ mod tests {
             "build:production",
             "build:prod",
             "angular.json",
-            "pnpm run \"$ui_build\"",
+            "\"$ui_pnpm\" run \"$ui_build\"",
+            "pnpm@$fallback",
+            "for fallback in 10 9",
+            "G2P_PNPM_TOOL",
+            "requires a minimum Node.js version of",
+            "https://nodejs.org/dist/",
+            "/work/node",
             "yarn run \"$ui_build\"",
             "npm ci",
             "npm install",

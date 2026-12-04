@@ -209,7 +209,10 @@ the repository structure or the workflow changes.
   failed frontend build never yields a package without its assets. If Corepack
   provides a pnpm that the container's Node.js cannot load (for example pnpm 11
   on Node 20), the step retries once with a compatible pnpm major (10, then 9)
-  installed through npm before it fails. A
+  installed through npm before it fails. If the frontend tool itself demands a
+  newer Node.js (`requires a minimum Node.js version of v...`), that Node
+  release is downloaded from nodejs.org into `/work/node`, `node_modules` is
+  rebuilt and the frontend step is retried once. A
   `build:prod`/`build:production` script or an Angular workspace
   (`angular.json`) selects the production build, because a dev build is
   unminified and may embed localhost URLs. Build flags follow the package
