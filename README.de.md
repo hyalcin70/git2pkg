@@ -147,6 +147,7 @@ per GUI nutzbar.
   `cargo build`, dessen Fehler `--features …` nennt, wird einmal mit genau
   diesen Flags wiederholt.
 - Wie git2pkg Schritt für Schritt funktioniert: [`docs/how-it-works.de.md`](docs/how-it-works.de.md).
+- Sicherheitsrichtlinie und Meldeweg: [`SECURITY.de.md`](SECURITY.de.md).
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 - Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.
