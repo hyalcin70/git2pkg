@@ -214,6 +214,15 @@ impl Texts {
             "Options CMake/Meson supplémentaires (KEY=VALUE) :",
         )
     }
+    pub fn build_options_advanced(&self) -> &'static str {
+        self.get(
+            "Set additional options manually",
+            "Zusätzliche Optionen manuell setzen",
+            "Ek seçenekleri elle ayarla",
+            "Establecer opciones adicionales manualmente",
+            "Définir des options supplémentaires manuellement",
+        )
+    }
     pub fn build_options_skip_frontend(&self) -> &'static str {
         self.get(
             "Skip the Python frontend (Python only)",

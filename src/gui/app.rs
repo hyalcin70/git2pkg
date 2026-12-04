@@ -53,6 +53,8 @@ struct OptionDialog {
     error: Option<String>,
     extra_defines: String,
     without_frontend: bool,
+    /// The manual fallback is hidden until the user asks for it.
+    show_extra: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -802,6 +804,7 @@ impl Git2PkgApp {
             error: None,
             extra_defines: String::new(),
             without_frontend: false,
+            show_extra: false,
         });
         let config = self.build_config(url, BuildStrategy::Default, false);
         let (tx, rx) = mpsc::channel();
@@ -2061,22 +2064,33 @@ impl eframe::App for Git2PkgApp {
                                     }
                                 });
                         }
-                        ui.separator();
-                        ui.label(texts.build_options_extra());
-                        ui.add(
-                            egui::TextEdit::singleline(&mut dialog.extra_defines)
-                                .hint_text("KEY=VALUE KEY=VALUE")
-                                .desired_width(420.0),
-                        );
-                        ui.checkbox(
-                            &mut dialog.without_frontend,
-                            texts.build_options_skip_frontend(),
-                        );
-                        ui.label(
-                            egui::RichText::new(texts.build_options_note())
-                                .small()
-                                .weak(),
-                        );
+                        // The manual field is a fallback for options that are
+                        // not declared in the manifests. Hide it unless the
+                        // project can actually consume CMake/Meson defines.
+                        let can_take_manual = dialog.options.is_empty()
+                            || dialog.options.iter().any(|option| option.source != "cargo");
+                        if can_take_manual {
+                            ui.separator();
+                            if dialog.show_extra {
+                                ui.label(texts.build_options_extra());
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut dialog.extra_defines)
+                                        .hint_text("KEY=VALUE KEY=VALUE")
+                                        .desired_width(420.0),
+                                );
+                                ui.checkbox(
+                                    &mut dialog.without_frontend,
+                                    texts.build_options_skip_frontend(),
+                                );
+                                ui.label(
+                                    egui::RichText::new(texts.build_options_note())
+                                        .small()
+                                        .weak(),
+                                );
+                            } else if ui.link(texts.build_options_advanced()).clicked() {
+                                dialog.show_extra = true;
+                            }
+                        }
                     }
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -3621,6 +3635,7 @@ mod tests {
                 texts.build_options_none(),
                 texts.build_options_extra(),
                 texts.build_options_skip_frontend(),
+                texts.build_options_advanced(),
                 texts.build_options_note(),
                 texts.build_options_detection_failed(),
                 texts.build_options_detection_fallback(),
