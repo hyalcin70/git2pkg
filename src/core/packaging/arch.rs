@@ -3,6 +3,7 @@
 use super::{line_echo, metadata_line, PackageContext};
 
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
+    let target = ctx.target;
     let mut lines = vec![
         line_echo("[pkg] building Arch package"),
         "id builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder".to_string(),
@@ -19,7 +20,12 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
             "chown -R builder:builder /work/src /work/dist /work/cargo-target /work/cargo-home /work/ccache".to_string(),
             "su builder -c 'export CARGO_TARGET_DIR=/work/cargo-target; export CARGO_HOME=/work/cargo-home; export CCACHE_DIR=/work/ccache; cd /work/src && makepkg -s --noconfirm'".to_string(),
             "rm -f /work/src/*-debug-*.pkg.tar.zst".to_string(),
-            "cp /work/src/*.pkg.tar.zst /work/dist/".to_string(),
+            format!(
+                r#"for pkgfile in /work/src/*.pkg.tar.zst; do
+  [ -f "$pkgfile" ] || continue
+  cp "$pkgfile" "/work/dist/$(basename "$pkgfile" .pkg.tar.zst)-{target}.pkg.tar.zst"
+done"#
+            ),
         ]);
         return lines;
     }
@@ -144,7 +150,7 @@ if [ -d /work/out/etc ]; then
   done < <(cd /work/out && find etc -type f 2>/dev/null || true)
 fi
 (cd /work/out && bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO "${{entries[@]}}")
-(cd /work/out && bsdtar --zstd --options zstd:compression-level=20 -cf "/work/dist/{name}-{version}-1-{arch}.pkg.tar.zst" .PKGINFO .MTREE "${{entries[@]}}")
+(cd /work/out && bsdtar --zstd --options zstd:compression-level=20 -cf "/work/dist/{name}-{version}-1-{arch}-{target}.pkg.tar.zst" .PKGINFO .MTREE "${{entries[@]}}")
 rm -f /work/out/.PKGINFO /work/out/.MTREE"#,
         name = ctx.name,
         version = version,
@@ -152,6 +158,7 @@ rm -f /work/out/.PKGINFO /work/out/.MTREE"#,
         license = metadata_line(ctx.license),
         url = metadata_line(ctx.url),
         arch = ctx.arch.arch(),
+        target = ctx.target,
     ));
     lines
 }
@@ -178,6 +185,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -209,6 +217,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -218,6 +227,7 @@ mod tests {
         assert!(script.contains("NEEDED"));
         assert!(script.contains("pacman -Qoq"));
         assert!(script.contains(".PKGINFO"));
+        assert!(script.contains("-test-target.pkg.tar.zst"), "{script}");
         assert!(script.contains("depend = $dep"));
         // /etc files are marked as backup.
         assert!(script.contains("backup = $conf"), "{script}");
@@ -254,6 +264,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",
@@ -279,6 +290,7 @@ mod tests {
             asset_step: "true",
             runtime_deps: &[],
             optional_deps: &[],
+            target: "test-target",
             description: "Test package",
             license: "MIT",
             url: "https://example.invalid",

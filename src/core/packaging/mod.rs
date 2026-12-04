@@ -11,6 +11,29 @@ pub mod verify;
 use crate::core::container::BuildStrategy;
 use crate::core::distro::DistroFamily;
 
+/// Filename-safe label for a target image. `ubuntu:24.04` becomes
+/// `ubuntu-24.04`; `opensuse/tumbleweed` becomes `opensuse-tumbleweed`.
+pub fn target_slug(image: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in image.trim().chars() {
+        let keep = ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-';
+        if keep {
+            slug.push(ch);
+            last_dash = ch == '-';
+        } else if !last_dash {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "target".to_string()
+    } else {
+        slug
+    }
+}
+
 /// Shell function that reports whether the configured distribution
 /// repositories provide a package. Output of `dnf` and `zypper` is captured
 /// first: a pipe that closes early would abort the step under `pipefail`.
@@ -110,6 +133,9 @@ pub struct PackageContext<'a> {
     pub license: &'a str,
     pub url: &'a str,
     pub family: &'a DistroFamily,
+    /// Sanitized target image, for example `debian-13` or `ubuntu-24.04`.
+    /// It keeps artifacts of different releases apart.
+    pub target: &'a str,
     pub strategy: BuildStrategy,
     pub has_pkgbuild: bool,
     pub arch: PackageArch,
@@ -558,6 +584,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn target_slug_is_filename_safe() {
+        assert_eq!(target_slug("ubuntu:24.04"), "ubuntu-24.04");
+        assert_eq!(target_slug("debian:13"), "debian-13");
+        assert_eq!(target_slug("opensuse/tumbleweed"), "opensuse-tumbleweed");
+        assert_eq!(target_slug("archlinux:latest"), "archlinux-latest");
+        assert_eq!(target_slug("  "), "target");
+    }
+
+    #[test]
     fn prereleases_sort_below_the_final_release_in_all_formats() {
         // Debian and RPM: `~` before the marker.
         assert_eq!(tilde_version("0.2.0.alpha.39"), "0.2.0~alpha.39");
@@ -783,6 +818,7 @@ mod tests {
                 asset_step: "true",
                 runtime_deps: &runtime,
                 optional_deps: &optional,
+                target: "test-target",
                 description: "Example",
                 license: "MIT",
                 url: "https://example.invalid",
@@ -853,6 +889,7 @@ mod tests {
                 asset_step: asset,
                 runtime_deps: &[],
                 optional_deps: &[],
+                target: "test-target",
                 description: "Test package",
                 license: "MIT",
                 url: "https://example.invalid",

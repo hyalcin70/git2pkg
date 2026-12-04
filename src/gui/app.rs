@@ -4,10 +4,12 @@
 use crate::core::container::{
     cached_repo_has_build_script, cached_repo_has_local_dependencies, cleanup_all_builds_with,
     cleanup_all_cache_with, container_engine_available, container_engine_installed,
-    default_output_dir, detect_engine, directory_size, human_size, next_untried_strategy,
-    remove_repo_cache, repo_cache_path, repository_slug, run_build, BuildConfig, BuildEvent,
+    default_output_dir, detect_build_options, detect_engine, directory_size, human_size,
+    next_untried_strategy, remove_repo_cache, repo_cache_path, repository_slug, run_build,
+    run_preflight, BuildConfig, BuildEvent, BuildOption, BuildOptionKind, BuildOptionScan,
     BuildOutcome, BuildStrategy, ContainerEngine, TargetFormat,
 };
+use crate::core::detector::BuildSystem;
 use crate::core::distro::{detect_distro, DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::MappingStore;
 use crate::gui::i18n::{Language, Texts, ThemeMode};
@@ -16,7 +18,7 @@ use arboard::GetExtLinux;
 #[cfg(target_os = "linux")]
 use arboard::{LinuxClipboardKind, SetExtLinux};
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -40,6 +42,22 @@ struct RepoCacheInfo {
     url: String,
     path: PathBuf,
     size: Arc<Mutex<Option<u64>>>,
+}
+
+/// Options detected from the project manifests, shown in a popup before the
+/// build starts. Nothing is preselected beyond the project defaults.
+struct OptionDialog {
+    url: String,
+    strategy: BuildStrategy,
+    options: Vec<BuildOption>,
+    loading: bool,
+    error: Option<String>,
+    extra_defines: String,
+    without_frontend: bool,
+    build_system: BuildSystem,
+    python_frontend: bool,
+    /// The manual fallback is hidden until the user asks for it.
+    show_extra: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +146,16 @@ pub struct Git2PkgApp {
     show_reset_confirm: bool,
     /// Package version without the Git snapshot suffix.
     clean_version: bool,
+    /// Experimental build options (prototype only). They are filled from the
+    /// option popup and reused by a retry; the form itself stays free of
+    /// permanent option fields.
+    build_defines: String,
+    build_features: String,
+    no_default_features: bool,
+    without_frontend: bool,
+    option_rx: Option<Receiver<Result<BuildOptionScan, String>>>,
+    option_dialog: Option<OptionDialog>,
+    preflight_rx: Option<Receiver<Result<crate::core::container::PreflightReport, String>>>,
     /// Offer to delete the clone cache after a successful build.
     cache_prompt: Option<RepoCacheInfo>,
     /// Cache of the failed repository for the error dialog.
@@ -159,6 +187,113 @@ impl Drop for Git2PkgApp {
     fn drop(&mut self) {
         self.discard_run_log_file();
     }
+}
+
+/// A define value is passed on the generated shell command line. Keep it to
+/// plain option syntax, never shell metacharacters.
+fn safe_option_value(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "._+-/:,".contains(ch))
+}
+
+fn safe_option_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|ch: char| ch.is_ascii_digit())
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Features to pass to Cargo. Project defaults stay in place unless the user
+/// unchecked one: then `--no-default-features` is required, otherwise the
+/// checkbox would have no effect.
+fn cargo_feature_selection(options: &[BuildOption]) -> (Vec<String>, bool) {
+    let cargo: Vec<&BuildOption> = options
+        .iter()
+        .filter(|option| {
+            option.source == "cargo" && matches!(option.kind, BuildOptionKind::Boolean { .. })
+        })
+        .collect();
+    let defaults: Vec<&str> = cargo
+        .iter()
+        .filter(|option| matches!(option.kind, BuildOptionKind::Boolean { default: true }))
+        .map(|option| option.name.as_str())
+        .collect();
+    let default_disabled = cargo.iter().any(|option| {
+        matches!(option.kind, BuildOptionKind::Boolean { default: true }) && !option.selected
+    });
+    let selected: Vec<String> = cargo
+        .iter()
+        .filter(|option| option.selected)
+        .map(|option| option.name.clone())
+        .collect();
+    if default_disabled {
+        return (selected, true);
+    }
+    // Passing a feature that is already part of the default set changes
+    // nothing. Only explicit additions are forwarded.
+    (
+        selected
+            .into_iter()
+            .filter(|name| !defaults.contains(&name.as_str()))
+            .collect(),
+        false,
+    )
+}
+
+/// CMake/Meson options that differ from the project default, in the
+/// `KEY=VALUE` form the generated build steps expect.
+fn option_defines(options: &[BuildOption]) -> Vec<String> {
+    let mut defines = Vec::new();
+    for option in options {
+        // Cargo features are passed as `--features`, never as a CMake/Meson
+        // define. A project can carry both manifests, so the source matters.
+        if option.source == "cargo" {
+            continue;
+        }
+        let value = match &option.kind {
+            BuildOptionKind::Boolean { default } => {
+                if option.selected == *default {
+                    continue;
+                }
+                match option.source.as_str() {
+                    "cmake" => {
+                        if option.selected {
+                            "ON".to_string()
+                        } else {
+                            "OFF".to_string()
+                        }
+                    }
+                    _ => {
+                        if option.selected {
+                            "true".to_string()
+                        } else {
+                            "false".to_string()
+                        }
+                    }
+                }
+            }
+            BuildOptionKind::Choice { default, .. } => {
+                if option.value == *default || option.value.is_empty() {
+                    continue;
+                }
+                option.value.clone()
+            }
+            BuildOptionKind::Text { default } => {
+                if option.value == *default || option.value.is_empty() {
+                    continue;
+                }
+                option.value.clone()
+            }
+        };
+        if !safe_option_name(&option.name) || !safe_option_value(&value) {
+            continue;
+        }
+        defines.push(format!("{}={}", option.name, value));
+    }
+    defines
 }
 
 /// Maximum content height of a dialog: the lower button area stays free.
@@ -453,6 +588,13 @@ impl Git2PkgApp {
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
             clean_version: settings.clean_version.unwrap_or(true),
+            build_defines: String::new(),
+            build_features: String::new(),
+            no_default_features: false,
+            without_frontend: false,
+            option_rx: None,
+            option_dialog: None,
+            preflight_rx: None,
             cache_prompt: None,
             failed_cache: None,
             cleanup_rx: None,
@@ -629,7 +771,96 @@ impl Git2PkgApp {
         self.manual_log_saved_attempt = None;
         self.last_workspace = None;
         let url = self.url.trim().to_string();
-        self.start_build_with(url, BuildStrategy::Default);
+        self.prepare_build_options(url);
+    }
+
+    /// Clone the project once, read its declared options and open the option
+    /// popup. The real build starts only after the user confirms.
+    fn prepare_build_options(&mut self, url: String) {
+        if self.building
+            || !self.engine_available
+            || self.option_dialog.is_some()
+            || self.option_rx.is_some()
+        {
+            return;
+        }
+        if url.is_empty() {
+            self.error = Some(self.texts().error_empty_url().to_string());
+            return;
+        }
+        if !crate::core::container::is_supported_url(&url) {
+            self.error = Some(self.texts().error_bad_scheme().to_string());
+            return;
+        }
+        self.url = url.clone();
+        self.persist_settings();
+        self.error = None;
+        self.hint = None;
+        self.option_dialog = Some(OptionDialog {
+            url: url.clone(),
+            strategy: BuildStrategy::Default,
+            options: Vec::new(),
+            loading: true,
+            error: None,
+            extra_defines: String::new(),
+            without_frontend: false,
+            build_system: BuildSystem::Unknown,
+            python_frontend: false,
+            show_extra: false,
+        });
+        let config = self.build_config(url, BuildStrategy::Default, false);
+        let (tx, rx) = mpsc::channel();
+        self.option_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = detect_build_options(&config, false);
+            let _ = tx.send(result);
+        });
+    }
+
+    /// Reload the repository and its options on explicit request.
+    fn refresh_build_options(&mut self) {
+        if self.option_rx.is_some() || self.building {
+            return;
+        }
+        let (url, strategy) = {
+            let Some(dialog) = self.option_dialog.as_mut() else {
+                return;
+            };
+            dialog.loading = true;
+            dialog.error = None;
+            (dialog.url.clone(), dialog.strategy)
+        };
+        let config = self.build_config(url, strategy, false);
+        let (tx, rx) = mpsc::channel();
+        self.option_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = detect_build_options(&config, true);
+            let _ = tx.send(result);
+        });
+    }
+
+    /// Feed the confirmed popup selection into the build configuration.
+    fn apply_option_dialog(&mut self, dialog: &OptionDialog) {
+        let (features, no_default_features) = cargo_feature_selection(&dialog.options);
+        let mut defines = option_defines(&dialog.options);
+        let extra: Vec<String> = dialog
+            .extra_defines
+            .split(|ch: char| ch.is_whitespace() || ch == ',')
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect();
+        for define in extra {
+            let Some((name, value)) = define.split_once('=') else {
+                continue;
+            };
+            if safe_option_name(name) && safe_option_value(value) {
+                defines.push(define);
+            }
+        }
+        self.build_features = features.join(" ");
+        self.no_default_features = no_default_features;
+        self.build_defines = defines.join(" ");
+        self.without_frontend = dialog.without_frontend;
     }
 
     /// Human-readable name of the next strategy in the active language.
@@ -862,6 +1093,105 @@ impl Git2PkgApp {
         self.failed_cache = Some(RepoCacheInfo { url, path, size });
     }
 
+    /// Experimental CLI-style options from the form.
+    fn build_option_env(&self) -> (String, Vec<String>) {
+        let split = |text: &str| -> Vec<String> {
+            text.split(|ch: char| ch.is_whitespace() || ch == ',')
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let defines: Vec<String> = split(&self.build_defines)
+            .into_iter()
+            .filter(|define| {
+                let Some((name, value)) = define.split_once('=') else {
+                    return false;
+                };
+                !name.is_empty()
+                    && !name.starts_with(|ch: char| ch.is_ascii_digit())
+                    && name
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                    && !value.is_empty()
+                    && value
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || "._+-/:,".contains(ch))
+            })
+            .collect();
+        let features: Vec<String> = split(&self.build_features)
+            .into_iter()
+            .filter(|feature| {
+                !feature.is_empty()
+                    && !feature.starts_with(|ch: char| ch.is_ascii_digit() || ch == '-')
+                    && feature
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            })
+            .collect();
+        let mut env = Vec::new();
+        if !defines.is_empty() {
+            let flags: Vec<String> = defines.iter().map(|define| format!("-D{define}")).collect();
+            env.push(format!("G2P_DEFINES={}", flags.join(" ")));
+        }
+        if self.without_frontend {
+            env.push("G2P_SKIP_FRONTEND=1".to_string());
+        }
+        let mut cargo_features = String::new();
+        if self.no_default_features {
+            cargo_features.push_str("--no-default-features");
+        }
+        if !features.is_empty() {
+            if !cargo_features.is_empty() {
+                cargo_features.push(' ');
+            }
+            cargo_features.push_str(&format!("--features {}", features.join(",")));
+        }
+        (cargo_features, env)
+    }
+
+    fn build_config(&self, url: String, strategy: BuildStrategy, carry: bool) -> BuildConfig {
+        let (cargo_features, extra_env) = self.build_option_env();
+        BuildConfig {
+            url,
+            git_ref: None,
+            clean_version: self.clean_version,
+            target: self.target.clone(),
+            target_distro: self.target_distro,
+            target_image: crate::core::distro::parse_target(self.target_image.trim())
+                .and_then(|(_, image)| image),
+            drop_cmake_config: None,
+            jobs: None,
+            cargo_features,
+            distro: self.distro.clone(),
+            engine: self.engine.clone(),
+            output_dir: self.output_dir.clone(),
+            language: self.language,
+            strategy,
+            repo_script: None,
+            cmake_compat: false,
+            cstdint_fix: false,
+            submodule_fix: false,
+            rustup_fix: false,
+            newer_gxx: false,
+            skip_deps: false,
+            include_dirs: Vec::new(),
+            extra_env,
+            preinstall: if carry {
+                self.resolved_packages.clone()
+            } else {
+                Vec::new()
+            },
+            preinstall_target: if carry {
+                self.resolved_target.clone()
+            } else {
+                None
+            },
+            workspace: self.last_workspace.clone(),
+            cancel_flag: self.cancel_flag.clone(),
+            container_id: self.container_id.clone(),
+        }
+    }
+
     fn start_build_with(&mut self, url: String, strategy: BuildStrategy) {
         if self.building || !self.engine_available {
             return;
@@ -924,47 +1254,33 @@ impl Git2PkgApp {
         let carry = self.state_selection.as_deref() == Some(selection.as_str());
         self.state_selection = Some(selection);
         self.tried_strategies.insert(strategy.key());
-        let config = BuildConfig {
-            url,
-            git_ref: None,
-            clean_version: self.clean_version,
-            target: self.target.clone(),
-            target_distro: self.target_distro,
-            target_image: crate::core::distro::parse_target(self.target_image.trim())
-                .and_then(|(_, image)| image),
-            drop_cmake_config: None,
-            jobs: None,
-            cargo_features: String::new(),
-            distro: self.distro.clone(),
-            engine: self.engine.clone(),
-            output_dir: self.output_dir.clone(),
-            language: self.language,
-            strategy,
-            repo_script: None,
-            cmake_compat: false,
-            cstdint_fix: false,
-            submodule_fix: false,
-            rustup_fix: false,
-            newer_gxx: false,
-            skip_deps: false,
-            include_dirs: Vec::new(),
-            extra_env: Vec::new(),
-            preinstall: if carry {
-                self.resolved_packages.clone()
-            } else {
-                Vec::new()
-            },
-            preinstall_target: if carry {
-                self.resolved_target.clone()
-            } else {
-                None
-            },
-            workspace: self.last_workspace.clone(),
-            cancel_flag: self.cancel_flag.clone(),
-            container_id: self.container_id.clone(),
-        };
+        let config = self.build_config(url, strategy, carry);
         std::thread::spawn(move || run_build(config, tx));
         self.receiver = Some(rx);
+    }
+
+    /// Experimental preflight from the form.
+    fn start_preflight(&mut self) {
+        if self.building || !self.engine_available {
+            return;
+        }
+        let url = self.url.trim().to_string();
+        if url.is_empty() {
+            self.error = Some(self.texts().error_empty_url().to_string());
+            return;
+        }
+        if !crate::core::container::is_supported_url(&url) {
+            self.error = Some(self.texts().error_bad_scheme().to_string());
+            return;
+        }
+        let mut config = self.build_config(url, BuildStrategy::Default, false);
+        let (tx, rx) = mpsc::channel();
+        self.preflight_rx = Some(rx);
+        self.note_log("[preflight] checking the target toolchain...");
+        std::thread::spawn(move || {
+            let result = run_preflight(&mut config);
+            let _ = tx.send(result);
+        });
     }
 
     /// User cancellation: set the flag and release the interface immediately.
@@ -1009,6 +1325,83 @@ impl Git2PkgApp {
 
     fn poll(&mut self, ctx: &egui::Context) {
         let mut changed = false;
+        if let Some(rx) = self.option_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(scan)) => {
+                    if let Some(dialog) = self.option_dialog.as_mut() {
+                        // A refresh keeps the user's choices for options that
+                        // still exist; newly declared options start at their
+                        // project default.
+                        let previous: HashMap<(String, String), (bool, String)> = dialog
+                            .options
+                            .iter()
+                            .map(|option| {
+                                (
+                                    (option.source.clone(), option.name.clone()),
+                                    (option.selected, option.value.clone()),
+                                )
+                            })
+                            .collect();
+                        let mut options = scan.options;
+                        for option in &mut options {
+                            if let Some((selected, value)) =
+                                previous.get(&(option.source.clone(), option.name.clone()))
+                            {
+                                option.selected = *selected;
+                                if !value.is_empty() {
+                                    option.value = value.clone();
+                                }
+                            }
+                        }
+                        dialog.options = options;
+                        dialog.build_system = scan.build_system;
+                        dialog.python_frontend = scan.python_frontend;
+                        dialog.loading = false;
+                        dialog.error = None;
+                    }
+                    changed = true;
+                }
+                Ok(Err(error)) => {
+                    if let Some(dialog) = self.option_dialog.as_mut() {
+                        dialog.loading = false;
+                        dialog.error = Some(error);
+                    }
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => self.option_rx = Some(rx),
+                Err(TryRecvError::Disconnected) => {
+                    if let Some(dialog) = self.option_dialog.as_mut() {
+                        if dialog.loading {
+                            dialog.loading = false;
+                            dialog.error =
+                                Some("option detection stopped unexpectedly".to_string());
+                        }
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if let Some(rx) = self.preflight_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(report)) => {
+                    for line in &report.lines {
+                        self.append_live_log(line);
+                    }
+                    self.hint = Some(if report.ok {
+                        "Preflight: all declared requirements are satisfied.".to_string()
+                    } else {
+                        "Preflight: target cannot satisfy a declared requirement.".to_string()
+                    });
+                    changed = true;
+                }
+                Ok(Err(error)) => {
+                    self.error = Some(format!("Preflight: {error}"));
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => self.preflight_rx = Some(rx),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
         let mut clear_receiver = false;
         let mut clear_install_receiver = false;
         let mut offer_cache = false;
@@ -1377,7 +1770,7 @@ fn is_system_package(path: &Path) -> bool {
 
 impl eframe::App for Git2PkgApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.building {
+        if self.building || self.option_rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if ctx.input(|i| i.viewport().close_requested())
@@ -1616,6 +2009,177 @@ impl eframe::App for Git2PkgApp {
             }
             if reset {
                 self.reset_learned_rules();
+            }
+        }
+
+        // Build option popup: shown once the project manifests have been read.
+        // The build itself starts only after the user confirms.
+        if let Some(mut dialog) = self.option_dialog.take() {
+            let mut start = false;
+            let mut cancel = false;
+            let mut refresh = false;
+            egui::Window::new(texts.build_options_title())
+                .default_pos(ctx.available_rect().center() - egui::vec2(330.0, 260.0))
+                .resizable(true)
+                .collapsible(false)
+                .movable(true)
+                .constrain(true)
+                .frame(dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.set_max_width(660.0);
+                    ui.horizontal(|ui| {
+                        ui.label(texts.build_options_project());
+                        if !dialog.loading && ui.link(texts.build_options_refresh()).clicked() {
+                            refresh = true;
+                        }
+                    });
+                    ui.monospace(dialog.url.as_str());
+                    ui.add_space(4.0);
+                    if dialog.loading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(texts.build_options_loading());
+                        });
+                    } else {
+                        if let Some(error) = &dialog.error {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(220, 60, 60),
+                                texts.build_options_detection_failed().replace("{}", error),
+                            );
+                            ui.label(texts.build_options_detection_fallback());
+                        }
+                        if dialog.options.is_empty() {
+                            ui.label(texts.build_options_none());
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .max_height(340.0)
+                                .show(ui, |ui| {
+                                    for (source, label) in [
+                                        ("cargo", texts.build_options_cargo_group()),
+                                        ("cmake", texts.build_options_cmake_group()),
+                                        ("meson", texts.build_options_meson_group()),
+                                    ] {
+                                        let indices: Vec<usize> = dialog
+                                            .options
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(_, option)| option.source == source)
+                                            .map(|(index, _)| index)
+                                            .collect();
+                                        if indices.is_empty() {
+                                            continue;
+                                        }
+                                        ui.add_space(6.0);
+                                        ui.strong(label);
+                                        for index in indices {
+                                            let option = &mut dialog.options[index];
+                                            let name = option.name.clone();
+                                            match &mut option.kind {
+                                                BuildOptionKind::Boolean { .. } => {
+                                                    ui.checkbox(&mut option.selected, &name);
+                                                }
+                                                BuildOptionKind::Text { .. } => {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(&name);
+                                                        ui.add(
+                                                            egui::TextEdit::singleline(
+                                                                &mut option.value,
+                                                            )
+                                                            .desired_width(280.0),
+                                                        );
+                                                    });
+                                                }
+                                                BuildOptionKind::Choice { choices, .. } => {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(&name);
+                                                        egui::ComboBox::from_id_salt((
+                                                            option.source.clone(),
+                                                            name.clone(),
+                                                        ))
+                                                        .selected_text(option.value.clone())
+                                                        .show_ui(ui, |ui| {
+                                                            for choice in choices.iter() {
+                                                                ui.selectable_value(
+                                                                    &mut option.value,
+                                                                    choice.clone(),
+                                                                    choice,
+                                                                );
+                                                            }
+                                                        });
+                                                    });
+                                                }
+                                            }
+                                            if !option.description.is_empty() {
+                                                ui.label(
+                                                    egui::RichText::new(&option.description)
+                                                        .small()
+                                                        .weak(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                });
+                        }
+                        if dialog.python_frontend {
+                            ui.separator();
+                            ui.checkbox(
+                                &mut dialog.without_frontend,
+                                texts.build_options_skip_frontend(),
+                            );
+                        }
+                        // The manual field is a fallback for options that are
+                        // not declared in the manifests. Hide it unless the
+                        // project can actually consume CMake/Meson defines.
+                        let can_take_manual =
+                            dialog.options.iter().any(|option| option.source != "cargo")
+                                || matches!(
+                                    dialog.build_system,
+                                    BuildSystem::CMake | BuildSystem::Meson | BuildSystem::Unknown
+                                );
+                        if can_take_manual {
+                            ui.separator();
+                            if dialog.show_extra {
+                                ui.label(texts.build_options_extra());
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut dialog.extra_defines)
+                                        .hint_text("KEY=VALUE KEY=VALUE")
+                                        .desired_width(420.0),
+                                );
+                                ui.label(
+                                    egui::RichText::new(texts.build_options_note())
+                                        .small()
+                                        .weak(),
+                                );
+                            } else if ui.link(texts.build_options_advanced()).clicked() {
+                                dialog.show_extra = true;
+                            }
+                        }
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!dialog.loading, egui::Button::new(texts.build_start()))
+                            .clicked()
+                        {
+                            start = true;
+                        }
+                        if ui.button(texts.cancel()).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if start {
+                self.apply_option_dialog(&dialog);
+                self.option_rx = None;
+                self.start_build_with(dialog.url.clone(), dialog.strategy);
+            } else if cancel {
+                self.option_rx = None;
+                self.hint = Some(texts.build_cancelled_hint().to_string());
+            } else {
+                self.option_dialog = Some(dialog);
+                if refresh {
+                    self.refresh_build_options();
+                }
             }
         }
 
@@ -2559,6 +3123,27 @@ impl eframe::App for Git2PkgApp {
                                 }
                             });
 
+                            // Build options are detected when a build starts and
+                            // shown in a popup; the form keeps no permanent
+                            // option fields.
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        !self.building
+                                            && self.engine_available
+                                            && self.option_dialog.is_none(),
+                                        egui::Button::new(texts.check_requirements()),
+                                    )
+                                    .on_hover_text(
+                                        "Read the project's declared minimum versions and \
+                                         compare them with the target image.",
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_preflight();
+                                }
+                            });
+
                             // Row 5: the local rule base - export/import for
                             // sharing with other users.
                             form_row(
@@ -2990,6 +3575,151 @@ mod install_launcher_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn option(
+        name: &str,
+        source: &str,
+        kind: BuildOptionKind,
+        selected: bool,
+        value: &str,
+    ) -> BuildOption {
+        BuildOption {
+            name: name.to_string(),
+            source: source.to_string(),
+            description: String::new(),
+            kind,
+            selected,
+            value: value.to_string(),
+        }
+    }
+
+    #[test]
+    fn cargo_feature_selection_preserves_defaults() {
+        let options = vec![
+            option(
+                "alpha",
+                "cargo",
+                BuildOptionKind::Boolean { default: true },
+                true,
+                "",
+            ),
+            option(
+                "beta",
+                "cargo",
+                BuildOptionKind::Boolean { default: true },
+                true,
+                "",
+            ),
+            option(
+                "gamma",
+                "cargo",
+                BuildOptionKind::Boolean { default: false },
+                false,
+                "",
+            ),
+        ];
+        assert_eq!(cargo_feature_selection(&options), (Vec::new(), false));
+
+        let mut added = options.clone();
+        added[2].selected = true;
+        assert_eq!(
+            cargo_feature_selection(&added),
+            (vec!["gamma".to_string()], false)
+        );
+
+        let mut removed = options;
+        removed[0].selected = false;
+        assert_eq!(
+            cargo_feature_selection(&removed),
+            (vec!["beta".to_string()], true)
+        );
+    }
+
+    #[test]
+    fn option_defines_only_pass_changes() {
+        let options = vec![
+            option(
+                "ENABLE_ALPHA",
+                "cmake",
+                BuildOptionKind::Boolean { default: false },
+                true,
+                "",
+            ),
+            option(
+                "ENABLE_BETA",
+                "cmake",
+                BuildOptionKind::Boolean { default: true },
+                true,
+                "",
+            ),
+            option(
+                "mode",
+                "meson",
+                BuildOptionKind::Choice {
+                    choices: vec!["fast".to_string(), "small".to_string()],
+                    default: "fast".to_string(),
+                },
+                false,
+                "small",
+            ),
+            option(
+                "prefix",
+                "meson",
+                BuildOptionKind::Text {
+                    default: "/usr".to_string(),
+                },
+                false,
+                "/usr",
+            ),
+        ];
+        assert_eq!(
+            option_defines(&options),
+            vec!["ENABLE_ALPHA=ON".to_string(), "mode=small".to_string()]
+        );
+        let cargo = vec![option(
+            "sqlite",
+            "cargo",
+            BuildOptionKind::Boolean { default: false },
+            true,
+            "",
+        )];
+        assert!(option_defines(&cargo).is_empty());
+        assert!(safe_option_value("/opt/example-1.0"));
+        assert!(!safe_option_value("/opt/example;rm"));
+        assert!(safe_option_name("ENABLE_ALPHA"));
+        assert!(!safe_option_name("ENABLE ALPHA"));
+    }
+
+    #[test]
+    fn build_option_texts_exist_in_five_languages() {
+        for lang in Language::ALL {
+            let texts = Texts::new(lang);
+            for text in [
+                texts.build_options_title(),
+                texts.build_options_project(),
+                texts.build_options_refresh(),
+                texts.build_options_loading(),
+                texts.build_options_none(),
+                texts.build_options_extra(),
+                texts.build_options_skip_frontend(),
+                texts.build_options_advanced(),
+                texts.build_options_note(),
+                texts.build_options_detection_failed(),
+                texts.build_options_detection_fallback(),
+                texts.build_options_cargo_group(),
+                texts.build_options_cmake_group(),
+                texts.build_options_meson_group(),
+                texts.check_requirements(),
+                texts.build_cancelled_hint(),
+            ] {
+                assert!(
+                    !text.is_empty(),
+                    "{} has an empty build option text",
+                    lang.code()
+                );
+            }
+        }
+    }
 
     #[test]
     fn install_commands_refresh_the_index_first() {

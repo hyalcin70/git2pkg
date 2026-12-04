@@ -1351,6 +1351,44 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
     Ok(())
 }
 
+/// Fast path for the option popup: use the existing clone as-is, or create a
+/// shallow clone without tags. Tags are only needed for the package version,
+/// not for reading build options.
+fn quick_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
+    if cache.join(".git").is_dir() {
+        return Ok(());
+    }
+    if cache.exists() {
+        remove_build_dir_recursively(cache)?;
+    }
+    let Some(parent) = cache.parent() else {
+        return Err(format!(
+            "repository cache '{}' has no parent directory",
+            cache.display()
+        ));
+    };
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let cloned = run_streamed(
+        "git",
+        &[
+            "clone".to_string(),
+            "--depth".to_string(),
+            "1".to_string(),
+            "--single-branch".to_string(),
+            "--no-tags".to_string(),
+            "--".to_string(),
+            url.to_string(),
+            cache.to_string_lossy().into_owned(),
+        ],
+        tx,
+    )?;
+    if !cloned.success {
+        let _ = remove_build_dir_recursively(cache);
+        return Err("clone failed".to_string());
+    }
+    Ok(())
+}
+
 /// Updates the durable repo cache and provides a fresh
 /// workspace under `builds/<id>/src`. The cache itself stays clean.
 fn prepare_source_workspace(
@@ -2057,6 +2095,503 @@ fn tail_lines(text: &str, count: usize) -> String {
         lines.len(),
         lines[lines.len() - count..].join("\n")
     )
+}
+
+/// One build option discovered in the project manifests.
+#[derive(Clone, Debug)]
+pub enum BuildOptionKind {
+    Boolean {
+        default: bool,
+    },
+    Choice {
+        choices: Vec<String>,
+        default: String,
+    },
+    Text {
+        default: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildOption {
+    pub name: String,
+    /// `cargo`, `cmake` or `meson`.
+    pub source: String,
+    pub description: String,
+    pub kind: BuildOptionKind,
+    /// Current checkbox state (booleans).
+    pub selected: bool,
+    /// Current value (choice/text).
+    pub value: String,
+}
+
+fn cargo_feature_options(text: &str) -> Vec<BuildOption> {
+    let Some(section) = text.split("[features]").nth(1) else {
+        return Vec::new();
+    };
+    let section = section.split("\n[").next().unwrap_or(section);
+    let regex = match Regex::new(r"(?s)(?m)^([A-Za-z0-9_-]+)\s*=\s*\[([^\]]*)\]") {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let mut features: Vec<(String, Vec<String>)> = Vec::new();
+    for captures in regex.captures_iter(section) {
+        let name = captures[1].to_string();
+        let values: Vec<String> = captures[2]
+            .split(',')
+            .map(|value| value.trim().trim_matches('"').to_string())
+            .filter(|value| !value.is_empty())
+            .collect();
+        features.push((name, values));
+    }
+    let defaults: Vec<String> = features
+        .iter()
+        .find(|(name, _)| name == "default")
+        .map(|(_, values)| values.clone())
+        .unwrap_or_default();
+    features
+        .into_iter()
+        .filter(|(name, _)| name != "default")
+        .map(|(name, _)| {
+            let selected = defaults.iter().any(|value| value == &name);
+            BuildOption {
+                name,
+                source: "cargo".to_string(),
+                description: String::new(),
+                kind: BuildOptionKind::Boolean { default: selected },
+                selected,
+                value: String::new(),
+            }
+        })
+        .collect()
+}
+
+fn cmake_option_options(text: &str) -> Vec<BuildOption> {
+    let regex = match Regex::new(
+        r#"(?i)option\s*\(\s*([A-Za-z0-9_]+)\s+"([^"]*)"\s+(ON|OFF|TRUE|FALSE|1|0)"#,
+    ) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    regex
+        .captures_iter(text)
+        .map(|captures| {
+            let default = matches!(
+                captures[3].to_ascii_uppercase().as_str(),
+                "ON" | "TRUE" | "1"
+            );
+            BuildOption {
+                name: captures[1].to_string(),
+                source: "cmake".to_string(),
+                description: captures[2].to_string(),
+                kind: BuildOptionKind::Boolean { default },
+                selected: default,
+                value: String::new(),
+            }
+        })
+        .collect()
+}
+
+fn meson_option_options(text: &str) -> Vec<BuildOption> {
+    let header = match Regex::new(r#"(?m)^\s*option\s*\(\s*'([^']+)'"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let kind = match Regex::new(r#"(?is)type\s*:\s*'([^']+)'"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let value = match Regex::new(r#"(?is)value\s*:\s*([^,\n)]+)"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let choices = match Regex::new(r#"(?is)choices\s*:\s*\[([^\]]*)\]"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let description = match Regex::new(r#"(?is)description\s*:\s*'([^']*)'"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let unquote = |raw: &str| raw.trim().trim_matches('\'').trim_matches('"').to_string();
+    let starts: Vec<usize> = header.find_iter(text).map(|found| found.start()).collect();
+    let mut options = Vec::new();
+    for (position, start) in starts.iter().enumerate() {
+        let end = starts.get(position + 1).copied().unwrap_or(text.len());
+        let block = &text[*start..end];
+        let Some(name) = header
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| value.as_str().to_string())
+        else {
+            continue;
+        };
+        let kind_name = kind
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| value.as_str().to_ascii_lowercase())
+            .unwrap_or_else(|| "string".to_string());
+        let raw_value = value
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| unquote(value.as_str()))
+            .unwrap_or_default();
+        let description = description
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| value.as_str().to_string())
+            .unwrap_or_default();
+        if kind_name == "boolean" {
+            let default = matches!(
+                raw_value.to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes"
+            );
+            options.push(BuildOption {
+                name,
+                source: "meson".to_string(),
+                description,
+                kind: BuildOptionKind::Boolean { default },
+                selected: default,
+                value: String::new(),
+            });
+        } else if kind_name == "combo" {
+            let choices: Vec<String> = choices
+                .captures(block)
+                .and_then(|captures| captures.get(1))
+                .map(|value| {
+                    value
+                        .as_str()
+                        .split(',')
+                        .map(unquote)
+                        .filter(|choice| !choice.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let default = if raw_value.is_empty() {
+                choices.first().cloned().unwrap_or_default()
+            } else {
+                raw_value.clone()
+            };
+            options.push(BuildOption {
+                name,
+                source: "meson".to_string(),
+                description,
+                kind: BuildOptionKind::Choice {
+                    choices,
+                    default: default.clone(),
+                },
+                selected: false,
+                value: default,
+            });
+        } else {
+            options.push(BuildOption {
+                name,
+                source: "meson".to_string(),
+                description,
+                kind: BuildOptionKind::Text {
+                    default: raw_value.clone(),
+                },
+                selected: false,
+                value: raw_value,
+            });
+        }
+    }
+    options
+}
+/// Project scan for the option popup. It carries the build system and whether
+/// a Python web frontend exists, so the dialog can show only relevant switches.
+pub struct BuildOptionScan {
+    pub options: Vec<BuildOption>,
+    pub build_system: BuildSystem,
+    pub python_frontend: bool,
+}
+
+/// Clone the project and read its Cargo features and CMake/Meson options.
+/// The caller never applies an option automatically; this only feeds the
+/// selection dialog.
+pub fn detect_build_options(
+    config: &BuildConfig,
+    refresh: bool,
+) -> Result<BuildOptionScan, String> {
+    let texts = Texts::new(config.language);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut work: Option<PathBuf> = None;
+    let result = (|| -> Result<BuildOptionScan, String> {
+        // A fixed ref still needs the normal checkout path. The GUI has no ref
+        // field, so the common case reads the durable clone directly.
+        let src = if let Some(reference) = config.git_ref.as_deref() {
+            let work_dir = temp_workdir(&config.url)?;
+            let src = work_dir.join("src");
+            prepare_source_workspace(&config.url, &src, Some(reference), &tx, &texts)?;
+            work = Some(work_dir);
+            src
+        } else {
+            let cache = repo_cache_path(&config.url);
+            let prepared = if refresh {
+                prepare_repo_cache(&config.url, &cache, &tx)
+            } else {
+                quick_repo_cache(&config.url, &cache, &tx)
+            };
+            if let Err(error) = prepared {
+                return Err(if error == "clone failed" {
+                    texts.err_clone_failed().to_string()
+                } else {
+                    error
+                });
+            }
+            // Reading options must not let the age/LRU cleanup remove the
+            // clone that is being read right now.
+            touch_repo_cache(&cache);
+            cache
+        };
+        let build_system = detect_build_system(&src);
+        let python_frontend = ["src-ui", "frontend"]
+            .iter()
+            .any(|dir| src.join(dir).join("package.json").is_file());
+        let mut options = Vec::new();
+        if let Ok(text) = fs::read_to_string(src.join("Cargo.toml")) {
+            options.extend(cargo_feature_options(&text));
+        }
+        if let Ok(text) = fs::read_to_string(src.join("CMakeLists.txt")) {
+            options.extend(cmake_option_options(&text));
+        }
+        for name in ["meson.options", "meson_options.txt"] {
+            if let Ok(text) = fs::read_to_string(src.join(name)) {
+                options.extend(meson_option_options(&text));
+            }
+        }
+        Ok(BuildOptionScan {
+            options,
+            build_system,
+            python_frontend,
+        })
+    })();
+    drop(rx);
+    if let Some(work) = work {
+        let _ = remove_build_dir_recursively(&work);
+    }
+    result
+}
+/// Result of the experimental preflight mode.
+pub struct PreflightReport {
+    pub lines: Vec<String>,
+    pub ok: bool,
+}
+
+/// A declared minimum version from the project manifests.
+struct VersionRequirement {
+    tool: &'static str,
+    minimum: String,
+    source: String,
+}
+
+fn first_capture(pattern: &str, text: &str) -> Option<String> {
+    let regex = Regex::new(pattern).ok()?;
+    regex
+        .captures(text)
+        .and_then(|captures| captures.get(1))
+        .map(|value| value.as_str().to_string())
+}
+
+fn project_version_requirements(
+    src: &Path,
+    system: &BuildSystem,
+    skip_frontend: bool,
+) -> Vec<VersionRequirement> {
+    let mut requirements = Vec::new();
+    let mut add = |tool: &'static str, minimum: String, source: &str| {
+        if !minimum.is_empty() {
+            requirements.push(VersionRequirement {
+                tool,
+                minimum,
+                source: source.to_string(),
+            });
+        }
+    };
+    if let Ok(text) = fs::read_to_string(src.join("CMakeLists.txt")) {
+        if let Some(version) = first_capture(
+            r"(?i)cmake_minimum_required\s*\(\s*VERSION\s+([0-9]+(?:\.[0-9]+)*)",
+            &text,
+        ) {
+            add("cmake", version, "CMakeLists.txt");
+        }
+    }
+    for name in ["meson.build", "deps/meson.build"] {
+        if let Ok(text) = fs::read_to_string(src.join(name)) {
+            if let Some(version) = first_capture(
+                r#"(?i)meson_version\s*:\s*['"]\s*>=\s*([0-9]+(?:\.[0-9]+)*)"#,
+                &text,
+            ) {
+                add("meson", version, name);
+                break;
+            }
+        }
+    }
+    if let Ok(text) = fs::read_to_string(src.join("Cargo.toml")) {
+        if let Some(version) =
+            first_capture(r#"(?i)rust-version\s*=\s*"([0-9]+(?:\.[0-9]+)*)""#, &text)
+        {
+            add("rustc", version, "Cargo.toml");
+        }
+    }
+    if let Ok(text) = fs::read_to_string(src.join("pyproject.toml")) {
+        if let Some(version) = first_capture(
+            r#"(?i)requires-python\s*=\s*">=\s*([0-9]+(?:\.[0-9]+)*)""#,
+            &text,
+        ) {
+            add("python3", version, "pyproject.toml");
+        }
+    }
+    if !skip_frontend && *system == BuildSystem::Python {
+        for ui in ["src-ui", "frontend"] {
+            if let Ok(text) = fs::read_to_string(src.join(ui).join("package.json")) {
+                if let Some(version) =
+                    first_capture(r#""node"\s*:\s*">=\s*([0-9]+(?:\.[0-9]+)*)""#, &text)
+                {
+                    add("node", version, &format!("{ui}/package.json"));
+                }
+            }
+        }
+    }
+    requirements
+}
+
+fn version_at_least(have: &str, minimum: &str) -> bool {
+    let parse = |value: &str| -> Vec<u64> {
+        value
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    };
+    let have = parse(have);
+    let minimum = parse(minimum);
+    if have.is_empty() || minimum.is_empty() {
+        return false;
+    }
+    for index in 0..minimum.len().max(have.len()) {
+        let left = *have.get(index).unwrap_or(&0);
+        let right = *minimum.get(index).unwrap_or(&0);
+        if left != right {
+            return left > right;
+        }
+    }
+    true
+}
+
+fn newer_target_examples(family: &DistroFamily) -> &'static str {
+    match family {
+        DistroFamily::Debian => "debian:sid or ubuntu:26.10",
+        DistroFamily::Fedora => "fedora:rawhide",
+        DistroFamily::Suse => "opensuse/tumbleweed",
+        DistroFamily::Arch => "a newer Arch image",
+        DistroFamily::Unknown => "a supported release image",
+    }
+}
+
+fn probe_version_lines() -> Vec<String> {
+    let probes = [
+        ("cmake", "cmake --version 2>/dev/null | sed -n '1s/.* //p'"),
+        ("meson", "meson --version 2>/dev/null"),
+        ("rustc", "rustc --version 2>/dev/null | awk '{print $2}'"),
+        (
+            "python3",
+            "python3 -c 'import sys; print(\".\".join(map(str, sys.version_info[:3])))'",
+        ),
+        ("node", "node --version 2>/dev/null | sed 's/^v//'"),
+    ];
+    probes
+        .iter()
+        .map(|(tool, command)| {
+            format!(
+                "if command -v {tool} >/dev/null 2>&1; then printf 'G2P_TOOL {tool} '; {command}; fi"
+            )
+        })
+        .collect()
+}
+
+/// Experimental preflight: clone the project, install the target toolchain,
+/// print declared minimum versions and the versions actually available. It
+/// never builds or switches the target; the caller only reports the result.
+pub fn run_preflight(config: &mut BuildConfig) -> Result<PreflightReport, String> {
+    let texts = Texts::new(config.language);
+    let work = temp_workdir(&config.url)?;
+    let src = work.join("src");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let result = (|| -> Result<PreflightReport, String> {
+        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), &tx, &texts)?;
+        let system = detect_build_system(&src);
+        let target = resolved_target_info(config);
+        let family = target.family.clone();
+        let skip_frontend = config
+            .extra_env
+            .iter()
+            .any(|entry| entry == "G2P_SKIP_FRONTEND=1");
+        let requirements = project_version_requirements(&src, &system, skip_frontend);
+        let container = BuildContainer::start(config, &work, &tx)?;
+        let mut script = vec![
+            "#!/usr/bin/env bash".to_string(),
+            "set -e".to_string(),
+            "set -o pipefail".to_string(),
+        ];
+        script.extend(toolchain_setup_lines(&family, &system, false));
+        if !skip_frontend {
+            if let Some(frontend) = frontend_setup_step(&family, &system) {
+                script.push(frontend);
+            }
+        }
+        script.extend(probe_version_lines());
+        let output = run_container(&container, &work, &script.join("\n"), &tx)?;
+        drop(container);
+        let mut versions: HashMap<String, String> = HashMap::new();
+        for line in output.text.lines() {
+            if let Some(rest) = line.strip_prefix("G2P_TOOL ") {
+                if let Some((tool, version)) = rest.split_once(' ') {
+                    versions.insert(tool.trim().to_string(), version.trim().to_string());
+                }
+            }
+        }
+        let mut lines = vec![
+            format!(
+                "[preflight] target {} ({})",
+                target.label(),
+                target.base_image
+            ),
+            format!("[preflight] build system: {}", system.label()),
+        ];
+        let mut ok = true;
+        for requirement in &requirements {
+            let have = versions.get(requirement.tool).cloned().unwrap_or_default();
+            if have.is_empty() {
+                ok = false;
+                lines.push(format!(
+                    "[preflight] {} MISSING (required >= {}, {})",
+                    requirement.tool, requirement.minimum, requirement.source
+                ));
+            } else if version_at_least(&have, &requirement.minimum) {
+                lines.push(format!(
+                    "[preflight] {} {} >= {} OK ({})",
+                    requirement.tool, have, requirement.minimum, requirement.source
+                ));
+            } else {
+                ok = false;
+                lines.push(format!(
+                    "[preflight] {} {} < {} ({})",
+                    requirement.tool, have, requirement.minimum, requirement.source
+                ));
+            }
+        }
+        if !ok {
+            lines.push(format!(
+                "[preflight] choose a newer release image instead of mixing repositories: {}",
+                newer_target_examples(&family)
+            ));
+        }
+        Ok(PreflightReport { lines, ok })
+    })();
+    drop(rx);
+    let _ = remove_build_dir_recursively(&work);
+    result
 }
 
 pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
@@ -6569,7 +7104,7 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
             // findutils is missing in the minimal image and in the optional
             // builder images; nearly every healing step searches files with
             // `find` and silently found nothing without it.
-            "zypper --non-interactive install git pkgconf-pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils"
+            "zypper --non-interactive refresh >/dev/null 2>&1 || true; zypper --non-interactive install git pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils"
         }
         DistroFamily::Unknown => "true",
     };
@@ -7716,11 +8251,11 @@ fn binary_build_step(system: &BuildSystem) -> String {
     match system {
         BuildSystem::Cargo => crate::core::packaging::cargo_build_step(),
         BuildSystem::CMake => {
-            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Meson => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" --wrap-mode=nodownload && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; meson setup build --prefix=/usr --libdir="${libdir##*/}" --wrap-mode=nodownload $G2P_DEFINES && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
@@ -7728,9 +8263,11 @@ fn binary_build_step(system: &BuildSystem) -> String {
                 .to_string()
         }
         BuildSystem::Python => r#"ui_dir=""
-for candidate in src-ui frontend; do
-  if [ -f "$candidate/package.json" ]; then ui_dir="$candidate"; break; fi
-done
+if [ "${G2P_SKIP_FRONTEND:-0}" != "1" ]; then
+  for candidate in src-ui frontend; do
+    if [ -f "$candidate/package.json" ]; then ui_dir="$candidate"; break; fi
+  done
+fi
 if [ -n "$ui_dir" ]; then
   echo "[python] building the web frontend in $ui_dir" >&2
   ui_pm=npm
@@ -7940,7 +8477,7 @@ python3 -m pip wheel --no-deps -w /work/dist ."#
 fn binary_build_step_with_flags(system: &BuildSystem, flags: &[String]) -> String {
     if *system == BuildSystem::CMake {
         return format!(
-            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
+            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
             cmake_configure_flags(flags)
         );
     }
@@ -8329,7 +8866,7 @@ fn build_step_text_with_flags(
     if strategy == BuildStrategy::DirectStagingFallback {
         if *system == BuildSystem::CMake {
             return format!(
-                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
+                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
                 cmake_configure_flags(flags)
             );
         }
@@ -8681,6 +9218,7 @@ fn build_script_full(
         asset_staging_step(&identity.name, &identity.version),
         system_files_step(&target.family)
     );
+    let target_slug = crate::core::packaging::target_slug(&target.base_image);
     let pkg_ctx = crate::core::packaging::PackageContext {
         name: &identity.name,
         version: &identity.version,
@@ -8688,6 +9226,7 @@ fn build_script_full(
         license: &identity.license,
         url: &identity.url,
         family: &target.family,
+        target: &target_slug,
         strategy,
         has_pkgbuild,
         arch: crate::core::packaging::PackageArch::detect(),
@@ -10325,6 +10864,35 @@ mod tests {
             "{calls:?}"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cargo_toolchain_is_installed_up_front() {
+        for family in [
+            DistroFamily::Arch,
+            DistroFamily::Debian,
+            DistroFamily::Fedora,
+            DistroFamily::Suse,
+        ] {
+            let setup = base_dependencies(&family, &BuildSystem::Cargo);
+            assert!(
+                setup.contains("cargo") || setup.contains("rust"),
+                "{family:?}: {setup}"
+            );
+        }
+        let debian = base_dependencies(&DistroFamily::Debian, &BuildSystem::Cargo);
+        assert!(
+            debian.contains("cargo") && debian.contains("rustc"),
+            "{debian}"
+        );
+        let suse = base_dependencies(&DistroFamily::Suse, &BuildSystem::Cargo);
+        assert!(
+            suse.contains("zypper --non-interactive refresh")
+                && suse.contains("zypper --non-interactive install")
+                && suse.split_whitespace().any(|part| part == "pkg-config"),
+            "{suse}"
+        );
+        assert!(!suse.contains("pkgconf-pkg-config"), "{suse}");
     }
 
     #[test]
@@ -12935,7 +13503,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             BuildStrategy::Default,
             false,
         );
-        assert!(deb.contains("repo_1.0.0.13_amd64.deb"));
+        assert!(deb.contains("repo_1.0.0.13_amd64-"));
+        assert!(deb.contains(".deb"));
         assert!(deb.contains("rm -f /work/dist/*-dbgsym*.deb"));
 
         let rpm_config = config(DistroFamily::Fedora, TargetFormat::NativePackage);
@@ -13008,6 +13577,123 @@ chmod +x "$G2P_BIN/pnpm""#,
             packages: vec!["example".to_string()],
         })
         .is_none());
+    }
+
+    #[test]
+    fn preflight_versions_are_compared_correctly() {
+        assert!(version_at_least("1.2.3", "1.2"));
+        assert!(version_at_least("3.31.6", "3.5"));
+        assert!(!version_at_least("1.2", "1.3"));
+        assert!(!version_at_least("20.19.2", "22.22.3"));
+        assert!(version_at_least("22.22.3", "22.22.3"));
+    }
+
+    #[test]
+    fn preflight_reads_declared_minimums() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-opt-preflight-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("src-ui")).unwrap();
+        fs::write(
+            root.join("CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.20)\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nrust-version = \"1.80\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("pyproject.toml"),
+            "[project]\nrequires-python = \">=3.11\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src-ui/package.json"),
+            "{\"engines\":{\"node\":\">=22.0.0\"}}\n",
+        )
+        .unwrap();
+        let cmake = project_version_requirements(&root, &BuildSystem::CMake, false);
+        assert!(cmake
+            .iter()
+            .any(|req| req.tool == "cmake" && req.minimum == "3.20"));
+        assert!(cmake
+            .iter()
+            .any(|req| req.tool == "rustc" && req.minimum == "1.80"));
+        assert!(cmake
+            .iter()
+            .any(|req| req.tool == "python3" && req.minimum == "3.11"));
+        let python = project_version_requirements(&root, &BuildSystem::Python, false);
+        assert!(python
+            .iter()
+            .any(|req| req.tool == "node" && req.minimum == "22.0.0"));
+        let skipped = project_version_requirements(&root, &BuildSystem::Python, true);
+        assert!(!skipped.iter().any(|req| req.tool == "node"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_option_detection_reads_manifest_defaults() {
+        let cargo = cargo_feature_options(
+            "[features]\ndefault = [\"alpha\"]\nalpha = []\nbeta = [\"dep\"]\n",
+        );
+        assert_eq!(cargo.len(), 2);
+        assert!(cargo
+            .iter()
+            .any(|option| option.name == "alpha" && option.selected));
+        assert!(cargo
+            .iter()
+            .any(|option| option.name == "beta" && !option.selected));
+
+        let cmake = cmake_option_options(
+            "option(ENABLE_ALPHA \"Enable alpha\" ON)\noption(ENABLE_BETA \"Enable beta\" OFF)\n",
+        );
+        assert_eq!(cmake.len(), 2);
+        assert!(cmake
+            .iter()
+            .any(|option| option.name == "ENABLE_ALPHA" && option.selected));
+        assert!(cmake
+            .iter()
+            .any(|option| option.name == "ENABLE_BETA" && !option.selected));
+
+        let meson = meson_option_options(
+            "option('alpha', type: 'boolean', value: true, description: 'Alpha')\n\
+             option('mode', type: 'combo', choices: ['fast', 'small'], value: 'small')\n\
+             option('prefix', type: 'string', value: '/usr')\n",
+        );
+        assert!(meson.iter().any(|option| {
+            option.name == "alpha"
+                && option.selected
+                && matches!(option.kind, BuildOptionKind::Boolean { default: true })
+        }));
+        assert!(meson.iter().any(|option| {
+            option.name == "mode"
+                && matches!(
+                    &option.kind,
+                    BuildOptionKind::Choice { choices, default }
+                        if default == "small" && choices == &["fast".to_string(), "small".to_string()]
+                )
+        }));
+        assert!(meson.iter().any(|option| {
+            option.name == "prefix"
+                && matches!(&option.kind, BuildOptionKind::Text { default } if default == "/usr")
+        }));
+    }
+
+    #[test]
+    fn experimental_build_options_reach_the_generated_steps() {
+        let cmake = binary_build_step(&BuildSystem::CMake);
+        assert!(cmake.contains("$G2P_DEFINES"), "{cmake}");
+        let meson = binary_build_step(&BuildSystem::Meson);
+        assert!(meson.contains("$G2P_DEFINES"), "{meson}");
+        let python = binary_build_step(&BuildSystem::Python);
+        assert!(python.contains("G2P_SKIP_FRONTEND"), "{python}");
     }
 
     #[test]
@@ -13690,7 +14376,8 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(deb.contains("Arch PKGBUILD ignored for this target format"));
         assert!(deb.contains("cmake --install build"));
         assert!(deb.contains("if [ -f build/cmake_install.cmake ]; then DESTDIR="));
-        assert!(deb.contains("dpkg-deb --build /work/deb /work/dist/repo_0.1.0_amd64.deb"));
+        assert!(deb.contains("dpkg-deb --build /work/deb /work/dist/repo_0.1.0_amd64-"));
+        assert!(deb.contains(".deb"));
         assert!(!deb.contains("makepkg"));
 
         let rpm_cfg = config(DistroFamily::Fedora, TargetFormat::NativePackage);
@@ -13725,7 +14412,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             true,
         );
         assert!(with_repo.contains("cd /work/src && makepkg -s --noconfirm"));
-        assert!(with_repo.contains("cp /work/src/*.pkg.tar.zst /work/dist/"));
+        assert!(with_repo.contains("for pkgfile in /work/src/*.pkg.tar.zst"));
+        assert!(with_repo.contains(".pkg.tar.zst\""));
         assert!(!with_repo.contains("cat > /work/pkg/PKGBUILD"));
 
         let generated = build_script_with(
@@ -13766,7 +14454,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             &[],
         );
         assert!(script.contains("dpkg-deb"));
-        assert!(script.contains("example-app_0.1.0_amd64.deb"));
+        assert!(script.contains("example-app_0.1.0_amd64-"));
+        assert!(script.contains(".deb"));
     }
 
     #[test]

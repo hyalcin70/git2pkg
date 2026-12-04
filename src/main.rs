@@ -104,6 +104,11 @@ fn print_usage() {
     say("  --ref=<tag|branch|commit>       Build a specific Git ref (default: HEAD)");
     say("  --tag=<tag>                     Alias for --ref");
     say("  --binary                        Alias for --format=binary");
+    say("  --define=KEY=VALUE              Experimental CMake/Meson build option");
+    say("                                  (repeatable)");
+    say("  --feature=NAME                  Experimental Cargo feature (repeatable)");
+    say("  --without-frontend              Skip src-ui/frontend in Python builds");
+    say("  --preflight                     Check declared versions and exit");
     say("  --release                       Package version without the Git snapshot");
     say("                                  suffix and a trailing devel marker");
     say("  --explain-learning              Show learned dependency mappings and exit");
