@@ -298,7 +298,8 @@ pub fn run_cli(url: &str) {
     let without_frontend = std::env::args().any(|arg| arg == "--without-frontend");
     let mut extra_env: Vec<String> = Vec::new();
     if !defines.is_empty() {
-        extra_env.push(format!("G2P_DEFINES={}", defines.join(" ")));
+        let flags: Vec<String> = defines.iter().map(|define| format!("-D{define}")).collect();
+        extra_env.push(format!("G2P_DEFINES={}", flags.join(" ")));
     }
     if without_frontend {
         extra_env.push("G2P_SKIP_FRONTEND=1".to_string());

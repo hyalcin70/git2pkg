@@ -175,6 +175,126 @@ impl Texts {
             "Lancer la compilation",
         )
     }
+    pub fn build_options_title(&self) -> &'static str {
+        self.get(
+            "Build options",
+            "Build-Optionen",
+            "Derleme seçenekleri",
+            "Opciones de compilación",
+            "Options de compilation",
+        )
+    }
+    pub fn build_options_project(&self) -> &'static str {
+        self.get("Project:", "Projekt:", "Proje:", "Proyecto:", "Projet :")
+    }
+    pub fn build_options_loading(&self) -> &'static str {
+        self.get(
+            "Reading Cargo, CMake and Meson options...",
+            "Cargo-, CMake- und Meson-Optionen werden gelesen...",
+            "Cargo, CMake ve Meson seçenekleri okunuyor...",
+            "Leyendo opciones de Cargo, CMake y Meson...",
+            "Lecture des options Cargo, CMake et Meson...",
+        )
+    }
+    pub fn build_options_none(&self) -> &'static str {
+        self.get(
+            "This project declares no selectable build options.",
+            "Dieses Projekt deklariert keine auswählbaren Build-Optionen.",
+            "Bu proje seçilebilir derleme seçeneği bildirmiyor.",
+            "Este proyecto no declara opciones de compilación seleccionables.",
+            "Ce projet ne déclare aucune option de compilation sélectionnable.",
+        )
+    }
+    pub fn build_options_extra(&self) -> &'static str {
+        self.get(
+            "Additional CMake/Meson options (KEY=VALUE):",
+            "Zusätzliche CMake-/Meson-Optionen (KEY=VALUE):",
+            "Ek CMake/Meson seçenekleri (KEY=VALUE):",
+            "Opciones adicionales de CMake/Meson (KEY=VALUE):",
+            "Options CMake/Meson supplémentaires (KEY=VALUE) :",
+        )
+    }
+    pub fn build_options_skip_frontend(&self) -> &'static str {
+        self.get(
+            "Skip the Python frontend (Python only)",
+            "Python-Frontend überspringen (nur Python)",
+            "Python ön yüzünü atla (yalnızca Python)",
+            "Omitir el frontend de Python (solo Python)",
+            "Ignorer le frontend Python (Python uniquement)",
+        )
+    }
+    pub fn build_options_note(&self) -> &'static str {
+        self.get(
+            "Only values that differ from the project default are passed. The target image is never changed and no repository is mixed in.",
+            "Nur vom Projektstandard abweichende Werte werden übergeben. Das Ziel-Image wird nie geändert und kein Repository eingebunden.",
+            "Yalnızca proje varsayılanından farklı değerler aktarılır. Hedef imaj asla değiştirilmez ve ek depo eklenmez.",
+            "Solo se pasan los valores que difieren del valor predeterminado del proyecto. La imagen de destino nunca se cambia y no se mezcla ningún repositorio.",
+            "Seules les valeurs différentes de la valeur par défaut du projet sont transmises. L'image cible n'est jamais modifiée et aucun dépôt n'est ajouté.",
+        )
+    }
+    pub fn build_options_detection_failed(&self) -> &'static str {
+        self.get(
+            "Option detection failed: {}",
+            "Optionserkennung fehlgeschlagen: {}",
+            "Seçenek algılama başarısız: {}",
+            "Error al detectar las opciones: {}",
+            "Échec de la détection des options : {}",
+        )
+    }
+    pub fn build_options_detection_fallback(&self) -> &'static str {
+        self.get(
+            "The build can still start with the project defaults.",
+            "Die Kompilierung kann trotzdem mit den Projektstandards starten.",
+            "Derleme yine de proje varsayılanlarıyla başlayabilir.",
+            "La compilación aún puede iniciarse con los valores predeterminados del proyecto.",
+            "La compilation peut tout de même démarrer avec les valeurs par défaut du projet.",
+        )
+    }
+    pub fn build_options_cargo_group(&self) -> &'static str {
+        self.get(
+            "Cargo features",
+            "Cargo-Features",
+            "Cargo özellikleri",
+            "Características de Cargo",
+            "Fonctionnalités Cargo",
+        )
+    }
+    pub fn build_options_cmake_group(&self) -> &'static str {
+        self.get(
+            "CMake options",
+            "CMake-Optionen",
+            "CMake seçenekleri",
+            "Opciones de CMake",
+            "Options CMake",
+        )
+    }
+    pub fn build_options_meson_group(&self) -> &'static str {
+        self.get(
+            "Meson options",
+            "Meson-Optionen",
+            "Meson seçenekleri",
+            "Opciones de Meson",
+            "Options Meson",
+        )
+    }
+    pub fn check_requirements(&self) -> &'static str {
+        self.get(
+            "Check requirements",
+            "Anforderungen prüfen",
+            "Gereksinimleri denetle",
+            "Comprobar requisitos",
+            "Vérifier les prérequis",
+        )
+    }
+    pub fn build_cancelled_hint(&self) -> &'static str {
+        self.get(
+            "Build cancelled.",
+            "Build abgebrochen.",
+            "Derleme iptal edildi.",
+            "Compilación cancelada.",
+            "Compilation annulée.",
+        )
+    }
     pub fn engine_missing_title(&self) -> &'static str {
         self.get(
             "No container engine found",

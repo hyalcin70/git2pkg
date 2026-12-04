@@ -2059,6 +2059,236 @@ fn tail_lines(text: &str, count: usize) -> String {
     )
 }
 
+/// One build option discovered in the project manifests.
+#[derive(Clone, Debug)]
+pub enum BuildOptionKind {
+    Boolean {
+        default: bool,
+    },
+    Choice {
+        choices: Vec<String>,
+        default: String,
+    },
+    Text {
+        default: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildOption {
+    pub name: String,
+    /// `cargo`, `cmake` or `meson`.
+    pub source: String,
+    pub description: String,
+    pub kind: BuildOptionKind,
+    /// Current checkbox state (booleans).
+    pub selected: bool,
+    /// Current value (choice/text).
+    pub value: String,
+}
+
+fn cargo_feature_options(text: &str) -> Vec<BuildOption> {
+    let Some(section) = text.split("[features]").nth(1) else {
+        return Vec::new();
+    };
+    let section = section.split("\n[").next().unwrap_or(section);
+    let regex = match Regex::new(r"(?s)(?m)^([A-Za-z0-9_-]+)\s*=\s*\[([^\]]*)\]") {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let mut features: Vec<(String, Vec<String>)> = Vec::new();
+    for captures in regex.captures_iter(section) {
+        let name = captures[1].to_string();
+        let values: Vec<String> = captures[2]
+            .split(',')
+            .map(|value| value.trim().trim_matches('"').to_string())
+            .filter(|value| !value.is_empty())
+            .collect();
+        features.push((name, values));
+    }
+    let defaults: Vec<String> = features
+        .iter()
+        .find(|(name, _)| name == "default")
+        .map(|(_, values)| values.clone())
+        .unwrap_or_default();
+    features
+        .into_iter()
+        .filter(|(name, _)| name != "default")
+        .map(|(name, _)| {
+            let selected = defaults.iter().any(|value| value == &name);
+            BuildOption {
+                name,
+                source: "cargo".to_string(),
+                description: String::new(),
+                kind: BuildOptionKind::Boolean { default: selected },
+                selected,
+                value: String::new(),
+            }
+        })
+        .collect()
+}
+
+fn cmake_option_options(text: &str) -> Vec<BuildOption> {
+    let regex = match Regex::new(
+        r#"(?i)option\s*\(\s*([A-Za-z0-9_]+)\s+"([^"]*)"\s+(ON|OFF|TRUE|FALSE|1|0)"#,
+    ) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    regex
+        .captures_iter(text)
+        .map(|captures| {
+            let default = matches!(
+                captures[3].to_ascii_uppercase().as_str(),
+                "ON" | "TRUE" | "1"
+            );
+            BuildOption {
+                name: captures[1].to_string(),
+                source: "cmake".to_string(),
+                description: captures[2].to_string(),
+                kind: BuildOptionKind::Boolean { default },
+                selected: default,
+                value: String::new(),
+            }
+        })
+        .collect()
+}
+
+fn meson_option_options(text: &str) -> Vec<BuildOption> {
+    let header = match Regex::new(r#"(?m)^\s*option\s*\(\s*'([^']+)'"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let kind = match Regex::new(r#"(?is)type\s*:\s*'([^']+)'"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let value = match Regex::new(r#"(?is)value\s*:\s*([^,\n)]+)"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let choices = match Regex::new(r#"(?is)choices\s*:\s*\[([^\]]*)\]"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let description = match Regex::new(r#"(?is)description\s*:\s*'([^']*)'"#) {
+        Ok(regex) => regex,
+        Err(_) => return Vec::new(),
+    };
+    let unquote = |raw: &str| raw.trim().trim_matches('\'').trim_matches('"').to_string();
+    let starts: Vec<usize> = header.find_iter(text).map(|found| found.start()).collect();
+    let mut options = Vec::new();
+    for (position, start) in starts.iter().enumerate() {
+        let end = starts.get(position + 1).copied().unwrap_or(text.len());
+        let block = &text[*start..end];
+        let Some(name) = header
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| value.as_str().to_string())
+        else {
+            continue;
+        };
+        let kind_name = kind
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| value.as_str().to_ascii_lowercase())
+            .unwrap_or_else(|| "string".to_string());
+        let raw_value = value
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| unquote(value.as_str()))
+            .unwrap_or_default();
+        let description = description
+            .captures(block)
+            .and_then(|captures| captures.get(1))
+            .map(|value| value.as_str().to_string())
+            .unwrap_or_default();
+        if kind_name == "boolean" {
+            let default = matches!(
+                raw_value.to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes"
+            );
+            options.push(BuildOption {
+                name,
+                source: "meson".to_string(),
+                description,
+                kind: BuildOptionKind::Boolean { default },
+                selected: default,
+                value: String::new(),
+            });
+        } else if kind_name == "combo" {
+            let choices: Vec<String> = choices
+                .captures(block)
+                .and_then(|captures| captures.get(1))
+                .map(|value| {
+                    value
+                        .as_str()
+                        .split(',')
+                        .map(unquote)
+                        .filter(|choice| !choice.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let default = if raw_value.is_empty() {
+                choices.first().cloned().unwrap_or_default()
+            } else {
+                raw_value.clone()
+            };
+            options.push(BuildOption {
+                name,
+                source: "meson".to_string(),
+                description,
+                kind: BuildOptionKind::Choice {
+                    choices,
+                    default: default.clone(),
+                },
+                selected: false,
+                value: default,
+            });
+        } else {
+            options.push(BuildOption {
+                name,
+                source: "meson".to_string(),
+                description,
+                kind: BuildOptionKind::Text {
+                    default: raw_value.clone(),
+                },
+                selected: false,
+                value: raw_value,
+            });
+        }
+    }
+    options
+}
+/// Clone the project and read its Cargo features and CMake/Meson options.
+/// The caller never applies an option automatically; this only feeds the
+/// selection dialog.
+pub fn detect_build_options(config: &BuildConfig) -> Result<Vec<BuildOption>, String> {
+    let texts = Texts::new(config.language);
+    let work = temp_workdir(&config.url)?;
+    let src = work.join("src");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let result = (|| -> Result<Vec<BuildOption>, String> {
+        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), &tx, &texts)?;
+        let mut options = Vec::new();
+        if let Ok(text) = fs::read_to_string(src.join("Cargo.toml")) {
+            options.extend(cargo_feature_options(&text));
+        }
+        if let Ok(text) = fs::read_to_string(src.join("CMakeLists.txt")) {
+            options.extend(cmake_option_options(&text));
+        }
+        for name in ["meson.options", "meson_options.txt"] {
+            if let Ok(text) = fs::read_to_string(src.join(name)) {
+                options.extend(meson_option_options(&text));
+            }
+        }
+        Ok(options)
+    })();
+    drop(rx);
+    let _ = remove_build_dir_recursively(&work);
+    result
+}
+
 /// Result of the experimental preflight mode.
 pub struct PreflightReport {
     pub lines: Vec<String>,
@@ -13245,6 +13475,54 @@ chmod +x "$G2P_BIN/pnpm""#,
         let skipped = project_version_requirements(&root, &BuildSystem::Python, true);
         assert!(!skipped.iter().any(|req| req.tool == "node"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_option_detection_reads_manifest_defaults() {
+        let cargo = cargo_feature_options(
+            "[features]\ndefault = [\"alpha\"]\nalpha = []\nbeta = [\"dep\"]\n",
+        );
+        assert_eq!(cargo.len(), 2);
+        assert!(cargo
+            .iter()
+            .any(|option| option.name == "alpha" && option.selected));
+        assert!(cargo
+            .iter()
+            .any(|option| option.name == "beta" && !option.selected));
+
+        let cmake = cmake_option_options(
+            "option(ENABLE_ALPHA \"Enable alpha\" ON)\noption(ENABLE_BETA \"Enable beta\" OFF)\n",
+        );
+        assert_eq!(cmake.len(), 2);
+        assert!(cmake
+            .iter()
+            .any(|option| option.name == "ENABLE_ALPHA" && option.selected));
+        assert!(cmake
+            .iter()
+            .any(|option| option.name == "ENABLE_BETA" && !option.selected));
+
+        let meson = meson_option_options(
+            "option('alpha', type: 'boolean', value: true, description: 'Alpha')\n\
+             option('mode', type: 'combo', choices: ['fast', 'small'], value: 'small')\n\
+             option('prefix', type: 'string', value: '/usr')\n",
+        );
+        assert!(meson.iter().any(|option| {
+            option.name == "alpha"
+                && option.selected
+                && matches!(option.kind, BuildOptionKind::Boolean { default: true })
+        }));
+        assert!(meson.iter().any(|option| {
+            option.name == "mode"
+                && matches!(
+                    &option.kind,
+                    BuildOptionKind::Choice { choices, default }
+                        if default == "small" && choices == &["fast".to_string(), "small".to_string()]
+                )
+        }));
+        assert!(meson.iter().any(|option| {
+            option.name == "prefix"
+                && matches!(&option.kind, BuildOptionKind::Text { default } if default == "/usr")
+        }));
     }
 
     #[test]
