@@ -108,6 +108,7 @@ fn print_usage() {
     say("                                  (repeatable)");
     say("  --feature=NAME                  Experimental Cargo feature (repeatable)");
     say("  --without-frontend              Skip src-ui/frontend in Python builds");
+    say("  --preflight                     Check declared versions and exit");
     say("  --release                       Package version without the Git snapshot");
     say("                                  suffix and a trailing devel marker");
     say("  --explain-learning              Show learned dependency mappings and exit");

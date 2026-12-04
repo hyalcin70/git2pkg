@@ -2,8 +2,8 @@
 //! `git2pkg --cli <url> [--format=package|binary] [--target=auto|arch|debian|fedora|opensuse]`.
 
 use crate::core::container::{
-    default_output_dir, detect_engine, is_supported_url, run_build, BuildConfig, BuildEvent,
-    TargetFormat,
+    default_output_dir, detect_engine, is_supported_url, run_build, run_preflight, BuildConfig,
+    BuildEvent, TargetFormat,
 };
 use crate::core::distro::{detect_distro, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -322,7 +322,7 @@ pub fn run_cli(url: &str) {
     }
     // `--release` drops the Git snapshot suffix from the package version.
     let clean_version = std::env::args().any(|arg| arg == "--release");
-    let config = BuildConfig {
+    let mut config = BuildConfig {
         url: url.to_string(),
         git_ref,
         clean_version,
@@ -360,6 +360,21 @@ pub fn run_cli(url: &str) {
         cancel_flag,
         container_id: std::sync::Arc::new(std::sync::Mutex::new(None)),
     };
+
+    if std::env::args().any(|arg| arg == "--preflight") {
+        match run_preflight(&mut config) {
+            Ok(report) => {
+                for line in &report.lines {
+                    say(line);
+                }
+                std::process::exit(if report.ok { 0 } else { 3 });
+            }
+            Err(error) => {
+                say_err(&format!("Preflight failed: {error}"));
+                std::process::exit(2);
+            }
+        }
+    }
 
     let header = texts.cli_header(config.engine.label(), &config.distro.name);
     say(&header);

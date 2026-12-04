@@ -2059,6 +2059,228 @@ fn tail_lines(text: &str, count: usize) -> String {
     )
 }
 
+/// Result of the experimental preflight mode.
+pub struct PreflightReport {
+    pub lines: Vec<String>,
+    pub ok: bool,
+}
+
+/// A declared minimum version from the project manifests.
+struct VersionRequirement {
+    tool: &'static str,
+    minimum: String,
+    source: String,
+}
+
+fn first_capture(pattern: &str, text: &str) -> Option<String> {
+    let regex = Regex::new(pattern).ok()?;
+    regex
+        .captures(text)
+        .and_then(|captures| captures.get(1))
+        .map(|value| value.as_str().to_string())
+}
+
+fn project_version_requirements(
+    src: &Path,
+    system: &BuildSystem,
+    skip_frontend: bool,
+) -> Vec<VersionRequirement> {
+    let mut requirements = Vec::new();
+    let mut add = |tool: &'static str, minimum: String, source: &str| {
+        if !minimum.is_empty() {
+            requirements.push(VersionRequirement {
+                tool,
+                minimum,
+                source: source.to_string(),
+            });
+        }
+    };
+    if let Ok(text) = fs::read_to_string(src.join("CMakeLists.txt")) {
+        if let Some(version) = first_capture(
+            r"(?i)cmake_minimum_required\s*\(\s*VERSION\s+([0-9]+(?:\.[0-9]+)*)",
+            &text,
+        ) {
+            add("cmake", version, "CMakeLists.txt");
+        }
+    }
+    for name in ["meson.build", "deps/meson.build"] {
+        if let Ok(text) = fs::read_to_string(src.join(name)) {
+            if let Some(version) = first_capture(
+                r#"(?i)meson_version\s*:\s*['"]\s*>=\s*([0-9]+(?:\.[0-9]+)*)"#,
+                &text,
+            ) {
+                add("meson", version, name);
+                break;
+            }
+        }
+    }
+    if let Ok(text) = fs::read_to_string(src.join("Cargo.toml")) {
+        if let Some(version) =
+            first_capture(r#"(?i)rust-version\s*=\s*"([0-9]+(?:\.[0-9]+)*)""#, &text)
+        {
+            add("rustc", version, "Cargo.toml");
+        }
+    }
+    if let Ok(text) = fs::read_to_string(src.join("pyproject.toml")) {
+        if let Some(version) = first_capture(
+            r#"(?i)requires-python\s*=\s*">=\s*([0-9]+(?:\.[0-9]+)*)""#,
+            &text,
+        ) {
+            add("python3", version, "pyproject.toml");
+        }
+    }
+    if !skip_frontend && *system == BuildSystem::Python {
+        for ui in ["src-ui", "frontend"] {
+            if let Ok(text) = fs::read_to_string(src.join(ui).join("package.json")) {
+                if let Some(version) =
+                    first_capture(r#""node"\s*:\s*">=\s*([0-9]+(?:\.[0-9]+)*)""#, &text)
+                {
+                    add("node", version, &format!("{ui}/package.json"));
+                }
+            }
+        }
+    }
+    requirements
+}
+
+fn version_at_least(have: &str, minimum: &str) -> bool {
+    let parse = |value: &str| -> Vec<u64> {
+        value
+            .split(|ch: char| !ch.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    };
+    let have = parse(have);
+    let minimum = parse(minimum);
+    if have.is_empty() || minimum.is_empty() {
+        return false;
+    }
+    for index in 0..minimum.len().max(have.len()) {
+        let left = *have.get(index).unwrap_or(&0);
+        let right = *minimum.get(index).unwrap_or(&0);
+        if left != right {
+            return left > right;
+        }
+    }
+    true
+}
+
+fn newer_target_examples(family: &DistroFamily) -> &'static str {
+    match family {
+        DistroFamily::Debian => "debian:sid or ubuntu:26.10",
+        DistroFamily::Fedora => "fedora:rawhide",
+        DistroFamily::Suse => "opensuse/tumbleweed",
+        DistroFamily::Arch => "a newer Arch image",
+        DistroFamily::Unknown => "a supported release image",
+    }
+}
+
+fn probe_version_lines() -> Vec<String> {
+    let probes = [
+        ("cmake", "cmake --version 2>/dev/null | sed -n '1s/.* //p'"),
+        ("meson", "meson --version 2>/dev/null"),
+        ("rustc", "rustc --version 2>/dev/null | awk '{print $2}'"),
+        (
+            "python3",
+            "python3 -c 'import sys; print(\".\".join(map(str, sys.version_info[:3])))'",
+        ),
+        ("node", "node --version 2>/dev/null | sed 's/^v//'"),
+    ];
+    probes
+        .iter()
+        .map(|(tool, command)| {
+            format!(
+                "if command -v {tool} >/dev/null 2>&1; then printf 'G2P_TOOL {tool} '; {command}; fi"
+            )
+        })
+        .collect()
+}
+
+/// Experimental preflight: clone the project, install the target toolchain,
+/// print declared minimum versions and the versions actually available. It
+/// never builds or switches the target; the caller only reports the result.
+pub fn run_preflight(config: &mut BuildConfig) -> Result<PreflightReport, String> {
+    let texts = Texts::new(config.language);
+    let work = temp_workdir(&config.url)?;
+    let src = work.join("src");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let result = (|| -> Result<PreflightReport, String> {
+        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), &tx, &texts)?;
+        let system = detect_build_system(&src);
+        let target = resolved_target_info(config);
+        let family = target.family.clone();
+        let skip_frontend = config
+            .extra_env
+            .iter()
+            .any(|entry| entry == "G2P_SKIP_FRONTEND=1");
+        let requirements = project_version_requirements(&src, &system, skip_frontend);
+        let container = BuildContainer::start(config, &work, &tx)?;
+        let mut script = vec![
+            "#!/usr/bin/env bash".to_string(),
+            "set -e".to_string(),
+            "set -o pipefail".to_string(),
+        ];
+        script.extend(toolchain_setup_lines(&family, &system, false));
+        if !skip_frontend {
+            if let Some(frontend) = frontend_setup_step(&family, &system) {
+                script.push(frontend);
+            }
+        }
+        script.extend(probe_version_lines());
+        let output = run_container(&container, &work, &script.join("\n"), &tx)?;
+        drop(container);
+        let mut versions: HashMap<String, String> = HashMap::new();
+        for line in output.text.lines() {
+            if let Some(rest) = line.strip_prefix("G2P_TOOL ") {
+                if let Some((tool, version)) = rest.split_once(' ') {
+                    versions.insert(tool.trim().to_string(), version.trim().to_string());
+                }
+            }
+        }
+        let mut lines = vec![
+            format!(
+                "[preflight] target {} ({})",
+                target.label(),
+                target.base_image
+            ),
+            format!("[preflight] build system: {}", system.label()),
+        ];
+        let mut ok = true;
+        for requirement in &requirements {
+            let have = versions.get(requirement.tool).cloned().unwrap_or_default();
+            if have.is_empty() {
+                ok = false;
+                lines.push(format!(
+                    "[preflight] {} MISSING (required >= {}, {})",
+                    requirement.tool, requirement.minimum, requirement.source
+                ));
+            } else if version_at_least(&have, &requirement.minimum) {
+                lines.push(format!(
+                    "[preflight] {} {} >= {} OK ({})",
+                    requirement.tool, have, requirement.minimum, requirement.source
+                ));
+            } else {
+                ok = false;
+                lines.push(format!(
+                    "[preflight] {} {} < {} ({})",
+                    requirement.tool, have, requirement.minimum, requirement.source
+                ));
+            }
+        }
+        if !ok {
+            lines.push(format!(
+                "[preflight] choose a newer release image instead of mixing repositories: {}",
+                newer_target_examples(&family)
+            ));
+        }
+        Ok(PreflightReport { lines, ok })
+    })();
+    drop(rx);
+    let _ = remove_build_dir_recursively(&work);
+    result
+}
+
 pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
     // Every run gets a complete log file on the host, written line by line from
     // the first to the last message. The live view may keep only a window, the
@@ -12964,6 +13186,65 @@ chmod +x "$G2P_BIN/pnpm""#,
             packages: vec!["example".to_string()],
         })
         .is_none());
+    }
+
+    #[test]
+    fn preflight_versions_are_compared_correctly() {
+        assert!(version_at_least("1.2.3", "1.2"));
+        assert!(version_at_least("3.31.6", "3.5"));
+        assert!(!version_at_least("1.2", "1.3"));
+        assert!(!version_at_least("20.19.2", "22.22.3"));
+        assert!(version_at_least("22.22.3", "22.22.3"));
+    }
+
+    #[test]
+    fn preflight_reads_declared_minimums() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-opt-preflight-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("src-ui")).unwrap();
+        fs::write(
+            root.join("CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.20)\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nrust-version = \"1.80\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("pyproject.toml"),
+            "[project]\nrequires-python = \">=3.11\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src-ui/package.json"),
+            "{\"engines\":{\"node\":\">=22.0.0\"}}\n",
+        )
+        .unwrap();
+        let cmake = project_version_requirements(&root, &BuildSystem::CMake, false);
+        assert!(cmake
+            .iter()
+            .any(|req| req.tool == "cmake" && req.minimum == "3.20"));
+        assert!(cmake
+            .iter()
+            .any(|req| req.tool == "rustc" && req.minimum == "1.80"));
+        assert!(cmake
+            .iter()
+            .any(|req| req.tool == "python3" && req.minimum == "3.11"));
+        let python = project_version_requirements(&root, &BuildSystem::Python, false);
+        assert!(python
+            .iter()
+            .any(|req| req.tool == "node" && req.minimum == "22.0.0"));
+        let skipped = project_version_requirements(&root, &BuildSystem::Python, true);
+        assert!(!skipped.iter().any(|req| req.tool == "node"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
