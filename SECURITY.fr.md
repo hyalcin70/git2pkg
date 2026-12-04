@@ -24,6 +24,9 @@ Utilisez le signalement privé de vulnérabilités de GitHub :
 2. Décrivez le problème et joignez les informations ci-dessous.
 3. Ne joignez pas de données tierces, d'identifiants ou d'informations personnelles.
 
+Les rapports peuvent être rédigés en allemand, en turc ou en anglais. Les autres
+langues sont les bienvenues, mais leur traitement peut prendre plus de temps.
+
 Si le formulaire privé n'est pas disponible, ouvrez une issue publique minimale
 demandant un canal privé. N'y mettez pas de détails d'exploitation, d'hôtes
 affectés ni de code de preuve de concept.

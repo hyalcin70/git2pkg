@@ -149,6 +149,7 @@ utilizable desde una interfaz gráfica sencilla.
   cuyo error nombra `--features …` se reintenta una vez con esas banderas.
 - Cómo funciona git2pkg paso a paso: [`docs/how-it-works.es.md`](docs/how-it-works.es.md).
 - Política de seguridad y cómo informar de una vulnerabilidad: [`SECURITY.es.md`](SECURITY.es.md).
+- El soporte del mantenedor está disponible en alemán, turco e inglés; la documentación también está traducida al alemán, turco, español y francés, pero el soporte en otros idiomas puede ser limitado.
 - Restablece las asignaciones aprendidas con `git2pkg --reset-learning` (la caché del repositorio Git se conserva).
 - Consulta las asignaciones de dependencias aprendidas con `git2pkg --explain-learning`.
 - Incluye los archivos `.desktop`, iconos, páginas man y archivos estandarizados de `packaging/` del proyecto (udev, polkit, systemd, sysusers, modprobe); las unidades systemd sin ruta `Exec` se omiten.

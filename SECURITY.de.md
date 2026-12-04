@@ -25,6 +25,9 @@ Nutze GitHubs vertrauliche Schwachstellenmeldung:
 2. Beschreibe das Problem und ergänze die unten genannten Angaben.
 3. Hänge keine fremden Daten, Zugangsdaten oder personenbezogenen Informationen an.
 
+Meldungen können auf Deutsch, Türkisch oder Englisch verfasst werden. Andere
+Sprachen sind willkommen, können aber länger dauern.
+
 Wenn das vertrauliche Formular nicht verfügbar ist, eröffne ein minimales
 öffentliches Issue und bitte um einen vertraulichen Kanal. Schreibe dort keine
 Exploit-Details, betroffenen Hosts oder Proof-of-Concept-Code hinein.

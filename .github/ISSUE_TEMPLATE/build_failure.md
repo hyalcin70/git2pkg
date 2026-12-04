@@ -6,6 +6,9 @@ labels: bug, build
 assignees: ''
 ---
 
+<!-- You can write in German, Turkish or English. Other languages are welcome
+but may take longer. -->
+
 **Git repository URL**
 
 <!-- The exact URL you pasted into git2pkg. -->

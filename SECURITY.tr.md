@@ -24,6 +24,9 @@ GitHub'ın gizli güvenlik açığı bildirimini kullan:
 2. Sorunu açıkla ve aşağıdaki bilgileri ekle.
 3. Üçüncü taraf verileri, kimlik bilgilerini veya kişisel bilgileri ekleme.
 
+Bildirimler Almanca, Türkçe veya İngilizce yazılabilir. Diğer diller memnuniyetle
+karşılanır, ancak işlenmesi daha uzun sürebilir.
+
 Gizli form kullanılamıyorsa, gizli bir kanal isteyen asgari bir herkese açık
 issue aç. Bu issue'ya exploit ayrıntıları, etkilenen sunucular veya kavram
 kanıtı kodu yazma.

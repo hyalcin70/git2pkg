@@ -206,7 +206,10 @@ the repository structure or the workflow changes.
   `npm` are installed only when such a directory exists, and that check also
   runs with a prebuilt builder image (the images ship no Node.js). The npm step
   exports `HOME=/tmp` (writable cache as root) and ends with `|| exit 1`, so a
-  failed frontend build never yields a package without its assets. A
+  failed frontend build never yields a package without its assets. If Corepack
+  provides a pnpm that the container's Node.js cannot load (for example pnpm 11
+  on Node 20), the step retries once with a compatible pnpm major (10, then 9)
+  installed through npm before it fails. A
   `build:prod`/`build:production` script or an Angular workspace
   (`angular.json`) selects the production build, because a dev build is
   unminified and may embed localhost URLs. Build flags follow the package
@@ -772,8 +775,10 @@ for them.
    the source), the four translated security policies
    `SECURITY.{de,tr,es,fr}.md` (the English `SECURITY.md` is the source) and
    `src/gui/i18n.rs`, which *is* the five-language UI catalog.
-   Build logs, diagnostics and test function names are English as well. A German
-   string in a log line or a CLI message is a bug.
+   These translations do not imply maintainer support in every language:
+   support is German, Turkish and English, and other languages may be limited
+   to English. Build logs, diagnostics and test function names are English as
+   well. A German string in a log line or a CLI message is a bug.
 
 Additional practical rules:
 

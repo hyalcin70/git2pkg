@@ -24,6 +24,9 @@ Utiliza el informe privado de vulnerabilidades de GitHub:
 2. Describe el problema e incluye los datos que se indican abajo.
 3. No adjuntes datos de terceros, credenciales ni información personal.
 
+Los informes pueden escribirse en alemán, turco o inglés. Otros idiomas son
+bienvenidos, pero pueden tardar más en procesarse.
+
 Si el formulario privado no está disponible, abre un issue público mínimo
 pidiendo un canal privado. No incluyas allí detalles de explotación, hosts
 afectados ni código de prueba de concepto.

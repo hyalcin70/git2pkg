@@ -140,6 +140,7 @@ simple GUI.
   names `--features …` is retried once with exactly those flags.
 - How it works, step by step: [`docs/how-it-works.md`](docs/how-it-works.md).
 - Security policy and how to report a vulnerability: [`SECURITY.md`](SECURITY.md).
+- Maintainer support is available in German, Turkish and English; the documentation is also translated into German, Turkish, Spanish and French, but support in other languages may be limited.
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 - Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.

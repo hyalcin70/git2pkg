@@ -24,6 +24,9 @@ Use GitHub's private vulnerability reporting:
 2. Describe the problem and include the details listed below.
 3. Do not attach third-party data, credentials or personal information.
 
+Reports can be written in German, Turkish or English. Other languages are
+welcome, but may take longer to process.
+
 If the private form is unavailable, open a minimal public issue that asks for a
 private channel. Do not include exploit details, affected hosts or proof of
 concept code in that issue.

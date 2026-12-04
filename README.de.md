@@ -148,6 +148,7 @@ per GUI nutzbar.
   diesen Flags wiederholt.
 - Wie git2pkg Schritt für Schritt funktioniert: [`docs/how-it-works.de.md`](docs/how-it-works.de.md).
 - Sicherheitsrichtlinie und Meldeweg: [`SECURITY.de.md`](SECURITY.de.md).
+- Support vom Maintainer gibt es auf Deutsch, Türkisch und Englisch; die Dokumentation ist auch auf Deutsch, Türkisch, Spanisch und Französisch übersetzt, Support in anderen Sprachen kann aber eingeschränkt sein.
 - Gelernte Zuordnungen mit `git2pkg --reset-learning` zurücksetzen (der Git-Repository-Cache bleibt erhalten).
 - Gelernte Abhängigkeits-Zuordnungen mit `git2pkg --explain-learning` anzeigen.
 - Übernimmt die projekt-eigenen `.desktop`-, Icon-, Manpage- und standardisierten `packaging/`-Dateien (udev, polkit, systemd, sysusers, modprobe); systemd-Units mit fehlendem `Exec`-Pfad werden übersprungen.

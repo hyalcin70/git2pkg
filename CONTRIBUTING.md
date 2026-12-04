@@ -3,6 +3,13 @@
 Thanks for helping out. `git2pkg` is a small, dependency-light Rust project:
 keep changes focused, deterministic and free of any network/AI calls at runtime.
 
+## Language
+
+Maintainer support is available in **German, Turkish and English**. The
+documentation is translated into German, Turkish, Spanish and French, but that
+does not imply support in those languages. Issues and security reports in other
+languages are welcome; a reply may take longer or be limited to English.
+
 ## Pull requests
 
 1. Fork the repository and create a topic branch (`fix/...`, `feat/...`).
