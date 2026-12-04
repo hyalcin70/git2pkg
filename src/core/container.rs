@@ -2989,6 +2989,38 @@ fn standard_cmake_finder_exists(
         .is_some()
 }
 
+/// A linker error where a static archive references symbols of another
+/// archive. GNU ld processes archives once, so the order decides whether the
+/// second archive is rescanned. A linker group makes the order irrelevant.
+fn static_archive_link_failure(output: &str) -> bool {
+    let has_undefined = output
+        .lines()
+        .any(|line| line.to_ascii_lowercase().contains("undefined reference"));
+    let has_archive = output
+        .lines()
+        .any(|line| line.contains(".a(") || line.contains(".a:"));
+    has_undefined && has_archive
+}
+
+/// Appends a value to a CMake cache variable that may already be present in the
+/// flag list. CMake uses only the last `-D<variable>=...`, so the old value is
+/// merged instead of overwritten.
+fn append_cmake_flag_value(flags: &mut Vec<String>, variable: &str, extra: &str) {
+    let prefix = format!("-D{variable}=");
+    let mut merged: Option<String> = None;
+    flags.retain(|flag| {
+        let trimmed = flag.trim().trim_matches('\'');
+        if let Some(value) = trimmed.strip_prefix(&prefix) {
+            merged = Some(format!("{prefix}{value} {extra}"));
+            false
+        } else {
+            true
+        }
+    });
+    let value = merged.unwrap_or_else(|| format!("{prefix}{extra}"));
+    flags.push(shell_quote(&value));
+}
+
 /// A finder alone does not prove that the library is installed.
 ///
 /// A finder shipped by the library's own package sits in a directory named
@@ -4628,6 +4660,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     let mut cargo_feature_healed = false;
     // Static switches that were relaxed and may have to be restored.
     let mut relaxed_static_switches: Vec<String> = Vec::new();
+    // The linker-group recovery is applied at most once per run.
+    let mut static_link_group_healed = false;
     // Same for the C++ compiler healing.
     let mut gxx_healed = false;
     let mut allowed_rounds: u8 = INITIAL_HEAL_ROUNDS;
@@ -5060,6 +5094,29 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 "[cmake] target not found - dropping {} and retrying with the standard find module",
                 names.join(", ")
             )));
+            continue 'attempt;
+        }
+
+        // A static archive references another archive that was already
+        // processed. GNU ld does not rescan it; a linker group makes the
+        // order irrelevant and resolves the dependency chain generically.
+        if !static_link_group_healed && static_archive_link_failure(&last_output) {
+            static_link_group_healed = true;
+            append_cmake_flag_value(
+                &mut cmake_flags,
+                "CMAKE_EXE_LINKER_FLAGS",
+                "-Wl,--start-group",
+            );
+            append_cmake_flag_value(
+                &mut cmake_flags,
+                "CMAKE_CXX_STANDARD_LIBRARIES",
+                "-Wl,--end-group",
+            );
+            let _ = reset_cmake_caches(&work);
+            let _ = tx.send(BuildEvent::Log(
+                "[heal] static archives reference each other - retrying with a linker group (order-independent)"
+                    .to_string(),
+            ));
             continue 'attempt;
         }
 
@@ -12716,6 +12773,45 @@ mod tests {
             packages: vec!["example".to_string()],
         })
         .is_none());
+    }
+
+    #[test]
+    fn static_archive_link_errors_are_recognized() {
+        let log = "/usr/bin/ld: /work/deps-build/destdir/usr/local/lib/libmpfr.a(round_prec.o): in function `mpfr_prec_round':\nround_prec.c:(.text+0xba8): undefined reference to `__gmp_get_memory_functions'\n";
+        assert!(static_archive_link_failure(log));
+        // A shared library with a broken symbol is not a static-order error.
+        assert!(!static_archive_link_failure(
+            "/usr/bin/ld: /usr/lib/libfoo.so: undefined reference to `bar'"
+        ));
+        // A plain undefined symbol without an archive is no ordering problem.
+        assert!(!static_archive_link_failure(
+            "undefined reference to `example_symbol'"
+        ));
+    }
+
+    #[test]
+    fn a_linker_group_flag_merges_with_an_existing_value() {
+        let mut flags = vec![
+            "'-DCMAKE_EXE_LINKER_FLAGS=-Wl,--no-as-needed -lexample'".to_string(),
+            "-DOTHER=1".to_string(),
+        ];
+        append_cmake_flag_value(&mut flags, "CMAKE_EXE_LINKER_FLAGS", "-Wl,--start-group");
+        assert_eq!(
+            flags,
+            vec![
+                "-DOTHER=1".to_string(),
+                "'-DCMAKE_EXE_LINKER_FLAGS=-Wl,--no-as-needed -lexample -Wl,--start-group'"
+                    .to_string(),
+            ]
+        );
+        append_cmake_flag_value(
+            &mut flags,
+            "CMAKE_CXX_STANDARD_LIBRARIES",
+            "-Wl,--end-group",
+        );
+        assert!(flags
+            .iter()
+            .any(|flag| flag == "'-DCMAKE_CXX_STANDARD_LIBRARIES=-Wl,--end-group'"));
     }
 
     #[test]

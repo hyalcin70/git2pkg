@@ -12,8 +12,9 @@ the repository structure or the workflow changes.
 > (EN), `README.de.md` (DE), `README.tr.md` (TR), `README.es.md` (ES) and
 > `README.fr.md` (FR), plus the technical guide `docs/how-it-works.md` (EN),
 > `docs/how-it-works.de.md` (DE), `docs/how-it-works.tr.md` (TR),
-> `docs/how-it-works.es.md` (ES) and `docs/how-it-works.fr.md` (FR). This agent
-> guide is intentionally written in English.
+> `docs/how-it-works.es.md` (ES) and `docs/how-it-works.fr.md` (FR), and the
+> security policy `SECURITY.md` (EN) with `SECURITY.{de,tr,es,fr}.md`. This
+> agent guide is intentionally written in English.
 
 > **Repository.** `git2pkg` is maintained at
 > [`hyalcin70/git2pkg`](https://github.com/hyalcin70/git2pkg); `origin` is the
@@ -285,6 +286,13 @@ the repository structure or the workflow changes.
   project's effective deps flags (`project_cmake_flags` plus `cmake_compat`,
   `cstdint_fix`, `skip_deps`). `RECIPE_SCHEMA_VERSION` is not part of it, so an
   engine update never discards built superbuild dependencies.
+- A linker error where a static archive references another archive
+  (`undefined reference` together with `.a(`) is retried once with
+  `-Wl,--start-group` in `CMAKE_EXE_LINKER_FLAGS` and `-Wl,--end-group` in
+  `CMAKE_CXX_STANDARD_LIBRARIES`. GNU ld then rescans the archives, so the
+  order in which a project lists them no longer matters. Existing linker
+  flags are merged, not overwritten; `CMakeCache.txt` is rebuilt and compiled
+  objects stay.
 - Cargo feature recovery: when a Cargo build fails and an `error:` line itself
   names a command such as `cargo build --features sqlite` (or
   `--all-features`), the run retries once with exactly those flags and stores
@@ -691,6 +699,9 @@ for them.
 - `docs/how-it-works.md` — the step-by-step technical guide (EN), plus
   `docs/how-it-works.{de,tr,es,fr}.md` with the same text. A change to the guide
   updates all five files (rule 4), like the READMEs
+- `SECURITY.md` — the security policy (EN), plus `SECURITY.{de,tr,es,fr}.md`
+  with the same text. A change to the policy updates all five files (rule 4).
+  GitHub shows the English file in the repository's Security tab
 - `CONTRIBUTING.md`
 - `LICENSE` (GPL-3.0-or-later)
 
@@ -758,7 +769,9 @@ for them.
    configuration and release notes. The only exceptions are the five
    `README*.md` files, the four translated technical guides
    `docs/how-it-works.{de,tr,es,fr}.md` (the English `docs/how-it-works.md` is
-   the source) and `src/gui/i18n.rs`, which *is* the five-language UI catalog.
+   the source), the four translated security policies
+   `SECURITY.{de,tr,es,fr}.md` (the English `SECURITY.md` is the source) and
+   `src/gui/i18n.rs`, which *is* the five-language UI catalog.
    Build logs, diagnostics and test function names are English as well. A German
    string in a log line or a CLI message is a bug.
 
