@@ -331,7 +331,11 @@ the repository structure or the workflow changes.
   target, no local `deps/` tree) is skipped before any build; when no applicable
   strategy is left, the GUI offers no further retry.
 - Failures are classified (dependency, version/ABI, bundled dependency,
-  source/compiler, packaging, no artifact, empty package, toolchain). If no
+  source/compiler, packaging, no artifact, empty package, toolchain). Before an
+  unknown or source failure is reported, a concrete requirement gap in the
+  output (a minimum Node.js version or a missing `/usr/share/...` file) is
+  logged with newer release images of the same family. The target is never
+  switched automatically and no extra repository is mixed in. If no
   dependency pattern remains and the failure is a source or packaging error, the
   build stops with a clear diagnosis instead of trying more packages. The
   generated scripts set the markers `__GIT2PKG_NO_ARTIFACT__` and

@@ -3042,6 +3042,40 @@ fn project_uses_scdoc(src: &Path) -> bool {
     walk(src, 0)
 }
 
+/// A concrete requirement from the build output that the target image does not
+/// satisfy. Used only for a clear final diagnosis; the build is never switched
+/// automatically and no extra repository is mixed into the target.
+fn target_requirement_gap(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some((_, rest)) = lower.split_once("requires a minimum node.js version of v") {
+            let version: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+                .collect();
+            if !version.is_empty() {
+                return Some(format!("Node.js >= {version}"));
+            }
+        }
+        if lower.contains("does not exist") && line.contains("/usr/share/") {
+            return Some(line.trim().to_string());
+        }
+    }
+    None
+}
+
+/// Newer release images of the same family. Examples only: the user chooses the
+/// target explicitly, and repositories are never mixed.
+fn newer_target_examples(family: &DistroFamily) -> &'static str {
+    match family {
+        DistroFamily::Debian => "debian:sid or ubuntu:26.10",
+        DistroFamily::Fedora => "fedora:rawhide",
+        DistroFamily::Suse => "opensuse/tumbleweed",
+        DistroFamily::Arch => "a newer Arch image",
+        DistroFamily::Unknown => "a supported release image",
+    }
+}
+
 /// A linker error where a static archive references symbols of another
 /// archive. GNU ld processes archives once, so the order decides whether the
 /// second archive is rescanned. A linker group makes the order irrelevant.
@@ -5827,6 +5861,18 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 kind.label(),
                 kind.hint()
             )));
+            if let Some(gap) = target_requirement_gap(&last_output) {
+                let failure_target = resolved_target_info(config);
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[hint] target {} does not satisfy: {}",
+                    failure_target.label(),
+                    gap
+                )));
+                let _ = tx.send(BuildEvent::Log(format!(
+                    "[hint] choose a newer release image instead of mixing repositories: {}",
+                    newer_target_examples(&failure_target.family)
+                )));
+            }
             return Err(texts.err_failure_class(kind.label()));
         }
 
@@ -12984,6 +13030,30 @@ chmod +x "$G2P_BIN/pnpm""#,
         fs::write(root.join("meson.build"), "scdoc = find_program('scdoc')\n").unwrap();
         assert!(project_uses_scdoc(&root));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn target_requirement_gaps_produce_a_clear_hint() {
+        let node = "The Angular CLI requires a minimum Node.js version of v22.22.3 or v24.15.0.\n";
+        assert_eq!(
+            target_requirement_gap(node).as_deref(),
+            Some("Node.js >= 22.22.3")
+        );
+        let wayland =
+            "ERROR: File /usr/share/wayland-protocols/staging/example.xml does not exist.\n";
+        assert_eq!(
+            target_requirement_gap(wayland).as_deref(),
+            Some("ERROR: File /usr/share/wayland-protocols/staging/example.xml does not exist.")
+        );
+        assert!(target_requirement_gap("error: undefined reference to `foo'").is_none());
+        assert_eq!(
+            newer_target_examples(&DistroFamily::Debian),
+            "debian:sid or ubuntu:26.10"
+        );
+        assert_eq!(
+            newer_target_examples(&DistroFamily::Suse),
+            "opensuse/tumbleweed"
+        );
     }
 
     #[test]
