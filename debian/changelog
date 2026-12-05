@@ -1,3 +1,17 @@
+git2pkg (0.2.0~beta.20) unstable; urgency=medium
+
+  * Stop a running build for real: a repository clone or fetch runs in its own
+    process group and is killed on cancel, so no orphaned process keeps writing
+    the cache of the next build. The window stays on "Stopping build..." until
+    the worker stopped and can then be closed immediately; closing it during a
+    build also stops the container, and the option scan is cancellable.
+  * Follow the project's own install mapping from packaging/*/package.sh for
+    Cargo binaries. A package that ships a small launcher under a manifest name
+    no longer carries a second, nearly identical engine binary.
+  * Add a CI guard against concrete repository URLs in src/ and tests/.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 05 Dec 2026 20:45:00 +0100
+
 git2pkg (0.2.0~beta.19) unstable; urgency=medium
 
   * Move the learned-rules actions into a single Tools/Extras menu in the
