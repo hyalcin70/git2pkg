@@ -858,9 +858,8 @@ prohibited by rule 2.
 
 Additional practical rules:
 
-- Create physical backups under `/home/hakan/Privat/projects/` when a backup
-  folder is requested and work is happening locally on the maintainer's machine;
-  never delete old backups.
+- Create physical backups in a folder outside the repository when a backup is
+  requested for local work; never delete old backups.
 - Cargo staging prefers the binary list from a project packaging manifest
   (`packaging/linux/nfpm.yaml`, `nfpm.yaml`), then the Cargo package matching
   the project name, then a project-name prefix; only when none match does it
