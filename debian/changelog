@@ -1,3 +1,14 @@
+git2pkg (0.2.0~beta.19) unstable; urgency=medium
+
+  * Move the learned-rules actions into a single Tools/Extras menu in the
+    top bar; the rule count appears inside the menu.
+  * Use the same combo control as Engine and Language so the arrow is part of
+    the widget.
+  * Keep reset behind its confirmation dialog and disable the menu while a
+    build is running.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 05 Dec 2026 02:00:00 +0100
+
 git2pkg (0.2.0~beta.18) unstable; urgency=medium
 
   * Keep learned Cargo features repository-specific; generic recipes no
