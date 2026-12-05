@@ -244,8 +244,8 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
 - **Formulaire** : URL du dépôt, format cible, version cible (texte libre avec
   préréglages pour Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed et Arch), dossier de sortie, l'option « Version du paquet sans
-  hash Git ». La barre supérieure propose un menu « Règles » avec exporter,
-  importer et réinitialiser. **Vérifier les prérequis** exécute le contrôle
+  hash Git ». La barre supérieure propose un menu « Outils » avec le nombre de
+  règles apprises et exporter, importer et réinitialiser. **Vérifier les prérequis** exécute le contrôle
   préalable.
   **Lancer la compilation** ouvre la fenêtre des options de compilation avant le
   démarrage.

@@ -58,13 +58,13 @@ the repository structure or the workflow changes.
   (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
   `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
 - The learning state is reset by `--reset-learning` or the GUI
-  "Rules" menu → "Reset…". The GUI asks first, keeps the repository cache, and
+  "Tools" menu → "Reset…". The GUI asks first, keeps the repository cache, and
   reports a failed removal.
   Schema migration does not require a manual reset.
 - Learned rules can be shared: `--export-learning` writes the package table,
   verified healing rules and structure blocks under a schema and version,
   without repository hashes, URLs or paths. `--import-learning` and the GUI
-  "Rules" menu merge such a file, validate every entry and reject shell syntax, URLs
+  "Tools" menu merge such a file, validate every entry and reject shell syntax, URLs
   and unknown commands. The import reports imported, already present and
   rejected entries.
 - Declarative healing: repair rules are data, not Rust code. The built-in

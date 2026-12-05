@@ -1534,7 +1534,7 @@ impl Texts {
     }
 
     pub fn rules_menu(&self) -> &'static str {
-        self.get("Rules", "Regeln", "Kurallar", "Reglas", "Règles")
+        self.get("Tools", "Extras", "Araçlar", "Herramientas", "Outils")
     }
 
     pub fn learned_rules(&self) -> &'static str {

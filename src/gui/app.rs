@@ -1818,32 +1818,38 @@ impl eframe::App for Git2PkgApp {
                         self.show_info = !self.show_info;
                     }
 
-                    let rules_text =
-                        format!("{}: {} ▾", texts.rules_menu(), self.learned_rule_count);
                     ui.add_enabled_ui(!self.building, |ui| {
-                        ui.menu_button(rules_text, |ui| {
-                            if ui.button(texts.export_rules()).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .set_file_name("git2pkg-rules-export.json")
-                                    .add_filter("JSON", &["json"])
-                                    .save_file()
-                                {
-                                    self.export_rules_to(&path);
+                        egui::ComboBox::from_id_salt("rules-menu")
+                            .selected_text(texts.rules_menu())
+                            .show_ui(ui, |ui| {
+                                ui.label(format!(
+                                    "{} {}",
+                                    texts.learned_rules(),
+                                    self.learned_rule_count
+                                ));
+                                ui.separator();
+                                if ui.button(texts.export_rules()).clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .set_file_name("git2pkg-rules-export.json")
+                                        .add_filter("JSON", &["json"])
+                                        .save_file()
+                                    {
+                                        self.export_rules_to(&path);
+                                    }
                                 }
-                            }
-                            if ui.button(texts.import_rules()).clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("JSON", &["json"])
-                                    .pick_file()
-                                {
-                                    self.import_rules_from(&path);
+                                if ui.button(texts.import_rules()).clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("JSON", &["json"])
+                                        .pick_file()
+                                    {
+                                        self.import_rules_from(&path);
+                                    }
                                 }
-                            }
-                            ui.separator();
-                            if ui.button(texts.reset_rules()).clicked() {
-                                self.show_reset_confirm = true;
-                            }
-                        });
+                                ui.separator();
+                                if ui.button(texts.reset_rules()).clicked() {
+                                    self.show_reset_confirm = true;
+                                }
+                            });
                     });
 
                     let theme_text = format!(
