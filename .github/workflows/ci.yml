@@ -43,6 +43,9 @@ jobs:
       - name: Format
         run: cargo fmt --check
 
+      - name: Hardcode guard
+        run: scripts/check-hardcode.sh
+
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 

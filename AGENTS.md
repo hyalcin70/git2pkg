@@ -934,6 +934,14 @@ release - without both:
 The same gates run in CI (`.github/workflows/ci.yml`) on every push to `main`
 and on every pull request.
 
+**Hardcode guard.** `scripts/check-hardcode.sh` fails when `src/` or `tests/`
+contain a concrete repository URL, a `git@host:owner/repo` remote or another
+hosting URL; CI runs it next to the gates. `example.invalid`/`example.com` and
+local endpoints stay allowed. For the judgement call a regular expression cannot
+make - a product name or a branch keyed to one upstream project - the
+`hardcode-guard` subagent reviews the diff and answers `VERDICT: PASS` or
+`VERDICT: FAIL` with `file:line` references.
+
 Version bumps happen **only when cutting a release**:
 
 - Update `Cargo.toml` and `Cargo.lock` (via `cargo check`).
