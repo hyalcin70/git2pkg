@@ -250,8 +250,9 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
 - **Formulario**: URL del repositorio, formato destino, versión destino (texto
   libre con ajustes para Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed y Arch), carpeta de salida, la opción «Versión del paquete sin
-  hash de Git» y la fila «Reglas aprendidas» con exportar, importar y
-  restablecer. **Comprobar requisitos** ejecuta la verificación previa.
+  hash de Git». La barra superior tiene un menú «Reglas» con exportar,
+  importar y restablecer. **Comprobar requisitos** ejecuta la verificación
+  previa.
   **Iniciar compilación** abre la ventana de opciones de compilación antes de
   compilar.
 - **Vista de compilación**: registro en vivo con líneas coloreadas, pasos y

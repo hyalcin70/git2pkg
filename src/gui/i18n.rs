@@ -1533,6 +1533,10 @@ impl Texts {
         )
     }
 
+    pub fn rules_menu(&self) -> &'static str {
+        self.get("Rules", "Regeln", "Kurallar", "Reglas", "Règles")
+    }
+
     pub fn learned_rules(&self) -> &'static str {
         self.get(
             "Learned rules:",

@@ -228,7 +228,7 @@ silineceğini sorar; boyut gösterilir.
 - **Form**: depo URL'si, hedef biçim, hedef sürüm (Debian, Ubuntu, Fedora,
   AlmaLinux/Rocky, openSUSE Leap/Tumbleweed ve Arch için hazır ayarlı serbest
   metin), çıktı klasörü, "Git karması olmadan paket sürümü" seçeneği ve dışa
-  aktarma, içe aktarma ve sıfırlama içeren "Öğrenilen kurallar" satırı.
+  aktarma, içe aktarma ve sıfırlama içeren bir "Kurallar" menüsü vardır.
   **Gereksinimleri denetle** ön denetimi çalıştırır. **Derlemeyi başlat**,
   derleme başlamadan önce derleme seçenekleri penceresini açar.
 - **Derleme görünümü**: renkli satırlarla canlı günlük, adım göstergesi ve

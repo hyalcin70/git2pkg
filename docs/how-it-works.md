@@ -231,7 +231,7 @@ repository should be kept or deleted; the size is shown.
 - **Form**: repository URL, target format, target release (free text with
   presets for Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed and Arch), output folder, the "Package version without Git
-  hash" option and the "Learned rules" row with export, import and reset.
+  hash" option. The top bar has a "Rules" menu with export, import and reset.
   **Check requirements** runs the preflight. **Start build** opens the build
   options popup before the build starts.
 - **Build view**: live log with colored lines, step display and rounds.

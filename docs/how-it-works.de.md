@@ -238,8 +238,9 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
 - **Formular**: Repository-URL, Zielformat, Ziel-Release (freies Textfeld mit
   Vorlagen für Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
   Leap/Tumbleweed und Arch), Ausgabeordner, die Option „Paketversion ohne
-  Git-Hash“ und die Zeile „Gelernte Regeln“ mit Export, Import und Zurücksetzen.
-  **Anforderungen prüfen** führt die Vorabprüfung aus. **Build starten** öffnet
+  Git-Hash“. Oben rechts gibt es ein Menü „Regeln“ mit Export, Import und
+  Zurücksetzen. **Anforderungen prüfen** führt die Vorabprüfung aus. **Build
+  starten** öffnet
   vor dem Build das Popup mit den Build-Optionen.
 - **Build-Ansicht**: Live-Log mit farbigen Zeilen, Schrittanzeige und Runden.
 - **Erfolgsdialog**: Paket installieren (mit automatischer Index-Aktualisierung
