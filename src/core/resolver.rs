@@ -74,13 +74,11 @@ impl MissingDep {
 
     pub fn search_term(&self) -> String {
         match self {
-            // A header can carry a directory (`GL/glu.h`); the package is named
-            // after the stem (`glu`, `quadmath`), never after the path.
-            MissingDep::Header(h) => {
-                let base = h.rsplit('/').next().unwrap_or(h);
-                let stem = base.rsplit_once('.').map(|(name, _)| name).unwrap_or(base);
-                stem.to_ascii_lowercase()
-            }
+            // A header can carry a directory. A clear library directory
+            // (`fmt/base.h`, `boost/...`, `openssl/sha.h`) names the package
+            // better than a generic basename; `GL/glu.h` and system namespaces
+            // stay with the stem.
+            MissingDep::Header(h) => header_search_term(h),
             MissingDep::PkgConfig(p) | MissingDep::CMakeModule(p) => p
                 .trim_end_matches("-config")
                 .trim_end_matches("Config")
@@ -93,6 +91,49 @@ impl MissingDep {
 
 /// A finder/version error must not downgrade an already verified mapping:
 /// the package is installed, the project's find mechanism is broken.
+/// True when the first path component is a real library directory rather
+/// than a generic system namespace. Punctuation (`gtk-3.0`), all-uppercase
+/// (`GL`) and standard include namespaces stay with the header stem.
+fn header_directory_name(dir: &str) -> bool {
+    let lower = dir.to_ascii_lowercase();
+    if [
+        "usr",
+        "include",
+        "sys",
+        "linux",
+        "bits",
+        "c++",
+        "asm",
+        "net",
+        "arpa",
+        "gl",
+        "x86_64-linux-gnu",
+        "i386-linux-gnu",
+        "aarch64-linux-gnu",
+    ]
+    .contains(&lower.as_str())
+    {
+        return false;
+    }
+    let simple = dir
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '+');
+    let has_lower = dir.chars().any(|c| c.is_ascii_lowercase());
+    simple && has_lower
+}
+
+fn header_search_term(header: &str) -> String {
+    let mut parts = header.split('/');
+    let first = parts.next().unwrap_or(header);
+    let has_dir = parts.next().is_some();
+    if has_dir && header_directory_name(first) {
+        return first.to_ascii_lowercase();
+    }
+    let base = header.rsplit('/').next().unwrap_or(header);
+    let stem = base.rsplit_once('.').map(|(name, _)| name).unwrap_or(base);
+    stem.to_ascii_lowercase()
+}
+
 pub fn should_penalize_mapping(dep: &MissingDep) -> bool {
     !dep.is_finder_broken()
 }
@@ -5201,7 +5242,12 @@ mod tests {
         );
         assert_eq!(
             MissingDep::Header("boost/multiprecision/cpp_bin_float.hpp".into()).search_term(),
-            "cpp_bin_float"
+            "boost"
+        );
+        assert_eq!(MissingDep::Header("fmt/base.h".into()).search_term(), "fmt");
+        assert_eq!(
+            MissingDep::Header("openssl/sha.h".into()).search_term(),
+            "openssl"
         );
     }
 

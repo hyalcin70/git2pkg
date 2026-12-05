@@ -1,3 +1,16 @@
+git2pkg (0.2.0~beta.18) unstable; urgency=medium
+
+  * Keep learned Cargo features repository-specific; generic recipes no
+    longer leak --features between projects.
+  * Generate RPM config-file directives in a separate included list, because
+    %files -f accepts only plain paths.
+  * Wipe an existing Meson build directory on retry so newly installed
+    dependencies are detected and linked.
+  * Resolve header directories such as fmt/, boost/ and openssl/ instead of
+    guessing from generic basenames; refresh SUSE metadata with dup.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 05 Dec 2026 00:20:00 +0100
+
 git2pkg (0.2.0~beta.17) unstable; urgency=medium
 
   * Fix the Debian base dependency command: cargo/rustc were appended after
