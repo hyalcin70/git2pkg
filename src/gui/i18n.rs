@@ -653,6 +653,16 @@ impl Texts {
         )
     }
 
+    pub fn cancelling_build(&self) -> &'static str {
+        self.get(
+            "Stopping build…",
+            "Build wird abgebrochen…",
+            "Derleme durduruluyor…",
+            "Deteniendo compilación…",
+            "Arrêt de la compilation…",
+        )
+    }
+
     pub fn cancel_build(&self) -> &'static str {
         self.get(
             "Cancel build",

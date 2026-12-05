@@ -172,6 +172,8 @@ pub struct Git2PkgApp {
     had_build_in_session: bool,
     /// The user cancelled the running build.
     build_cancelled: bool,
+    /// A cancel was requested and the old build/container is still winding down.
+    cancelling: bool,
     show_cleanup_dialog: bool,
     /// Pending destructive cache choice (1 = everything, 2 = build cache)
     /// while the safety question is open.
@@ -607,6 +609,7 @@ impl Git2PkgApp {
             last_build_failed: false,
             had_build_in_session: false,
             build_cancelled: false,
+            cancelling: false,
             show_cleanup_dialog: false,
             confirm_cache_delete: None,
             force_close: false,
@@ -1223,6 +1226,7 @@ impl Git2PkgApp {
         self.building = true;
         self.had_build_in_session = true;
         self.build_cancelled = false;
+        self.cancelling = false;
         // Each attempt gets its own signals: a cancelled build must not
         // stop the next one any more or remove its container.
         self.cancel_flag = Arc::new(AtomicBool::new(false));
@@ -1285,15 +1289,18 @@ impl Git2PkgApp {
 
     /// User cancellation: set the flag and release the interface immediately.
     fn cancel_build(&mut self) {
-        if !self.building {
+        if !self.building || self.cancelling {
             return;
         }
         self.cancel_flag.store(true, Ordering::Relaxed);
-        self.building = false;
+        // Keep `building` true until the worker really stopped. Otherwise a
+        // second build can start while the old container/cache is still alive.
+        self.cancelling = true;
         // Set immediately: the quit click often comes before the Cancelled event.
         self.build_cancelled = true;
         self.retry_dialog = false;
         self.install_dialog = None;
+        self.step = self.texts().cancelling_build().to_string();
         self.note_log("[warn] build cancelled by the user.");
     }
 
@@ -1312,7 +1319,10 @@ impl Git2PkgApp {
             self.building = false;
         }
         if let Some(receiver) = self.receiver.take() {
-            let deadline = Instant::now() + Duration::from_secs(2);
+            // The worker must stop its container and finish cache writes before
+            // the process exits; a short wait can leave a lock or partial cache
+            // that makes the next start fail.
+            let deadline = Instant::now() + Duration::from_secs(15);
             while Instant::now() < deadline {
                 match receiver.try_recv() {
                     Ok(_) => continue,
@@ -1429,6 +1439,7 @@ impl Git2PkgApp {
                     }
                     Ok(BuildEvent::Cancelled) => {
                         self.building = false;
+                        self.cancelling = false;
                         self.last_build_failed = true;
                         self.retry_dialog = false;
                         self.install_dialog = None;
@@ -1455,6 +1466,7 @@ impl Git2PkgApp {
                         self.step = self.texts().success_step().to_string();
                         self.last_build_failed = false;
                         self.build_cancelled = false;
+                        self.cancelling = false;
                         self.retry_dialog = false;
                         self.install_dialog = outcome
                             .artifacts
@@ -1480,6 +1492,7 @@ impl Git2PkgApp {
                         self.last_build_failed = true;
                         self.install_dialog = None;
                         self.building = false;
+                        self.cancelling = false;
                         // A failed run can still learn (negative cache, structure).
                         self.learned_rule_count = MappingStore::load().learned_rule_count();
                         clear_receiver = true;
@@ -1489,6 +1502,7 @@ impl Git2PkgApp {
                     Err(mpsc::TryRecvError::Disconnected) => {
                         if self.building {
                             self.building = false;
+                            self.cancelling = false;
                             self.error = Some(self.texts().thread_error().to_string());
                         }
                         clear_receiver = true;
@@ -2921,7 +2935,13 @@ impl eframe::App for Git2PkgApp {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         let size = egui::vec2(action_area, 0.0);
-                                        if self.building {
+                                        if self.cancelling {
+                                            ui.add_enabled(
+                                                false,
+                                                egui::Button::new(texts.cancelling_build())
+                                                    .min_size(size),
+                                            );
+                                        } else if self.building {
                                             let cancel = egui::Button::new(
                                                 egui::RichText::new(texts.cancel_build())
                                                     .color(egui::Color32::from_rgb(220, 60, 60)),
