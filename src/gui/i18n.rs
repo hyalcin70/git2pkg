@@ -808,6 +808,15 @@ impl Texts {
     pub fn failed_step(&self) -> &'static str {
         self.get("Failed", "Fehlgeschlagen", "Başarısız", "Fallido", "Échec")
     }
+    pub fn cancelled_step(&self) -> &'static str {
+        self.get(
+            "Cancelled",
+            "Abgebrochen",
+            "İptal edildi",
+            "Cancelado",
+            "Annulé",
+        )
+    }
     pub fn thread_error(&self) -> &'static str {
         self.get(
             "The build thread ended unexpectedly.",

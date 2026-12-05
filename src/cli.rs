@@ -315,7 +315,12 @@ pub fn run_cli(url: &str) {
     let cancel_flag = Arc::new(AtomicBool::new(false));
     if let Err(error) = ctrlc::set_handler({
         let cancel_flag = cancel_flag.clone();
-        move || cancel_flag.store(true, Ordering::Relaxed)
+        move || {
+            cancel_flag.store(true, Ordering::Relaxed);
+            // A repository clone has no container to stop; the worker would
+            // otherwise wait for it before it could notice the cancel.
+            crate::core::container::abort_host_commands();
+        }
     }) {
         say_err(&format!(
             "git2pkg: could not install the SIGINT handler: {error}"

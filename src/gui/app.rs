@@ -154,6 +154,9 @@ pub struct Git2PkgApp {
     no_default_features: bool,
     without_frontend: bool,
     option_rx: Option<Receiver<Result<BuildOptionScan, String>>>,
+    /// Cancel signal of the option scan thread (its own flag, so a later build
+    /// never re-enables a clone that the user already dismissed).
+    option_cancel: Arc<AtomicBool>,
     option_dialog: Option<OptionDialog>,
     preflight_rx: Option<Receiver<Result<crate::core::container::PreflightReport, String>>>,
     /// Offer to delete the clone cache after a successful build.
@@ -187,6 +190,9 @@ pub struct Git2PkgApp {
 
 impl Drop for Git2PkgApp {
     fn drop(&mut self) {
+        // A clone that is still running must not outlive the window: it would
+        // keep writing the repository cache while the next start reads it.
+        crate::core::container::abort_host_commands();
         self.discard_run_log_file();
     }
 }
@@ -595,6 +601,7 @@ impl Git2PkgApp {
             no_default_features: false,
             without_frontend: false,
             option_rx: None,
+            option_cancel: Arc::new(AtomicBool::new(false)),
             option_dialog: None,
             preflight_rx: None,
             cache_prompt: None,
@@ -811,7 +818,10 @@ impl Git2PkgApp {
             python_frontend: false,
             show_extra: false,
         });
-        let config = self.build_config(url, BuildStrategy::Default, false);
+        let mut config = self.build_config(url, BuildStrategy::Default, false);
+        let cancel = Arc::new(AtomicBool::new(false));
+        config.cancel_flag = cancel.clone();
+        self.option_cancel = cancel;
         let (tx, rx) = mpsc::channel();
         self.option_rx = Some(rx);
         std::thread::spawn(move || {
@@ -833,7 +843,10 @@ impl Git2PkgApp {
             dialog.error = None;
             (dialog.url.clone(), dialog.strategy)
         };
-        let config = self.build_config(url, strategy, false);
+        let mut config = self.build_config(url, strategy, false);
+        let cancel = Arc::new(AtomicBool::new(false));
+        config.cancel_flag = cancel.clone();
+        self.option_cancel = cancel;
         let (tx, rx) = mpsc::channel();
         self.option_rx = Some(rx);
         std::thread::spawn(move || {
@@ -1293,6 +1306,9 @@ impl Git2PkgApp {
             return;
         }
         self.cancel_flag.store(true, Ordering::Relaxed);
+        // A running clone/fetch has no container to stop; kill it right away
+        // instead of waiting for the next cancel check.
+        crate::core::container::abort_host_commands();
         // Keep `building` true until the worker really stopped. Otherwise a
         // second build can start while the old container/cache is still alive.
         self.cancelling = true;
@@ -1301,7 +1317,9 @@ impl Git2PkgApp {
         self.retry_dialog = false;
         self.install_dialog = None;
         self.step = self.texts().cancelling_build().to_string();
-        self.note_log("[warn] build cancelled by the user.");
+        // Live feedback only: the Cancelled event writes the same line to the
+        // run log when the worker really stopped.
+        self.append_live_log("[warn] build cancelled by the user.");
     }
 
     /// Quit with cache deletion: stop the build thread and container first,
@@ -1309,6 +1327,7 @@ impl Git2PkgApp {
     fn stop_active_build_for_exit(&mut self) {
         if self.building {
             self.cancel_flag.store(true, Ordering::Relaxed);
+            crate::core::container::abort_host_commands();
             if let Some(id) = crate::core::container::lock_or_recover(&self.container_id).take() {
                 let _ = Command::new(self.engine.binary())
                     .args(["rm", "-f", &id])
@@ -1443,7 +1462,7 @@ impl Git2PkgApp {
                         self.last_build_failed = true;
                         self.retry_dialog = false;
                         self.install_dialog = None;
-                        self.step = self.texts().failed_step().to_string();
+                        self.step = self.texts().cancelled_step().to_string();
                         *crate::core::container::lock_or_recover(&self.container_id) = None;
                         clear_receiver = true;
                         changed = true;
@@ -2221,6 +2240,10 @@ impl eframe::App for Git2PkgApp {
                 self.option_rx = None;
                 self.start_build_with(dialog.url.clone(), dialog.strategy);
             } else if cancel {
+                // The clone behind the popup must stop too; otherwise it keeps
+                // writing the repository cache while the next build reads it.
+                self.option_cancel.store(true, Ordering::Relaxed);
+                crate::core::container::abort_host_commands();
                 self.option_rx = None;
                 self.hint = Some(texts.build_cancelled_hint().to_string());
             } else {
@@ -2535,6 +2558,10 @@ impl eframe::App for Git2PkgApp {
             match choice {
                 1 | 2 => self.confirm_cache_delete = Some(choice),
                 3 => {
+                    // "Keep everything" must still stop a running build: an
+                    // orphaned container would keep compiling after the window
+                    // is gone and the next start would collide with it.
+                    self.stop_active_build_for_exit();
                     self.show_cleanup_dialog = false;
                     self.force_close = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);

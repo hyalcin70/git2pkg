@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1272,8 +1273,20 @@ fn submodule_update_args() -> Vec<String> {
     ]
 }
 
-fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
+fn prepare_repo_cache(
+    url: &str,
+    cache: &Path,
+    tx: &Sender<BuildEvent>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<(), String> {
+    if cancelled(cancel) {
+        return Err(CANCEL_TOKEN.to_string());
+    }
+    // A fresh clone that a cancel interrupted must not stay on disk: the next
+    // build would reuse a half-written repository.
+    let mut fresh_clone = false;
     if !cache.join(".git").is_dir() {
+        fresh_clone = true;
         if cache.exists() {
             remove_build_dir_recursively(cache)?;
         }
@@ -1284,7 +1297,7 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
             ));
         };
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        let cloned = run_streamed(
+        let cloned = run_streamed_until(
             "git",
             &[
                 "clone".to_string(),
@@ -1296,12 +1309,21 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
                 cache.to_string_lossy().into_owned(),
             ],
             tx,
-        )?;
+            cancel,
+        );
+        let cloned = match cloned {
+            Ok(cloned) => cloned,
+            Err(error) if error == CANCEL_TOKEN => {
+                let _ = remove_build_dir_recursively(cache);
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         if !cloned.success {
             return Err("clone failed".to_string());
         }
         // `--depth 1 --tags` returns no tags on GitHub; fetch them separately.
-        let _ = run_streamed(
+        keep_going(run_streamed_until(
             "git",
             &[
                 "-C".to_string(),
@@ -1312,30 +1334,42 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
                 "origin".to_string(),
             ],
             tx,
-        );
+            cancel,
+        ))?;
     } else {
+        // A previous process may have been killed while it updated the cache;
+        // its lock files would make every later fetch fail.
+        clear_git_locks(cache);
         let path = cache.to_string_lossy().into_owned();
         let run = |args: &[&str]| {
             let mut command = vec!["-C".to_string(), path.clone()];
             command.extend(args.iter().map(|arg| arg.to_string()));
-            run_streamed("git", &command, tx)
+            run_streamed_until("git", &command, tx, cancel)
         };
-        let _ = run(&["fetch", "--all", "--tags", "--prune"]);
+        keep_going(run(&["fetch", "--all", "--tags", "--prune"]))?;
         // Reliably fetch tags for shallow repositories too.
-        let _ = run(&["fetch", "--tags", "--depth=1", "origin"]);
-        let _ = run(&["remote", "set-head", "origin", "--auto"]);
+        keep_going(run(&["fetch", "--tags", "--depth=1", "origin"]))?;
+        keep_going(run(&["remote", "set-head", "origin", "--auto"]))?;
         let reset = run(&["reset", "--hard", "origin/HEAD"]);
-        if !reset.map(|result| result.success).unwrap_or(false) {
-            let _ = run(&["reset", "--hard", "FETCH_HEAD"]);
+        if cancelled(cancel) {
+            clear_git_locks(cache);
+            return Err(CANCEL_TOKEN.to_string());
         }
-        let _ = run(&["clean", "-fdx"]);
+        if !reset.map(|result| result.success).unwrap_or(false) {
+            keep_going(run(&["reset", "--hard", "FETCH_HEAD"]))?;
+        }
+        keep_going(run(&["clean", "-fdx"]))?;
+        if cancelled(cancel) {
+            clear_git_locks(cache);
+            return Err(CANCEL_TOKEN.to_string());
+        }
     }
     if cache.join(".gitmodules").is_file() {
         let path = cache.to_string_lossy().into_owned();
         let mut args = vec!["-C".to_string(), path.clone()];
         args.extend(submodule_update_args());
-        let _ = run_streamed("git", &args, tx);
-        let _ = run_streamed(
+        keep_going(run_streamed_until("git", &args, tx, cancel))?;
+        keep_going(run_streamed_until(
             "git",
             &[
                 "-C".to_string(),
@@ -1346,15 +1380,57 @@ fn prepare_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Resul
                 "git reset --hard && git clean -fdx".to_string(),
             ],
             tx,
-        );
+            cancel,
+        ))?;
+    }
+    if fresh_clone && cancelled(cancel) {
+        let _ = remove_build_dir_recursively(cache);
+        return Err(CANCEL_TOKEN.to_string());
+    }
+    if cancelled(cancel) {
+        clear_git_locks(cache);
+        return Err(CANCEL_TOKEN.to_string());
     }
     Ok(())
+}
+
+/// A killed `git fetch`/`git reset` can leave its lock files behind. They
+/// would make every later cache update fail, so a cancel removes them.
+fn clear_git_locks(cache: &Path) {
+    for name in [
+        "index.lock",
+        "shallow.lock",
+        "config.lock",
+        "HEAD.lock",
+        "packed-refs.lock",
+    ] {
+        let _ = fs::remove_file(cache.join(".git").join(name));
+    }
+}
+
+/// True when the user asked to stop the running build.
+fn cancelled(cancel: Option<&Arc<AtomicBool>>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+/// Keeps the former "best effort" behaviour for cache maintenance steps but
+/// still stops the whole run when the user cancelled.
+fn keep_going(result: Result<CommandOutput, String>) -> Result<(), String> {
+    match result {
+        Err(error) if error == CANCEL_TOKEN => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Fast path for the option popup: use the existing clone as-is, or create a
 /// shallow clone without tags. Tags are only needed for the package version,
 /// not for reading build options.
-fn quick_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
+fn quick_repo_cache(
+    url: &str,
+    cache: &Path,
+    tx: &Sender<BuildEvent>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<(), String> {
     if cache.join(".git").is_dir() {
         return Ok(());
     }
@@ -1368,7 +1444,7 @@ fn quick_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Result<
         ));
     };
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let cloned = run_streamed(
+    let cloned = run_streamed_until(
         "git",
         &[
             "clone".to_string(),
@@ -1381,7 +1457,15 @@ fn quick_repo_cache(url: &str, cache: &Path, tx: &Sender<BuildEvent>) -> Result<
             cache.to_string_lossy().into_owned(),
         ],
         tx,
-    )?;
+        cancel,
+    );
+    let cloned = match cloned {
+        Ok(cloned) => cloned,
+        Err(error) => {
+            let _ = remove_build_dir_recursively(cache);
+            return Err(error);
+        }
+    };
     if !cloned.success {
         let _ = remove_build_dir_recursively(cache);
         return Err("clone failed".to_string());
@@ -1397,10 +1481,11 @@ fn prepare_source_workspace(
     git_ref: Option<&str>,
     tx: &Sender<BuildEvent>,
     texts: &Texts,
+    cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<(), String> {
     let cache = repo_cache_root().join(repo_cache_dir_name(url));
     step(tx, texts.step_clone());
-    if let Err(error) = prepare_repo_cache(url, &cache, tx) {
+    if let Err(error) = prepare_repo_cache(url, &cache, tx, cancel) {
         mark_failed_build(src.parent().unwrap_or(src));
         return Err(if error == "clone failed" {
             texts.err_clone_failed().to_string()
@@ -1414,11 +1499,17 @@ fn prepare_source_workspace(
         "[cache] repository cache updated: {}",
         cache.display()
     )));
+    if cancelled(cancel) {
+        return Err(CANCEL_TOKEN.to_string());
+    }
     if src.exists() {
         make_tree_writable(src);
         fs::remove_dir_all(src).map_err(|error| format!("workspace: {error}"))?;
     }
     copy_tree(&cache, src)?;
+    if cancelled(cancel) {
+        return Err(CANCEL_TOKEN.to_string());
+    }
     if let Some(reference) = git_ref {
         let reference = reference.trim();
         let _ = tx.send(BuildEvent::Log(format!(
@@ -2322,15 +2413,22 @@ pub fn detect_build_options(
         let src = if let Some(reference) = config.git_ref.as_deref() {
             let work_dir = temp_workdir(&config.url)?;
             let src = work_dir.join("src");
-            prepare_source_workspace(&config.url, &src, Some(reference), &tx, &texts)?;
+            prepare_source_workspace(
+                &config.url,
+                &src,
+                Some(reference),
+                &tx,
+                &texts,
+                Some(&config.cancel_flag),
+            )?;
             work = Some(work_dir);
             src
         } else {
             let cache = repo_cache_path(&config.url);
             let prepared = if refresh {
-                prepare_repo_cache(&config.url, &cache, &tx)
+                prepare_repo_cache(&config.url, &cache, &tx, Some(&config.cancel_flag))
             } else {
-                quick_repo_cache(&config.url, &cache, &tx)
+                quick_repo_cache(&config.url, &cache, &tx, Some(&config.cancel_flag))
             };
             if let Err(error) = prepared {
                 return Err(if error == "clone failed" {
@@ -2509,7 +2607,14 @@ pub fn run_preflight(config: &mut BuildConfig) -> Result<PreflightReport, String
     let src = work.join("src");
     let (tx, rx) = std::sync::mpsc::channel();
     let result = (|| -> Result<PreflightReport, String> {
-        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), &tx, &texts)?;
+        prepare_source_workspace(
+            &config.url,
+            &src,
+            config.git_ref.as_deref(),
+            &tx,
+            &texts,
+            None,
+        )?;
         let system = detect_build_system(&src);
         let target = resolved_target_info(config);
         let family = target.family.clone();
@@ -4943,7 +5048,14 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
 
     let src = work.join("src");
     if reused.is_none() {
-        prepare_source_workspace(&config.url, &src, config.git_ref.as_deref(), tx, &texts)?;
+        prepare_source_workspace(
+            &config.url,
+            &src,
+            config.git_ref.as_deref(),
+            tx,
+            &texts,
+            Some(&config.cancel_flag),
+        )?;
     }
     let _ = tx.send(BuildEvent::Workspace(work.clone()));
     // The project's own classic finders read <Pkg>_DIR as an install prefix.
@@ -5302,7 +5414,13 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     // Target metadata for the pre-analysis (package manager name).
     'attempt: loop {
         if config.cancel_flag.load(Ordering::Relaxed) {
-            return Err(abort_running_build(&container, config, tx));
+            {
+                let error = abort_running_build(&container, config, tx);
+                compiled_cache_guard.discard();
+                deps_cache_guard.discard();
+                let _ = remove_build_dir_recursively(&work);
+                return Err(error);
+            }
         }
         let round_state = RetryState {
             packages: extra_packages.clone(),
@@ -5550,13 +5668,25 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             Ok(result) => result,
             Err(error) => {
                 if config.cancel_flag.load(Ordering::Relaxed) {
-                    return Err(abort_running_build(&container, config, tx));
+                    {
+                        let error = abort_running_build(&container, config, tx);
+                        compiled_cache_guard.discard();
+                        deps_cache_guard.discard();
+                        let _ = remove_build_dir_recursively(&work);
+                        return Err(error);
+                    }
                 }
                 return Err(error);
             }
         };
         if config.cancel_flag.load(Ordering::Relaxed) {
-            return Err(abort_running_build(&container, config, tx));
+            {
+                let error = abort_running_build(&container, config, tx);
+                compiled_cache_guard.discard();
+                deps_cache_guard.discard();
+                let _ = remove_build_dir_recursively(&work);
+                return Err(error);
+            }
         }
         last_output = result.text.clone();
         let deps_failed = deps_fallback_needed(&last_output, config.skip_deps);
@@ -5862,7 +5992,13 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 }
             }
             if config.cancel_flag.load(Ordering::Relaxed) {
-                return Err(abort_running_build(&container, config, tx));
+                {
+                    let error = abort_running_build(&container, config, tx);
+                    compiled_cache_guard.discard();
+                    deps_cache_guard.discard();
+                    let _ = remove_build_dir_recursively(&work);
+                    return Err(error);
+                }
             }
             if config.target == TargetFormat::NativePackage {
                 // The recipe names what this build really verified. Packages it
@@ -6811,16 +6947,76 @@ fn command_for(program: &str, args: &[String]) -> Command {
     command
 }
 
+/// Host commands that a cancel or an application exit must be able to stop.
+/// They run in their own process group, so `git clone` takes its children
+/// (`git-remote-https`, `index-pack`) down with it.
+fn host_children() -> &'static Mutex<Vec<u32>> {
+    static CHILDREN: std::sync::OnceLock<Mutex<Vec<u32>>> = std::sync::OnceLock::new();
+    CHILDREN.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn register_host_child(pid: u32) {
+    if let Ok(mut list) = host_children().lock() {
+        list.push(pid);
+    }
+}
+
+fn unregister_host_child(pid: u32) {
+    if let Ok(mut list) = host_children().lock() {
+        list.retain(|candidate| *candidate != pid);
+    }
+}
+
+fn kill_process_group(pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Stops every host command that is still running (`git clone`, `git fetch`).
+/// Called when the user cancels and shortly before the process exits, so no
+/// orphaned clone keeps writing the repository cache of the next build.
+pub fn abort_host_commands() {
+    let pids = host_children()
+        .lock()
+        .map(|list| list.clone())
+        .unwrap_or_default();
+    for pid in pids {
+        kill_process_group(pid);
+    }
+}
+
 fn run_streamed(
     program: &str,
     args: &[String],
     tx: &Sender<BuildEvent>,
 ) -> Result<CommandOutput, String> {
-    let mut child = command_for(program, args)
+    run_streamed_until(program, args, tx, None)
+}
+
+/// Runs a host command and streams its output into the log. With `cancel` set,
+/// the child process group is killed as soon as the flag is raised; a large
+/// repository clone must never block a cancel for minutes.
+fn run_streamed_until(
+    program: &str,
+    args: &[String],
+    tx: &Sender<BuildEvent>,
+    cancel: Option<&Arc<AtomicBool>>,
+) -> Result<CommandOutput, String> {
+    let mut command = command_for(program, args);
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        // Own process group: the cancel watcher and the exit path reach every
+        // child of the command, not only the first process.
+        .process_group(0);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("'{}': {}", program, e))?;
+    let pid = child.id();
+    register_host_child(pid);
 
     let stdout: ChildStdout = child.stdout.take().ok_or("no stdout")?;
     let stderr: ChildStderr = child.stderr.take().ok_or("no stderr")?;
@@ -6828,10 +7024,36 @@ fn run_streamed(
 
     let h1 = spawn_reader(stdout, tx.clone(), buffer.clone());
     let h2 = spawn_reader(stderr, tx.clone(), buffer.clone());
+
+    let stopped = Arc::new(AtomicBool::new(false));
+    let watcher = cancel.map(|flag| {
+        let flag = flag.clone();
+        let stopped = stopped.clone();
+        std::thread::spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                if flag.load(Ordering::Relaxed) {
+                    kill_process_group(pid);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+    });
+
     let _ = h1.join();
     let _ = h2.join();
+    let status = child.wait();
+    stopped.store(true, Ordering::Relaxed);
+    if let Some(watcher) = watcher {
+        let _ = watcher.join();
+    }
+    unregister_host_child(pid);
+    let status = status.map_err(|e| e.to_string())?;
 
-    let status = child.wait().map_err(|e| e.to_string())?;
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(CANCEL_TOKEN.to_string());
+    }
+
     let mut text = buffer.lock().map(|b| b.clone()).unwrap_or_default();
     if !status.success() {
         let code = status
@@ -9492,6 +9714,11 @@ struct CompiledCacheGuard {
 }
 
 impl CompiledCacheGuard {
+    /// Explicit user cancel: do not copy a partial target tree into the cache.
+    fn discard(&mut self) {
+        self.saved = true;
+    }
+
     fn save(&mut self) {
         if self.saved {
             return;
@@ -9627,6 +9854,11 @@ struct DepsCacheGuard {
 }
 
 impl DepsCacheGuard {
+    /// Explicit user cancel: do not keep a partial dependency tree.
+    fn discard(&mut self) {
+        self.saved = true;
+    }
+
     /// Copies the built dependencies into the cache. Called explicitly before
     /// the workspace is removed after a successful build, and from `Drop` for
     /// a failed or cancelled run.
@@ -10070,6 +10302,25 @@ mod tests {
         assert!(dir.join("usr/lib/libexample.so").exists());
         assert!(!dir.join("usr/lib/libexample.la").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancelled_host_command_is_killed() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        let result = run_streamed_until("sleep", &["30".to_string()], &tx, Some(&cancel));
+        let elapsed = started.elapsed();
+        assert_eq!(result.err().as_deref(), Some(CANCEL_TOKEN));
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "cancel waited {elapsed:?} for the host command"
+        );
     }
 
     #[test]
