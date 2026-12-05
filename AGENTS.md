@@ -864,7 +864,10 @@ Additional practical rules:
   (`packaging/linux/nfpm.yaml`, `nfpm.yaml`), then the Cargo package matching
   the project name, then a project-name prefix; only when none match does it
   fall back to all built binaries. Never package unrelated workspace tools when
-  a project-named or manifest-listed binary exists.
+  a project-named or manifest-listed binary exists. When the project's own
+  packaging script (`packaging/*/package.sh`) installs a different built binary
+  under a manifest name - a small launcher instead of a second, nearly identical
+  engine, for example - that mapping wins for the build and for the staged name.
 - Cargo builds use the same manifest/Cargo package selection as staging; only
   the selected binaries are compiled. If that targeted build fails, fall back
   to the full workspace build.

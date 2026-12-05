@@ -409,10 +409,79 @@ pub fn run_step(command: &str) -> String {
     format!("if ! ( {command} ); then echo '[build] step failed - aborting' >&2; exit 1; fi")
 }
 
+/// Python program that prints one `<installed>\t<built>` line per binary the
+/// packaging manifest names under `/usr/bin`. A packaging script that installs
+/// a different built binary to that path wins - a project may ship a small
+/// launcher instead of a second, nearly identical engine binary. Without a
+/// manifest nothing is printed and the previous workspace build stays.
+const MANIFEST_BIN_MAP_PY: &str = r##"
+import glob, os, re, sys
+
+names = []
+for manifest in ("packaging/linux/nfpm.yaml", "nfpm.yaml", "packaging/nfpm.yaml"):
+    if not os.path.isfile(manifest):
+        continue
+    with open(manifest, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    for line in text.splitlines():
+        match = re.search(r"src:\s*.*?/usr/bin/([A-Za-z0-9._+-]+)", line)
+        if match and match.group(1) not in names:
+            names.append(match.group(1))
+    if names:
+        break
+if not names:
+    sys.exit(0)
+
+mapping = {}
+scripts = sorted(glob.glob("packaging/*/package.sh")) + ["packaging/package.sh"]
+for script in scripts:
+    if not os.path.isfile(script):
+        continue
+    try:
+        with open(script, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        continue
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        tokens = [first or second for first, second in re.findall(r'"([^"]*)"|\'([^\']*)\'', line)]
+        target = [token for token in tokens if re.search(r"/usr/bin/[A-Za-z0-9._+-]+$", token)]
+        source = [token for token in tokens
+                  if re.search(r"\$\{?(?:BIN|CARGO_TARGET_DIR)\}?/[A-Za-z0-9._+/-]*[A-Za-z0-9._+-]$", token)]
+        if len(target) != 1 or not source:
+            continue
+        installed = os.path.basename(target[0])
+        built = os.path.basename(source[-1])
+        if installed and built:
+            mapping[installed] = built
+
+for name in names:
+    print(name + "\t" + mapping.get(name, name))
+"##;
+
+/// Shell function around [`MANIFEST_BIN_MAP_PY`]; both the build and the staging
+/// step call it so they agree on which binary belongs to which installed name.
+fn manifest_bin_map_step() -> String {
+    format!(
+        r#"# "<installed>\t<built>" for every binary the packaging manifest names.
+manifest_bin_map() {{
+  python3 - <<'PY'
+{program}
+PY
+}}
+"#,
+        program = MANIFEST_BIN_MAP_PY
+    )
+}
+
 /// Cargo build: preferably builds only the binaries from the project packaging
 /// manifest (`nfpm`). Without a manifest the previous workspace build stays.
+/// When the project's own packaging script installs a different built binary
+/// under a manifest name, that binary is built instead.
 pub fn cargo_build_step() -> String {
-    r#"mkdir -p /work/dist "${CARGO_TARGET_DIR:-target}/release"
+    let mut script = manifest_bin_map_step();
+    script.push_str(r#"mkdir -p /work/dist "${CARGO_TARGET_DIR:-target}/release"
 # Upstream bootstrap projects (Rust compiler & relatives) ship their own
 # build system in the repository root (`x.py` + `src/bootstrap`). They are
 # not a normal Cargo project: a `cargo build` fails there on nightly
@@ -426,20 +495,13 @@ if [ -f x.py ] && [ -d src/bootstrap ]; then
   exit 0
 fi
 bins=""
-for manifest in packaging/linux/nfpm.yaml nfpm.yaml packaging/nfpm.yaml; do
-  [ -f "$manifest" ] || continue
-  bins=$(python3 -c '
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-seen = []
-for line in text.splitlines():
-    match = re.search(r"src:\s*.*?/usr/bin/([A-Za-z0-9._+-]+)", line)
-    if match and match.group(1) not in seen:
-        seen.append(match.group(1))
-        print(match.group(1))
-' "$manifest" 2>/dev/null)
-  [ -n "$bins" ] && break
-done
+manifest=$(manifest_bin_map)
+while IFS="$(printf '\t')" read -r dest_name source_name; do
+  [ -n "$source_name" ] || continue
+  bins="$bins $source_name"
+done <<EOF
+$manifest
+EOF
 build_failed=0
 if [ -n "$bins" ]; then
   args=""
@@ -462,8 +524,8 @@ fi
 for directory in "${CARGO_TARGET_DIR:-target}/release" target/release /work/dist; do
   [ -d "$directory" ] || continue
   find "$directory" -maxdepth 1 -type f -executable ! -name '*.so' ! -name '*.d' ! -name '*.rlib' ! -name 'build-script-*' -exec cp {} /work/dist/ \; 2>/dev/null
-done"#
-        .to_string()
+done"#);
+    script
 }
 
 /// Cargo staging: first selects the binaries of the package whose name matches
@@ -472,35 +534,24 @@ done"#
 pub fn cargo_install_step(project_name: &str) -> String {
     let project = project_name.replace('\'', "'\\''");
     format!(
-        r#"mkdir -p "$pkgdir/usr/bin"
+        r#"{helper}mkdir -p "$pkgdir/usr/bin"
 project='{project}'
 selected=0
-manifest_bins=""
-for manifest in packaging/linux/nfpm.yaml nfpm.yaml packaging/nfpm.yaml; do
-  [ -f "$manifest" ] || continue
-  manifest_bins=$(python3 -c '
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-seen = []
-for line in text.splitlines():
-    match = re.search(r"src:\s*.*?/usr/bin/([A-Za-z0-9._+-]+)", line)
-    if match and match.group(1) not in seen:
-        seen.append(match.group(1))
-        print(match.group(1))
-' "$manifest" 2>/dev/null)
-  [ -n "$manifest_bins" ] && break
-done
-if [ -n "$manifest_bins" ]; then
-  echo "[pkg] packaging manifest binaries: $(echo $manifest_bins)"
-  for name in $manifest_bins; do
+manifest=$(manifest_bin_map)
+if [ -n "$manifest" ]; then
+  echo "[pkg] packaging manifest binaries: $(printf '%s\n' "$manifest" | cut -f1 | tr '\n' ' ')"
+  while IFS="$(printf '\t')" read -r dest_name source_name; do
+    [ -n "$source_name" ] || continue
     for directory in "${{CARGO_TARGET_DIR:-target}}/release" target/release /work/dist; do
-      if [ -x "$directory/$name" ]; then
-        install -Dm755 "$directory/$name" "$pkgdir/usr/bin/"
+      if [ -x "$directory/$source_name" ]; then
+        install -Dm755 "$directory/$source_name" "$pkgdir/usr/bin/$dest_name"
         selected=1
         break
       fi
     done
-  done
+  done <<EOF
+$manifest
+EOF
 fi
 if [ "$selected" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
   bins=$(cargo metadata --no-deps --format-version 1 2>/dev/null | python3 -c '
@@ -553,7 +604,8 @@ fi
 if [ -z "$(find "$pkgdir/usr/bin" -maxdepth 1 -type f -print -quit 2>/dev/null)" ]; then
   echo "[pkg] no executable Cargo binaries found" >&2
   exit 1
-fi"#
+fi"#,
+        helper = manifest_bin_map_step()
     )
 }
 
@@ -700,6 +752,52 @@ mod tests {
         let step = run_step("cd /work/src && cmake . && cmake --build .");
         assert!(step.starts_with("if ! ( cd /work/src && cmake . && cmake --build . ); then"));
         assert!(step.contains("echo '[build] step failed - aborting' >&2; exit 1; fi"));
+    }
+
+    #[test]
+    fn packaging_script_install_map_wins_over_the_binary_name() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-binmap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("packaging/linux")).unwrap();
+        std::fs::write(
+            dir.join("packaging/linux/nfpm.yaml"),
+            "contents:\n  - src: ${STAGE}/usr/bin/example-app\n  - src: ${STAGE}/usr/bin/example-app-cli\n",
+        )
+        .unwrap();
+        // The installed CLI is a launcher, not the full engine binary.
+        std::fs::write(
+            dir.join("packaging/linux/package.sh"),
+            "install -Dm755 \"$BIN/example-app-cli-bundle\" \"$STAGE/usr/bin/example-app-cli\"\n",
+        )
+        .unwrap();
+        let output = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(MANIFEST_BIN_MAP_PY)
+            .current_dir(&dir)
+            .output()
+            .expect("python3");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "example-app\texample-app\nexample-app-cli\texample-app-cli-bundle\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packaging_manifest_map_is_used_by_build_and_staging() {
+        let build = cargo_build_step();
+        let install = cargo_install_step("repo");
+        for step in [build.as_str(), install.as_str()] {
+            assert!(step.contains("manifest_bin_map()"), "{step}");
+            assert!(step.contains("packaging/*/package.sh"), "{step}");
+        }
+        assert!(build.contains("--bin $name"));
+        assert!(install.contains("$pkgdir/usr/bin/$dest_name"), "{install}");
     }
 
     #[test]
