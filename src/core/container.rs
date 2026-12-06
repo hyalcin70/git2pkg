@@ -4645,6 +4645,15 @@ fn choose_provider(candidates: &[String], module: &str) -> Option<String> {
 /// CMake module is often lowercase (`imath`). When the manager rejects the name
 /// and suggests another one, that suggestion is used for one retry - the name
 /// comes from the package manager, not from a table.
+/// Arch refuses a package when the image is older than the repository: the
+/// new package replaces files the old one owns. Only a full upgrade of the
+/// throwaway container helps.
+fn arch_install_needs_full_upgrade(text: &str) -> bool {
+    text.contains("conflicting files")
+        || text.contains("exists in filesystem")
+        || text.contains("failed to commit transaction (conflicting files)")
+}
+
 fn try_install(
     config: &BuildConfig,
     container: &BuildContainer,
@@ -4676,6 +4685,21 @@ fn try_install(
                     .to_string(),
             ));
             let _ = container.exec("pacman -Syy --noconfirm", tx);
+            if let Ok(retry) = container.exec(&command, tx) {
+                if retry.success {
+                    return Some(package.to_string());
+                }
+            }
+        }
+        // A builder image older than the rolling repository makes pacman
+        // refuse the install (the new package replaces files the image owns).
+        // Upgrading the throwaway container once resolves the conflict.
+        if target.family == DistroFamily::Arch && arch_install_needs_full_upgrade(&output.text) {
+            let _ = tx.send(BuildEvent::Log(
+                "[pkg] builder image is older than the repository - upgrading the container and retrying"
+                    .to_string(),
+            ));
+            let _ = container.exec("pacman -Syu --noconfirm", tx);
             if let Ok(retry) = container.exec(&command, tx) {
                 if retry.success {
                     return Some(package.to_string());
@@ -5242,10 +5266,13 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     )));
 
     let system = detect_build_system(&src);
-    // Runtime dependencies of a Python project: the distributions from
-    // pyproject.toml are mapped to distribution packages. They are not installed
-    // into the build container, only declared.
-    let python_deps = if system == BuildSystem::Python {
+    // Runtime dependencies declared in pyproject.toml: the distributions are
+    // mapped to distribution packages. They are not installed into the build
+    // container, only declared. A Meson or Autotools project can ship Python
+    // code as well (a GTK application, for example), so the file decides - not
+    // the detected build system.
+    let declares_python_dependencies = src.join("pyproject.toml").is_file();
+    let python_deps = if system == BuildSystem::Python || declares_python_dependencies {
         crate::core::python::runtime_dependencies(&src, &resolved_target_info(config).family)
     } else {
         crate::core::python::PythonDependencies::default()
@@ -14592,6 +14619,19 @@ chmod +x "$G2P_BIN/pnpm""#,
             patched.contains("dropping unusable project CMake config"),
             "{patched}"
         );
+    }
+
+    #[test]
+    fn arch_file_conflicts_trigger_a_container_upgrade() {
+        assert!(arch_install_needs_full_upgrade(
+            "error: failed to commit transaction (conflicting files)\nopenssl-3: /usr/lib/libcrypto.so.3 exists in filesystem"
+        ));
+        assert!(arch_install_needs_full_upgrade(
+            "openssl-3: /usr/lib/libssl.so.3 exists in filesystem (owned by openssl)"
+        ));
+        assert!(!arch_install_needs_full_upgrade(
+            "error: target not found: foo"
+        ));
     }
 
     #[test]
