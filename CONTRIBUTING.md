@@ -63,6 +63,34 @@ Use the **build failure** issue template. In the app, click **Log kopieren**
 (**Copy log**) and paste the full log into the issue — a screenshot of the
 last line is not enough to diagnose a missing dependency.
 
+## Checking bundled libraries
+
+git2pkg installs what the project installs, so a project that bundles a
+library ships that copy. A security fix in the distribution's shared library
+does not reach such a package; the project has to update its bundled copy (or
+link the system library) and the package has to be rebuilt.
+
+A reproducible case, verified in December 2026:
+
+```bash
+# jq 1.6 pins oniguruma 6.1.3 in modules/oniguruma
+git2pkg --cli https://github.com/jqlang/jq --ref=jq-1.6 --target=fedora:45
+
+# inside the package: no libonig NEEDED, the bundled copy is 6.1.3
+#   readelf -d usr/bin/jq | grep onig   -> nothing
+#   usr/bin/onig-config --version       -> 6.1.3
+
+# the distribution package links the patched shared library
+#   dnf install jq oniguruma
+#   ldd /usr/bin/jq | grep onig         -> libonig.so.5
+#   rpm -q oniguruma                    -> 6.9.10
+```
+
+oniguruma 6.1.3 predates the fixes for CVE-2019-13224, CVE-2019-13225 (both
+fixed after 6.9.2) and CVE-2019-16163 (fixed in 6.9.3). Use this check when a
+report mentions a library that a project vendors; report the embedded version
+and the distribution's, and say whether the project can link the system copy.
+
 ## License
 
 By contributing you agree that your changes are licensed under
