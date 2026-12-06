@@ -27,6 +27,18 @@
     "sounddevice": [],
     "nvidia-ml-py": [
       "python-nvidia-ml-py"
+    ],
+    "pygobject": [
+      "python-gobject"
+    ],
+    "pyyaml": [
+      "python-yaml"
+    ],
+    "dbus-python": [
+      "python-dbus"
+    ],
+    "pillow": [
+      "python-pillow"
     ]
   },
   "debian": {
@@ -54,6 +66,18 @@
     ],
     "sounddevice": [
       "python3-sounddevice"
+    ],
+    "pygobject": [
+      "python3-gi"
+    ],
+    "pyyaml": [
+      "python3-yaml"
+    ],
+    "dbus-python": [
+      "python3-dbus"
+    ],
+    "pillow": [
+      "python3-pil"
     ]
   },
   "fedora": {
@@ -63,6 +87,18 @@
     ],
     "hidapi": [
       "python3-hidapi"
+    ],
+    "pygobject": [
+      "python3-gobject"
+    ],
+    "pyyaml": [
+      "python3-pyyaml"
+    ],
+    "dbus-python": [
+      "python3-dbus"
+    ],
+    "pillow": [
+      "python3-pillow"
     ]
   },
   "suse": {
