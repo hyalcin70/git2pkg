@@ -45,6 +45,7 @@ partie du périmètre de support testé.
 |---|---|
 | Hôte | Linux x86_64 avec Podman ou Docker |
 | Cibles | Arch/CachyOS `.pkg.tar.zst`, Debian/Ubuntu/Mint `.deb`, Fedora/RHEL et openSUSE `.rpm`, binaire autonome |
+| Versions testées | Debian 13, Ubuntu 24.04/26.04/26.10 (Linux Mint 22.x), Fedora 44/45, openSUSE Tumbleweed et Leap 16.x |
 | Systèmes de compilation | CMake, Meson, Autotools, Cargo, Go, Python, Make, qmake |
 | Recherche des dépendances | Paquets de la distribution dans le conteneur cible, vérifiés après installation |
 | Non pris en charge | Chaînes d'outils embarquées/microcontrôleurs, applications mobiles, applications web, plugins d'IDE, modules du noyau, compilations pour une autre architecture, SDK propriétaires non installables dans le conteneur, conformité garantie aux politiques d'empaquetage de la distribution |

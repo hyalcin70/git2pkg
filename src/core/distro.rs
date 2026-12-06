@@ -75,6 +75,51 @@ fn target_family_for_repo(repo: &str) -> Option<TargetDistro> {
 
 /// Container images offered in the target release picker, with a label that
 /// names the popular derivatives each image also serves.
+/// Releases below these versions are outside the tested support matrix.
+/// A target at or above the floor builds normally; an older one only gets a
+/// warning - the build still runs, it may just fail on the old toolchain.
+fn release_below(image: &str, floor_major: u32, floor_minor: u32) -> bool {
+    let Some((_, version)) = image.rsplit_once(':') else {
+        return false;
+    };
+    let mut parts = version
+        .split('.')
+        .filter_map(|part| part.parse::<u32>().ok());
+    let Some(major) = parts.next() else {
+        return false;
+    };
+    let minor = parts.next().unwrap_or(0);
+    (major, minor) < (floor_major, floor_minor)
+}
+
+/// True when the image tag names a release older than the tested matrix.
+/// Tagless images (`archlinux:latest`, `opensuse/tumbleweed`) and unknown
+/// names never warn: there is no version to compare.
+/// The image the build will actually use: an explicit field wins, otherwise
+/// the family default follows the host.
+pub fn effective_image(host: &DistroInfo, target: TargetDistro, image: &str) -> String {
+    let trimmed = image.trim();
+    if !trimmed.is_empty() {
+        trimmed.to_string()
+    } else {
+        target.info(host).base_image
+    }
+}
+
+pub fn outside_support_matrix(image: &str) -> bool {
+    let name = image
+        .rsplit_once(':')
+        .map(|(name, _)| name)
+        .unwrap_or(image);
+    match name {
+        "debian" => release_below(image, 13, 0),
+        "ubuntu" => release_below(image, 24, 4),
+        "fedora" => release_below(image, 44, 0),
+        "opensuse/leap" => release_below(image, 16, 0),
+        _ => false,
+    }
+}
+
 pub fn target_presets() -> &'static [(&'static str, &'static str)] {
     &[
         ("debian:13", "Debian 13 Trixie / MX Linux"),
@@ -346,6 +391,33 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
 #[cfg(test)]
 mod target_tests {
     use super::{parse_target, TargetDistro};
+
+    #[test]
+    fn old_releases_are_outside_the_matrix() {
+        for image in [
+            "debian:11",
+            "debian:12",
+            "ubuntu:22.04",
+            "fedora:43",
+            "opensuse/leap:15.6",
+        ] {
+            assert!(super::outside_support_matrix(image), "{image}");
+        }
+        for image in [
+            "debian:13",
+            "ubuntu:24.04",
+            "ubuntu:26.10",
+            "fedora:44",
+            "fedora:45",
+            "opensuse/leap:16.1",
+            "opensuse/tumbleweed",
+            "archlinux:latest",
+            "custom:1.0",
+            "",
+        ] {
+            assert!(!super::outside_support_matrix(image), "{image}");
+        }
+    }
 
     #[test]
     fn the_presets_name_the_derivatives_and_their_images() {

@@ -1946,6 +1946,16 @@ impl eframe::App for Git2PkgApp {
                 ui.separator();
                 ui.strong(texts.status_image());
                 ui.colored_label(green, self.distro.base_image.as_str());
+                let target_image = crate::core::distro::effective_image(
+                    &self.distro,
+                    self.target_distro,
+                    &self.target_image,
+                );
+                if target_image != self.distro.base_image {
+                    ui.separator();
+                    ui.strong(texts.status_target());
+                    ui.colored_label(green, target_image);
+                }
                 ui.separator();
                 ui.strong(texts.status_search());
                 ui.colored_label(green, self.distro.search_command.as_str());
@@ -3152,6 +3162,31 @@ impl eframe::App for Git2PkgApp {
                                     ui.colored_label(
                                         ui.visuals().warn_fg_color,
                                         texts.cross_build_notice(name),
+                                    );
+                                });
+                            }
+
+                            // A target below the tested matrix only warns: the
+                            // build still runs, it may fail on its toolchain.
+                            let effective_image = crate::core::distro::effective_image(
+                                &self.distro,
+                                self.target_distro,
+                                &self.target_image,
+                            );
+                            if crate::core::distro::outside_support_matrix(&effective_image) {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(label_area, ui.available_height()),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.label("");
+                                        },
+                                    );
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        texts
+                                            .target_outside_matrix()
+                                            .replace("{}", &effective_image),
                                     );
                                 });
                             }

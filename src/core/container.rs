@@ -5026,6 +5026,32 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
     if host.family == DistroFamily::Unknown {
         return Err(texts.err_unsupported_distro(host.label()));
     }
+    // One line names the resolved target: the header only carries the format.
+    let package_format = match config.target {
+        TargetFormat::NativePackage => match host.family {
+            DistroFamily::Arch => "pkg.tar.zst",
+            DistroFamily::Debian => "deb",
+            DistroFamily::Fedora | DistroFamily::Suse => "rpm",
+            DistroFamily::Unknown => "package",
+        },
+        TargetFormat::StandaloneBinary => "binary",
+    };
+    let _ = tx.send(BuildEvent::Log(format!(
+        "[target] {} ({}, {})",
+        host.base_image,
+        crate::core::resolver::family_key(&host.family),
+        package_format
+    )));
+    // A release below the tested matrix still builds; the warning explains a
+    // failure that comes from its old toolchain instead of a missing package.
+    if crate::core::distro::outside_support_matrix(&host.base_image) {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[warn] {}",
+            texts
+                .target_outside_matrix()
+                .replace("{}", &host.base_image)
+        )));
+    }
     let mut mappings = MappingStore::load();
     if let Some(note) = mappings.take_migration_note() {
         let _ = tx.send(BuildEvent::Log(note));

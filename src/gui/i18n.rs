@@ -394,6 +394,16 @@ impl Texts {
         .replace("{}", value)
     }
 
+    pub fn target_outside_matrix(&self) -> &'static str {
+        self.get(
+            "Target {} is outside the tested support matrix (Debian 13, Ubuntu 24.04/26.04/26.10, Fedora 44/45, openSUSE Tumbleweed/Leap 16.x). The build may fail on its older toolchain.",
+            "Ziel {} liegt außerhalb der getesteten Support-Matrix (Debian 13, Ubuntu 24.04/26.04/26.10, Fedora 44/45, openSUSE Tumbleweed/Leap 16.x). Der Build kann an der älteren Toolchain scheitern.",
+            "Hedef {} test edilen destek matrisinin dışında (Debian 13, Ubuntu 24.04/26.04/26.10, Fedora 44/45, openSUSE Tumbleweed/Leap 16.x). Derleme eski araç zinciri nedeniyle başarısız olabilir.",
+            "El destino {} está fuera de la matriz de soporte probada (Debian 13, Ubuntu 24.04/26.04/26.10, Fedora 44/45, openSUSE Tumbleweed/Leap 16.x). La compilación puede fallar por su cadena de herramientas antigua.",
+            "La cible {} est hors de la matrice de support testée (Debian 13, Ubuntu 24.04/26.04/26.10, Fedora 44/45, openSUSE Tumbleweed/Leap 16.x). La compilation peut échouer à cause de sa chaîne d'outils ancienne.",
+        )
+    }
+
     pub fn target_release_auto(&self) -> &'static str {
         self.get(
             "Automatic (host)",
@@ -901,6 +911,10 @@ impl Texts {
     pub fn status_id(&self) -> &'static str {
         self.get("ID:", "ID:", "Kimlik:", "ID:", "Identifiant :")
     }
+    pub fn status_target(&self) -> &'static str {
+        self.get("Target", "Ziel", "Hedef", "Destino", "Cible")
+    }
+
     pub fn status_image(&self) -> &'static str {
         self.get(
             "Base image:",

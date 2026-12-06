@@ -41,6 +41,7 @@ not part of the tested support scope.
 |---|---|
 | Host | x86_64 Linux with Podman or Docker |
 | Targets | Arch/CachyOS `.pkg.tar.zst`, Debian/Ubuntu/Mint `.deb`, Fedora/RHEL and openSUSE `.rpm`, standalone binary |
+| Tested releases | Debian 13, Ubuntu 24.04/26.04/26.10 (Linux Mint 22.x), Fedora 44/45, openSUSE Tumbleweed and Leap 16.x |
 | Build systems | CMake, Meson, Autotools, Cargo, Go, Python, Make, qmake |
 | Dependency lookup | Distribution packages inside the target container, verified after installation |
 | Not supported | Embedded/microcontroller toolchains, mobile apps, web apps, IDE plugins, kernel modules, cross-architecture builds, proprietary SDKs that cannot be installed in the container, guaranteed compliance with distribution packaging policies |

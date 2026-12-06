@@ -43,6 +43,7 @@ funktionieren, gehört aber nicht zum getesteten Supportumfang.
 |---|---|
 | Host | x86_64-Linux mit Podman oder Docker |
 | Ziele | Arch/CachyOS `.pkg.tar.zst`, Debian/Ubuntu/Mint `.deb`, Fedora/RHEL und openSUSE `.rpm`, einzelne Binary |
+| Getestete Releases | Debian 13, Ubuntu 24.04/26.04/26.10 (Linux Mint 22.x), Fedora 44/45, openSUSE Tumbleweed und Leap 16.x |
 | Build-Systeme | CMake, Meson, Autotools, Cargo, Go, Python, Make, qmake |
 | Abhängigkeitssuche | Distributionspakete im Ziel-Container, nach der Installation verifiziert |
 | Nicht unterstützt | Embedded-/Mikrocontroller-Toolchains, mobile Apps, Web-Apps, IDE-Plugins, Kernelmodule, Cross-Architektur-Builds, proprietäre SDKs, die nicht im Container installierbar sind, garantierte Einhaltung von Distributions-Packaging-Richtlinien |

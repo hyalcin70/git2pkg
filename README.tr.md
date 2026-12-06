@@ -43,6 +43,7 @@ ancak test edilen destek kapsamına girmez.
 |---|---|
 | Ana sistem | Podman veya Docker bulunan x86_64 Linux |
 | Hedefler | Arch/CachyOS `.pkg.tar.zst`, Debian/Ubuntu/Mint `.deb`, Fedora/RHEL ve openSUSE `.rpm`, tek ikili dosya |
+| Test edilen sürümler | Debian 13, Ubuntu 24.04/26.04/26.10 (Linux Mint 22.x), Fedora 44/45, openSUSE Tumbleweed ve Leap 16.x |
 | Derleme sistemleri | CMake, Meson, Autotools, Cargo, Go, Python, Make, qmake |
 | Bağımlılık arama | Hedef konteynerdeki dağıtım paketleri, kurulumdan sonra doğrulanır |
 | Desteklenmeyen | Gömülü/mikrodenetleyici araç zincirleri, mobil uygulamalar, web uygulamaları, IDE eklentileri, çekirdek modülleri, farklı mimari derlemeleri, konteynere kurulamayan tescilli SDK'lar, dağıtım paketleme politikalarına garantili uyum |

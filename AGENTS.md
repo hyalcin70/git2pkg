@@ -491,6 +491,12 @@ the repository structure or the workflow changes.
 - Generated CMake PKGBUILDs use `set -eo pipefail` in `build()` so
   configure/compile errors abort immediately.
 
+- **Old targets warn, they are not blocked:** a target below the tested matrix
+  (Debian < 13, Ubuntu < 24.04, Fedora < 44, openSUSE Leap < 16; rolling releases
+  never) logs one `[warn]` line at build start and shows the same text under the
+  target field in the GUI. The build still runs; the warning exists so a failure
+  from the old toolchain is not mistaken for a missing package.
+
 ### Packaging, Assets & Versioning
 
 - **Install rules are authoritative:** git2pkg installs what the project's own

@@ -44,6 +44,7 @@ probado.
 |---|---|
 | Anfitrión | Linux x86_64 con Podman o Docker |
 | Destinos | Arch/CachyOS `.pkg.tar.zst`, Debian/Ubuntu/Mint `.deb`, Fedora/RHEL y openSUSE `.rpm`, binario único |
+| Versiones probadas | Debian 13, Ubuntu 24.04/26.04/26.10 (Linux Mint 22.x), Fedora 44/45, openSUSE Tumbleweed y Leap 16.x |
 | Sistemas de compilación | CMake, Meson, Autotools, Cargo, Go, Python, Make, qmake |
 | Búsqueda de dependencias | Paquetes de la distribución dentro del contenedor de destino, verificados tras la instalación |
 | No compatible | Cadenas de herramientas embebidas/microcontroladores, apps móviles, apps web, complementos de IDE, módulos del kernel, compilaciones para otra arquitectura, SDK propietarios que no se puedan instalar en el contenedor, cumplimiento garantizado de las políticas de empaquetado de la distribución |
