@@ -128,7 +128,9 @@ the repository structure or the workflow changes.
   from `pkg-config` are added the same way. This is intentionally generic: never
   add project-specific include paths or macro definitions by name.
 - A failed build overrides a dependency probe that wrongly reported the
-  package as found; a probe is not proof when the build still fails.
+  package as found; a probe is not proof when the build still fails. A missing
+  "tool" for which no program appears but a pkg-config module of the same name
+  exists counts as resolved (`json-c` provided by `libjson-c-dev`).
 - A linker error is never turned into a package guess. `DSO missing from
   command line` names the missing library, which is added for the retry as
   `-Wl,--no-as-needed -l<name>` in `CMAKE_EXE_LINKER_FLAGS` and
@@ -349,6 +351,12 @@ the repository structure or the workflow changes.
   project's effective deps flags (`project_cmake_flags` plus `cmake_compat`,
   `cstdint_fix`, `skip_deps`). `RECIPE_SCHEMA_VERSION` is not part of it, so an
   engine update never discards built superbuild dependencies.
+- A root `Cargo.toml` that is only a virtual workspace whose members all live
+  below one subdirectory is a component, not the application: when a
+  `Makefile`, `CMakeLists.txt`, `meson.build` or `configure` exists next to it,
+  that native build system wins (a Rust library folder beside a C/C++
+  application). A single-letter revision tag such as `r2.45.1` names version
+  `2.45.1`.
 - Meson is configured with `--wrap-mode=nodownload`: optional fallback
   subprojects are not downloaded during a build, while subprojects shipped in
   the repository still work. If the source contains `.scd` files or `scdoc` in
@@ -511,6 +519,9 @@ the repository structure or the workflow changes.
   version floor and drops duplicates. Optional dependencies are only versioned
   sonames the binary does not already link; 32-bit hits are ignored. Debian
   packages ship `copyright`, `changelog.Debian.gz` and `Installed-Size`.
+- **Staged terminfo:** an entry under `usr/share/terminfo/` that the target's
+  ncurses package already owns (`pacman -Qo`, `rpm -qf`, `dpkg -S`) is dropped
+  from the package; shipping it makes every install fail with a file conflict.
 - **System files:** man pages under `man/man[1-9]/` and the standardized
   `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts are staged into
   the package. Debian uses `/lib/udev/rules.d`, `/lib/systemd/system`,

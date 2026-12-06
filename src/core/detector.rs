@@ -1098,7 +1098,7 @@ fn push_pkg_module(modules: &mut Vec<String>, token: &str) {
 }
 
 pub fn detect_build_system(root: &Path) -> BuildSystem {
-    if root.join("Cargo.toml").is_file() {
+    if root.join("Cargo.toml").is_file() && !cargo_is_component_workspace(root) {
         return BuildSystem::Cargo;
     }
     if root.join("CMakeLists.txt").is_file() {
@@ -1130,6 +1130,72 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
         }
     }
     BuildSystem::Unknown
+}
+
+/// A root Cargo workspace whose members all live below one subdirectory is a
+/// component of a project that another build system builds - a Rust library
+/// folder beside a C/C++ application, for example. Such a workspace must not
+/// hide the Makefile/CMake/Meson build of the actual application.
+fn cargo_is_component_workspace(root: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.join("Cargo.toml")) else {
+        return false;
+    };
+    if text
+        .lines()
+        .any(|line| line.trim_start().starts_with("[package]"))
+    {
+        return false;
+    }
+    let Some(members) = workspace_members(&text) else {
+        return false;
+    };
+    if members.is_empty() {
+        return false;
+    }
+    let Some(first) = members[0].split('/').next() else {
+        return false;
+    };
+    if first.is_empty() || first == "." {
+        return false;
+    }
+    if !members
+        .iter()
+        .all(|member| member.split('/').next() == Some(first))
+    {
+        return false;
+    }
+    [
+        "CMakeLists.txt",
+        "meson.build",
+        "configure.ac",
+        "configure",
+        "Makefile",
+        "makefile",
+        "GNUmakefile",
+    ]
+    .iter()
+    .any(|file| root.join(file).is_file())
+}
+
+/// Quoted members of a `[workspace] members = [ ... ]` list.
+fn workspace_members(text: &str) -> Option<Vec<String>> {
+    let start = text.find("members")?;
+    let rest = &text[start..];
+    let open = rest.find('[')?;
+    let mut rest = &rest[open + 1..];
+    let mut members = Vec::new();
+    while let Some(quote) = rest.find('"') {
+        if rest.find(']').is_some_and(|closing| closing < quote) {
+            break;
+        }
+        let after = &rest[quote + 1..];
+        let Some(end) = after.find('"') else {
+            break;
+        };
+        members.push(after[..end].to_string());
+        rest = &after[end + 1..];
+    }
+    Some(members)
 }
 
 #[cfg(test)]
@@ -1407,6 +1473,42 @@ mod tests {
     #[test]
     fn detects_cargo() {
         let root = temp_root("cargo", &["Cargo.toml", "Makefile"]);
+        assert_eq!(detect_build_system(&root), BuildSystem::Cargo);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_component_workspace_does_not_hide_the_native_build() {
+        let root = temp_root("component-ws", &["Cargo.toml", "Makefile"]);
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\n    \"rust/core\",\n    \"rust/ffi\",\n]\nresolver = \"3\"\n",
+        )
+        .unwrap();
+        assert_eq!(detect_build_system(&root), BuildSystem::Make);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_rust_workspace_with_top_level_members_stays_cargo() {
+        let root = temp_root("top-level-ws", &["Cargo.toml"]);
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"app\", \"core\"]\n",
+        )
+        .unwrap();
+        assert_eq!(detect_build_system(&root), BuildSystem::Cargo);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_root_package_keeps_cargo_even_with_a_makefile() {
+        let root = temp_root("root-package", &["Cargo.toml", "Makefile"]);
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"example-app\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
         assert_eq!(detect_build_system(&root), BuildSystem::Cargo);
         fs::remove_dir_all(root).unwrap();
     }

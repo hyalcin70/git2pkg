@@ -3155,7 +3155,17 @@ fn verify_dependency(
                     return Some(found);
                 }
             }
-            None
+            // A shell configure step often names a pkg-config module as a
+            // missing "tool" ("json-c not found"). The development package
+            // provides `json-c.pc`, not a program, so the module is evidence
+            // that the dependency is satisfied now.
+            let command = format!(
+                "pkg-config --exists {} && pkg-config --modversion {}",
+                shell_quote(tool),
+                shell_quote(tool)
+            );
+            first_line(container.exec(&command, tx).ok()?)
+                .map(|version| format!("pkg-config {tool} {version}"))
         }
         MissingDep::FinderBroken(_) => None,
         MissingDep::Library(lib) => {
@@ -7462,11 +7472,15 @@ fn strip_version_prefix(raw: &str) -> &str {
         return raw;
     };
     let prefix = &raw[..start];
+    // A single-letter revision tag (`r2.45.1`) carries the version after it;
+    // a name such as `x264` has no dotted number and keeps its prefix.
+    let single_letter_number = prefix.chars().count() == 1 && raw[start..].contains('.');
     let prefixed = prefix.is_empty()
         || prefix.eq_ignore_ascii_case("v")
         || prefix.ends_with('-')
         || prefix.ends_with('_')
-        || prefix.ends_with('.');
+        || prefix.ends_with('.')
+        || single_letter_number;
     if start > 0 && prefixed {
         &raw[start..]
     } else {
@@ -8426,11 +8440,35 @@ touch /work/g2p_python"#
         step
     };
     format!(
-        "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}",
+        "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}\n{}",
         step,
         crate::core::packaging::strip_payload_step(),
+        terminfo_owned_step(),
         dev_artifacts_cleanup_step()
     )
+}
+
+/// A terminfo entry that the distribution's ncurses already owns makes every
+/// install fail ("exists in filesystem", "conflicts with file from package").
+/// The package manager knows the owner, so the duplicate stays out.
+fn terminfo_owned_step() -> &'static str {
+    r#"if [ -d "$pkgdir/usr/share/terminfo" ]; then
+  if command -v pacman >/dev/null 2>&1; then owned="pacman -Qo"
+  elif command -v rpm >/dev/null 2>&1; then owned="rpm -qf"
+  elif command -v dpkg >/dev/null 2>&1; then owned="dpkg -S"
+  else owned=""
+  fi
+  if [ -n "$owned" ]; then
+    while IFS= read -r -d '' entry; do
+      rel=${entry#"$pkgdir"}
+      if $owned "$rel" >/dev/null 2>&1; then
+        echo "[pkg] keeping $rel from the distribution package" >&2
+        rm -f "$entry"
+      fi
+    done < <(find "$pkgdir/usr/share/terminfo" -type f -print0 2>/dev/null)
+  fi
+fi
+"#
 }
 
 /// Application packages should not ship development files. Headers, static
@@ -12248,6 +12286,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             ("jq-1.8.2", "1.8.2"),
             ("release_2024.1", "2024.1"),
             ("libfoo-2.3", "2.3"),
+            // A single-letter revision tag carries the dotted version.
+            ("r2.45.1", "2.45.1"),
             // A name whose prefix carries no separator keeps its meaning and is
             // not turned into a version.
             ("release: 3.1", "0.1.0"),
