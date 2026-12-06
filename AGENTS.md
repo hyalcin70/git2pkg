@@ -357,13 +357,18 @@ the repository structure or the workflow changes.
   that native build system wins (a Rust library folder beside a C/C++
   application). A single-letter revision tag such as `r2.45.1` names version
   `2.45.1`.
-- Meson is configured with `--wrap-mode=nodownload`: optional fallback
-  subprojects are not downloaded during a build, while subprojects shipped in
-  the repository still work. If the source contains `.scd` files or `scdoc` in
-  a `meson.build`, `scdoc` is pre-installed so the project's man pages are
-  actually generated. Only an explicit Meson `ERROR: Dependency ... not found`
-  names a required missing dependency; `Run-time dependency ... found: NO` in a
-  successful configure is an optional feature and is not installed. If a
+- Meson is configured with `--buildtype=release` and
+  `--wrap-mode=nodownload`: without the build type Meson defaults to debug
+  (`-O0`), and the stripped binaries stay about twice as large as the
+  distribution's. Optional fallback subprojects are not downloaded during a
+  build, while subprojects shipped in the repository still work. Man pages are
+  staged gzipped (`gzip -9n`), as every distribution package ships them; the
+  RPM spec then finds nothing left to compress. If the source contains `.scd`
+  files or `scdoc` in a `meson.build`, `scdoc` is pre-installed so the
+  project's man pages are actually generated. Only an explicit Meson
+  `ERROR: Dependency ... not found` names a required missing dependency;
+  `Run-time dependency ... found: NO` in a successful configure is an optional
+  feature and is not installed. If a
   required dependency exists only as a downloadable fallback, the wrap error
   names it and the distribution package is installed instead.
 - A linker error where a static archive references another archive

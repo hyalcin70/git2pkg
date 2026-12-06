@@ -8440,12 +8440,24 @@ touch /work/g2p_python"#
         step
     };
     format!(
-        "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}\n{}",
+        "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}\n{}\n{}",
         step,
         crate::core::packaging::strip_payload_step(),
         terminfo_owned_step(),
+        man_page_compress_step(),
         dev_artifacts_cleanup_step()
     )
+}
+
+/// Distribution packages ship man pages gzipped; leaving them plain makes the
+/// package bigger than the repository original.
+fn man_page_compress_step() -> &'static str {
+    r#"if [ -d "$pkgdir/usr/share/man" ] && command -v gzip >/dev/null 2>&1; then
+  while IFS= read -r -d '' page; do
+    gzip -9n "$page" 2>/dev/null || true
+  done < <(find "$pkgdir/usr/share/man" -type f ! -name '*.gz' -print0 2>/dev/null)
+fi
+"#
 }
 
 /// A terminfo entry that the distribution's ncurses already owns makes every
@@ -8516,7 +8528,7 @@ fn binary_build_step(system: &BuildSystem) -> String {
                 .to_string()
         }
         BuildSystem::Meson => {
-            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; setup_args="--prefix=/usr --libdir=${libdir##*/} --wrap-mode=nodownload $G2P_DEFINES"; if [ -d build ]; then meson setup --wipe build $setup_args; else meson setup build $setup_args; fi && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
+            r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; setup_args="--prefix=/usr --libdir=${libdir##*/} --buildtype=release --wrap-mode=nodownload $G2P_DEFINES"; if [ -d build ]; then meson setup --wipe build $setup_args; else meson setup build $setup_args; fi && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
@@ -12692,6 +12704,7 @@ chmod +x "$G2P_BIN/pnpm""#,
     fn meson_reconfigures_an_existing_build_directory() {
         let step = binary_build_step(&BuildSystem::Meson);
         assert!(step.contains("meson setup --wipe build"), "{step}");
+        assert!(step.contains("--buildtype=release"), "{step}");
         assert!(step.contains("else meson setup build"), "{step}");
     }
 
