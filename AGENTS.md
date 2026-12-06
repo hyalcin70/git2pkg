@@ -493,6 +493,12 @@ the repository structure or the workflow changes.
 
 ### Packaging, Assets & Versioning
 
+- **Install rules are authoritative:** git2pkg installs what the project's own
+  `cmake --install`, `meson install` or `make install` installs. Build flags
+  that a distribution adds in its own recipe - disabling an auxiliary upstream
+  binary, forcing a system library instead of the bundled copy - are not
+  replicated. A size difference to the distribution's package is therefore
+  expected and is not a defect.
 - **Asset staging:** the project's own `.desktop`, `.metainfo.xml`/
   `.appdata.xml` and `.mime.xml` files are installed, `.in` templates lose the
   suffix and `@VERSION@` and `@DATE@` are replaced from the project version and
