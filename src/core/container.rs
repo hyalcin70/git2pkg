@@ -4645,6 +4645,27 @@ fn choose_provider(candidates: &[String], module: &str) -> Option<String> {
 /// CMake module is often lowercase (`imath`). When the manager rejects the name
 /// and suggests another one, that suggestion is used for one retry - the name
 /// comes from the package manager, not from a table.
+/// File and owning package from a package-manager conflict message. A package
+/// that ships a file another package owns cannot install; forcing the
+/// overwrite would corrupt the package database.
+fn file_conflict_owner(text: &str) -> Option<(String, String)> {
+    let patterns = [
+        // dpkg
+        r"trying to overwrite '([^']+)', which is also in package ([^ ]+)",
+        // rpm/dnf and zypper
+        r"file ([^ ]+) from install of [^ ]+ conflicts with file from package ([^ ]+)",
+        // zypper between two transaction members
+        r"file ([^ ]+) conflicts between attempted installs of [^ ]+ and ([^ ]+)",
+    ];
+    for pattern in patterns {
+        let regex = regex::Regex::new(pattern).ok()?;
+        if let Some(captures) = regex.captures(text) {
+            return Some((captures[1].to_string(), captures[2].to_string()));
+        }
+    }
+    None
+}
+
 /// Arch refuses a package when the image is older than the repository: the
 /// new package replaces files the old one owns. Only a full upgrade of the
 /// throwaway container helps.
@@ -4705,6 +4726,13 @@ fn try_install(
                     return Some(package.to_string());
                 }
             }
+        }
+        if let Some((path, owner)) = file_conflict_owner(&output.text) {
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[pkg] conflict: staged file {} belongs to package '{}' - drop it from staging or declare the overlap; forcing an overwrite would corrupt the package database",
+                path, owner
+            )));
+            return None;
         }
         if let Some(suggested) = suggested_package_name(&output.text) {
             if suggested != package {
@@ -14619,6 +14647,29 @@ chmod +x "$G2P_BIN/pnpm""#,
             patched.contains("dropping unusable project CMake config"),
             "{patched}"
         );
+    }
+
+    #[test]
+    fn file_conflicts_name_the_owner() {
+        assert_eq!(
+            file_conflict_owner(
+                "dpkg: error processing archive /tmp/x.deb (--install):\n trying to overwrite '/usr/share/terminfo/f/foot', which is also in package ncurses-base 6.6-3"
+            ),
+            Some((
+                "/usr/share/terminfo/f/foot".to_string(),
+                "ncurses-base".to_string()
+            ))
+        );
+        assert_eq!(
+            file_conflict_owner(
+                "file /usr/share/terminfo/f/foot from install of foot-1.0 conflicts with file from package ncurses-base-6.6"
+            ),
+            Some((
+                "/usr/share/terminfo/f/foot".to_string(),
+                "ncurses-base-6.6".to_string()
+            ))
+        );
+        assert_eq!(file_conflict_owner("error: target not found: foo"), None);
     }
 
     #[test]
