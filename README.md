@@ -307,7 +307,7 @@ Every user-facing string lives in `src/gui/i18n.rs`:
 
 ### Reporting a failed build
 
-Click **Copy log** in the GUI, or **Save log** to write
+Click **Save log** in the GUI to write
 `git2pkg-build-<repository>-<attempt>.log` into the folder you choose. A
 failed CLI build keeps `git2pkg-build-<repository>-1.log` in the build
 workspace under `~/.cache/git2pkg/builds/`. Open a new issue using the
@@ -321,7 +321,7 @@ the last line is usually not enough to identify a missing dependency.
 ## Support
 
 Support is entirely voluntary. If `git2pkg` saves you time, star the repository,
-share it with someone who builds from source, report a bug with the copied log,
+share it with someone who builds from source, report a bug with the saved log,
 or contribute a translation. There is no telemetry and no obligation — the tool
 works exactly the same whether you do any of this or not.
 

@@ -319,7 +319,7 @@ Todas las cadenas visibles están en `src/gui/i18n.rs`:
 
 ### Informar de un error de compilación
 
-Pulse **Copiar registro** en la GUI, o **Guardar registro** para escribir
+Pulse **Guardar registro** en la GUI para escribir
 `git2pkg-build-<repositorio>-<intento>.log` en la carpeta que elija. Una
 compilación CLI fallida deja `git2pkg-build-<repositorio>-1.log` en el espacio
 de trabajo bajo `~/.cache/git2pkg/builds/`. Abra un issue con la plantilla
@@ -333,7 +333,7 @@ una dependencia que falta.
 ## Apoyo
 
 El apoyo es totalmente voluntario. Si `git2pkg` le ahorra tiempo, dé una estrella
-al repositorio, compártalo, informe de un error con el registro copiado o
+al repositorio, compártalo, informe de un error con el registro guardado o
 contribuya con una traducción. No hay telemetría ni obligación: la herramienta
 funciona exactamente igual con o sin todo ello.
 

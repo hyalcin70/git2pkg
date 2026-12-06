@@ -307,7 +307,7 @@ Tüm kullanıcı metinleri `src/gui/i18n.rs` dosyasındadır:
 
 ### Başarısız derleme bildirmek
 
-GUI'de **Günlüğü kopyala**ya tıklayın veya **Günlüğü kaydet** ile
+GUI'de **Günlüğü kaydet** ile
 `git2pkg-build-<depo>-<deneme>.log` dosyasını seçtiğiniz klasöre yazın.
 Başarısız bir CLI derlemesi `git2pkg-build-<depo>-1.log` dosyasını
 `~/.cache/git2pkg/builds/` altındaki çalışma alanında bırakır. **Build
@@ -322,7 +322,7 @@ yeterli değildir.
 ## Destek
 
 Destek tamamen gönüllüdür. `git2pkg` size zaman kazandırdıysa depoya yıldız
-verin, paylaşın, kopyalanan günlükle bir hata bildirin veya bir çeviri
+verin, paylaşın, kaydedilen günlükle bir hata bildirin veya bir çeviri
 katkısında bulunun. Telemetri yok, zorunluluk yok — araç bunların hiçbiri
 olmadan da aynı şekilde çalışır.
 

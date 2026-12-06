@@ -314,7 +314,7 @@ Alle sichtbaren Texte liegen in `src/gui/i18n.rs`:
 
 ### Fehlgeschlagenen Build melden
 
-In der GUI auf **Log kopieren** klicken oder mit **Log speichern** die Datei
+In der GUI mit **Log speichern** die Datei
 `git2pkg-build-<repository>-<versuch>.log` im gewählten Ordner ablegen. Ein
 fehlgeschlagener CLI-Build lässt `git2pkg-build-<repository>-1.log` im
 Build-Workspace unter `~/.cache/git2pkg/builds/` liegen. Ein Issue mit der
@@ -329,7 +329,7 @@ aus, um eine fehlende Abhängigkeit zu erkennen.
 ## Unterstützung
 
 Unterstützung ist völlig freiwillig. Wenn dir `git2pkg` Zeit spart, gib dem
-Repository einen Stern, teile es, melde einen Fehler mit kopiertem Log oder
+Repository einen Stern, teile es, melde einen Fehler mit gespeichertem Log oder
 trag eine Übersetzung bei. Es gibt keine Telemetrie und keine Verpflichtung –
 das Tool funktioniert unabhängig davon genau gleich.
 

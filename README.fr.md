@@ -325,9 +325,8 @@ Toutes les chaînes visibles sont dans `src/gui/i18n.rs` :
 
 ### Signaler un échec de compilation
 
-Cliquez sur **Copier le journal** dans l'interface, ou sur **Enregistrer le
-journal** pour écrire `git2pkg-build-<dépôt>-<tentative>.log` dans le dossier
-choisi. Une compilation CLI échouée laisse `git2pkg-build-<dépôt>-1.log` dans
+Cliquez sur **Enregistrer le journal** dans l'interface pour écrire
+`git2pkg-build-<dépôt>-<tentative>.log` dans le dossier choisi. Une compilation CLI échouée laisse `git2pkg-build-<dépôt>-1.log` dans
 l'espace de travail sous `~/.cache/git2pkg/builds/`. Ouvrez un issue avec le
 modèle **Build failure** et collez le journal **complet**, l'URL du dépôt, la
 **version cible** (par exemple `debian:13` ou `fedora:45`), votre distribution
@@ -339,7 +338,7 @@ ne suffit généralement pas à identifier une dépendance manquante.
 ## Soutien
 
 Le soutien est entièrement volontaire. Si `git2pkg` vous fait gagner du temps,
-mettez une étoile au dépôt, partagez-le, signalez un bug avec le journal copié
+mettez une étoile au dépôt, partagez-le, signalez un bug avec le journal enregistré
 ou contribuez à une traduction. Aucune télémétrie, aucune obligation : l'outil
 fonctionne exactement de la même manière avec ou sans tout cela.
 
