@@ -38,18 +38,49 @@ pub fn target_slug(image: &str) -> String {
 /// repositories provide a package. Output of `dnf` and `zypper` is captured
 /// first: a pipe that closes early would abort the step under `pipefail`.
 pub fn python_repo_check_function(family: &DistroFamily) -> String {
+    // `g2p_repo_resolve` prints the package to install. Arch, Debian and
+    // Fedora use the name as given; openSUSE versions its Python packages
+    // (`python313-PyYAML`), so `python3-PyYAML` is resolved to the available
+    // version instead of being dropped.
+    let exact = r#"g2p_repo_resolve() { if g2p_repo_has "$1"; then printf '%s\n' "$1"; fi; }"#;
     match family {
-        DistroFamily::Arch => "g2p_repo_has() { pacman -Si \"$1\" >/dev/null 2>&1; }".to_string(),
-        DistroFamily::Debian => {
-            "g2p_repo_has() { apt-cache show \"$1\" >/dev/null 2>&1; }".to_string()
-        }
-        DistroFamily::Fedora => {
-            "g2p_repo_has() { local out; out=$(dnf -q repoquery --qf '%{name}\\n' \"$1\" 2>/dev/null || repoquery -q \"$1\" 2>/dev/null); [ -n \"$out\" ]; }".to_string()
-        }
-        DistroFamily::Suse => {
-            "g2p_repo_has() { local out; out=$(zypper --non-interactive --xmlout search --match-exact --type package \"$1\" 2>/dev/null); case \"$out\" in *'<solvable'*) return 0;; esac; return 1; }".to_string()
-        }
-        DistroFamily::Unknown => "g2p_repo_has() { return 1; }".to_string(),
+        DistroFamily::Arch => format!(
+            r#"g2p_repo_has() {{ pacman -Si "$1" >/dev/null 2>&1; }}
+{exact}"#
+        ),
+        DistroFamily::Debian => format!(
+            r#"g2p_repo_has() {{ apt-cache show "$1" >/dev/null 2>&1; }}
+{exact}"#
+        ),
+        DistroFamily::Fedora => format!(
+            r#"g2p_repo_has() {{ local out; out=$(dnf -q repoquery --qf '%{{name}}\n' "$1" 2>/dev/null || repoquery -q "$1" 2>/dev/null); [ -n "$out" ]; }}
+{exact}"#
+        ),
+        DistroFamily::Suse => r#"g2p_repo_has() { local out; out=$(zypper --non-interactive --xmlout search --match-exact --type package "$1" 2>/dev/null); case "$out" in *'<solvable'*) return 0;; esac; return 1; }
+g2p_repo_resolve() {
+  if g2p_repo_has "$1"; then printf '%s\n' "$1"; return 0; fi
+  local suffix line out pkg rest
+  case "$1" in
+    python3-*) suffix=${1#python3-} ;;
+    python-*) suffix=${1#python-} ;;
+    *) return 1 ;;
+  esac
+  out=$(zypper --non-interactive search --provides "python3dist($suffix)" 2>/dev/null)
+  while IFS= read -r line; do
+    if [[ $line =~ \|[[:space:]]*(python3[0-9]+-[^ |]+)[[:space:]]*\| ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; return 0; fi
+  done <<< "$out"
+  out=$(zypper --non-interactive search --type package "$suffix" 2>/dev/null)
+  while IFS= read -r line; do
+    if [[ $line =~ \|[[:space:]]*(python3[0-9]+-([^ |]+))[[:space:]]*\| ]]; then
+      pkg=${BASH_REMATCH[1]}; rest=${BASH_REMATCH[2]}
+      if [[ ${rest,,} == ${suffix,,} ]]; then printf '%s\n' "$pkg"; return 0; fi
+    fi
+  done <<< "$out"
+  return 1
+}
+"#
+        .to_string(),
+        DistroFamily::Unknown => "g2p_repo_has() { return 1; }\ng2p_repo_resolve() { return 1; }".to_string(),
     }
 }
 
@@ -62,7 +93,7 @@ g2p_kept=()
 for dep in "${g2p_deps[@]}"; do
   case "$dep" in
     python-*|python3-*)
-      if g2p_repo_has "$dep"; then g2p_kept+=("$dep"); else g2p_python_missing="$g2p_python_missing $dep"; fi ;;
+      if resolved=$(g2p_repo_resolve "$dep") && [ -n "$resolved" ]; then g2p_kept+=("$resolved"); else g2p_python_missing="$g2p_python_missing $dep"; fi ;;
     *)
       g2p_kept+=("$dep") ;;
   esac
@@ -1096,11 +1127,34 @@ mod tests {
     }
 
     #[test]
+    fn a_resolved_python_package_replaces_the_conventional_name() {
+        // openSUSE versions its Python packages: python3-yaml becomes
+        // python313-PyYAML when that is what the repository offers.
+        let script = format!(
+            "g2p_repo_has() {{ [ \"$1\" = python313-PyYAML ]; }}\ng2p_repo_resolve() {{ if [ \"$1\" = python3-yaml ]; then printf 'python313-PyYAML\\n'; return 0; fi; if g2p_repo_has \"$1\"; then printf '%s\\n' \"$1\"; fi; }}\ng2p_deps=(python3-yaml hicolor-icon-theme)\n{}\nprintf '%s\\n' \"${{g2p_deps[@]}}\"",
+            python_dependency_filter_step()
+        );
+        let output = std::process::Command::new("bash")
+            .arg("-eo")
+            .arg("pipefail")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("bash");
+        assert!(output.status.success(), "{output:?}");
+        let kept = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            kept.lines().collect::<Vec<_>>(),
+            ["python313-PyYAML", "hicolor-icon-theme"]
+        );
+    }
+
+    #[test]
     fn unavailable_python_dependencies_are_dropped_and_logged() {
         // The filter uses the repository check of the target family; here it
         // is replaced by a stub that only knows one package.
         let script = format!(
-            "g2p_repo_has() {{ [ \"$1\" = python3-present ]; }}\ng2p_deps=(python3-present hicolor-icon-theme python3-missing)\n{}\nprintf '%s\\n' \"${{g2p_deps[@]}}\"",
+            "g2p_repo_has() {{ [ \"$1\" = python3-present ]; }}\ng2p_repo_resolve() {{ if g2p_repo_has \"$1\"; then printf '%s\\n' \"$1\"; fi; }}\ng2p_deps=(python3-present hicolor-icon-theme python3-missing)\n{}\nprintf '%s\\n' \"${{g2p_deps[@]}}\"",
             python_dependency_filter_step()
         );
         let output = std::process::Command::new("bash")
@@ -1126,6 +1180,10 @@ mod tests {
     #[test]
     fn every_family_checks_its_own_repository_tool() {
         assert!(python_repo_check_function(&DistroFamily::Arch).contains("pacman -Si"));
+        assert!(python_repo_check_function(&DistroFamily::Arch).contains("g2p_repo_resolve"));
+        let suse = python_repo_check_function(&DistroFamily::Suse);
+        assert!(suse.contains("python3dist("), "{suse}");
+        assert!(suse.contains("g2p_repo_resolve"), "{suse}");
         assert!(python_repo_check_function(&DistroFamily::Debian).contains("apt-cache show"));
         let fedora = python_repo_check_function(&DistroFamily::Fedora);
         assert!(fedora.contains("repoquery"), "{fedora}");
