@@ -314,11 +314,14 @@ Alle sichtbaren Texte liegen in `src/gui/i18n.rs`:
 
 ### Fehlgeschlagenen Build melden
 
-In der GUI auf **Log kopieren** klicken (oder das gespeicherte Run-Log
-verwenden) und ein Issue mit der Vorlage **Build failure** eröffnen. Das
-**vollständige** Log, die Repository-URL, das **Ziel-Release** (zum Beispiel
-`debian:13` oder `fedora:45`), die Host-Distro und die verwendete Engine
-(Podman/Docker) einfügen. Kurz sagen, was das Projekt ist und dass es eine
+In der GUI auf **Log kopieren** klicken oder mit **Log speichern** die Datei
+`git2pkg-build-<repository>-<versuch>.log` im gewählten Ordner ablegen. Ein
+fehlgeschlagener CLI-Build lässt `git2pkg-build-<repository>-1.log` im
+Build-Workspace unter `~/.cache/git2pkg/builds/` liegen. Ein Issue mit der
+Vorlage **Build failure** eröffnen und das **vollständige** Log, die
+Repository-URL, das **Ziel-Release** (zum Beispiel `debian:13` oder
+`fedora:45`), die Host-Distro und die verwendete Engine (Podman/Docker)
+einfügen. Kurz sagen, was das Projekt ist und dass es eine
 native Linux-Anwendung ist – Web- und Electron-Apps liegen außerhalb des
 unterstützten Umfangs. Ein Screenshot nur der letzten Zeile reicht meist nicht
 aus, um eine fehlende Abhängigkeit zu erkennen.

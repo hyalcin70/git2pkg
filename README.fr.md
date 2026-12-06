@@ -325,11 +325,13 @@ Toutes les chaînes visibles sont dans `src/gui/i18n.rs` :
 
 ### Signaler un échec de compilation
 
-Cliquez sur **Copier le journal** dans l'interface (ou utilisez le journal
-d'exécution enregistré) et ouvrez un issue avec le modèle **Build failure**.
-Collez le journal **complet**, l'URL du dépôt, la **version cible** (par
-exemple `debian:13` ou `fedora:45`), votre distribution hôte et le moteur
-utilisé (Podman ou Docker). Précisez brièvement de quel projet il s'agit et
+Cliquez sur **Copier le journal** dans l'interface, ou sur **Enregistrer le
+journal** pour écrire `git2pkg-build-<dépôt>-<tentative>.log` dans le dossier
+choisi. Une compilation CLI échouée laisse `git2pkg-build-<dépôt>-1.log` dans
+l'espace de travail sous `~/.cache/git2pkg/builds/`. Ouvrez un issue avec le
+modèle **Build failure** et collez le journal **complet**, l'URL du dépôt, la
+**version cible** (par exemple `debian:13` ou `fedora:45`), votre distribution
+hôte et le moteur utilisé (Podman ou Docker). Précisez brièvement de quel projet il s'agit et
 qu'il s'agit d'une application Linux native — les applications web et Electron
 sont hors du périmètre pris en charge. Une capture de la seule dernière ligne
 ne suffit généralement pas à identifier une dépendance manquante.

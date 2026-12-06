@@ -319,11 +319,13 @@ Todas las cadenas visibles están en `src/gui/i18n.rs`:
 
 ### Informar de un error de compilación
 
-Pulse **Copiar registro** en la GUI (o use el registro de ejecución guardado) y
-abra un issue con la plantilla **Build failure**. Pegue el registro
-**completo**, la URL del repositorio, la **versión de destino** (por ejemplo
-`debian:13` o `fedora:45`), su distribución anfitriona y si usa Podman o
-Docker. Indique brevemente qué es el proyecto y que es una aplicación nativa
+Pulse **Copiar registro** en la GUI, o **Guardar registro** para escribir
+`git2pkg-build-<repositorio>-<intento>.log` en la carpeta que elija. Una
+compilación CLI fallida deja `git2pkg-build-<repositorio>-1.log` en el espacio
+de trabajo bajo `~/.cache/git2pkg/builds/`. Abra un issue con la plantilla
+**Build failure** y pegue el registro **completo**, la URL del repositorio, la
+**versión de destino** (por ejemplo `debian:13` o `fedora:45`), su
+distribución anfitriona y si usa Podman o Docker. Indique brevemente qué es el proyecto y que es una aplicación nativa
 de Linux: las aplicaciones web y Electron quedan fuera del alcance admitido.
 Una captura de solo la última línea suele ser insuficiente para identificar
 una dependencia que falta.

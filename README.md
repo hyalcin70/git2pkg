@@ -307,10 +307,13 @@ Every user-facing string lives in `src/gui/i18n.rs`:
 
 ### Reporting a failed build
 
-Click **Copy log** in the GUI (or use the saved run log) and open a new issue
-using the **Build failure** template. Paste the **complete** log, the Git
-repository URL, the **target release** (for example `debian:13` or
-`fedora:45`), your host distribution and whether you use Podman or Docker.
+Click **Copy log** in the GUI, or **Save log** to write
+`git2pkg-build-<repository>-<attempt>.log` into the folder you choose. A
+failed CLI build keeps `git2pkg-build-<repository>-1.log` in the build
+workspace under `~/.cache/git2pkg/builds/`. Open a new issue using the
+**Build failure** template and paste the **complete** log, the Git repository
+URL, the **target release** (for example `debian:13` or `fedora:45`), your
+host distribution and whether you use Podman or Docker.
 Say briefly what the project is and that it is a native Linux application:
 web and Electron apps are outside the supported scope. A screenshot of only
 the last line is usually not enough to identify a missing dependency.

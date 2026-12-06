@@ -307,10 +307,13 @@ Tüm kullanıcı metinleri `src/gui/i18n.rs` dosyasındadır:
 
 ### Başarısız derleme bildirmek
 
-GUI'de **Günlüğü kopyala**ya tıklayın (veya kaydedilmiş çalışma günlüğünü
-kullanın) ve **Build failure** şablonuyla yeni bir issue açın. **Tam**
-günlüğü, depo URL'sini, **hedef sürümü** (örneğin `debian:13` veya
-`fedora:45`), ana dağıtımınızı ve Podman/Docker kullandığınızı ekleyin.
+GUI'de **Günlüğü kopyala**ya tıklayın veya **Günlüğü kaydet** ile
+`git2pkg-build-<depo>-<deneme>.log` dosyasını seçtiğiniz klasöre yazın.
+Başarısız bir CLI derlemesi `git2pkg-build-<depo>-1.log` dosyasını
+`~/.cache/git2pkg/builds/` altındaki çalışma alanında bırakır. **Build
+failure** şablonuyla yeni bir issue açın ve **tam** günlüğü, depo URL'sini,
+**hedef sürümü** (örneğin `debian:13` veya `fedora:45`), ana dağıtımınızı ve
+Podman/Docker kullandığınızı ekleyin.
 Projenin ne olduğunu ve yerel bir Linux uygulaması olduğunu kısaca belirtin –
 web ve Electron uygulamaları desteklenen kapsamın dışındadır. Yalnızca son
 satırın ekran görüntüsü genellikle eksik bir bağımlılığı belirlemek için
