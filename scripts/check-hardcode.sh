@@ -15,7 +15,12 @@ scp_re='git@(github|gitlab|bitbucket|codeberg)\.[a-z.]+:[A-Za-z0-9_.@-]+/[A-Za-z
 # Placeholders and local endpoints that rule 2 explicitly allows.
 allow_re='example\.(invalid|com|org|net)|localhost|127\.0\.0\.1|0\.0\.0\.0'
 
-hits=$(grep -rnE "$url_re|$scp_re" $scan_dirs 2>/dev/null | grep -vE "$allow_re" || true)
+# One output line per match: a real URL on a line that also mentions an
+# allowed placeholder must still be reported.
+hits=$(grep -rnoE "$url_re|$scp_re" $scan_dirs 2>/dev/null || true)
+if [ -n "$hits" ]; then
+    hits=$(printf '%s\n' "$hits" | grep -vE "$allow_re" || true)
+fi
 
 if [ -n "$hits" ]; then
     printf '%s\n' "error: AGENTS.md rule 2 violated - concrete repository reference in code:" >&2

@@ -2786,8 +2786,9 @@ impl eframe::App for Git2PkgApp {
                                             .clicked();
                                     },
                                 );
-                                let url_response =
-                                    response_slot.expect("URL text field was not created");
+                                let Some(url_response) = response_slot else {
+                                    return;
+                                };
                                 let mut state = egui::TextEdit::load_state(ui.ctx(), url_id)
                                     .unwrap_or_default();
                                 let state_range = state.cursor.char_range();

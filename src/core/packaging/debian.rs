@@ -118,6 +118,7 @@ fi"#
     // `changelog.Debian.gz` (Policy 12.7). Both are created from what the
     // project itself ships. On Debian licenses belong there and not
     // additionally under `/usr/share/licenses` (that is the Arch convention).
+    let license_dir = format!("/work/deb/usr/share/licenses/{}", ctx.name);
     lines.push(format!(
         r#"docdir=/work/deb/usr/share/doc/{name}
 mkdir -p "$docdir"
@@ -143,9 +144,10 @@ done
   echo
   echo " -- git2pkg <noreply@example.invalid>  $(LC_ALL=C date -R)"
 }} | gzip -9n > "$docdir/changelog.Debian.gz"
-rm -rf /work/deb/usr/share/licenses/{name}
+rm -rf '{license_dir}'
 rmdir /work/deb/usr/share/licenses 2>/dev/null || true"#,
         name = ctx.name,
+        license_dir = license_dir,
         version = package_version,
         url = metadata_line(ctx.url),
         license = metadata_line(ctx.license),
@@ -566,7 +568,7 @@ mod tests {
             "{script}"
         );
         assert!(
-            script.contains("rm -rf /work/deb/usr/share/licenses/example-app"),
+            script.contains("rm -rf '/work/deb/usr/share/licenses/example-app'"),
             "{script}"
         );
     }

@@ -7194,7 +7194,11 @@ fn with_deps_prebuild_flags(script: &str, flags: &[String], drop_config: Option<
     if let Some(index) = anchor {
         let drop = match drop_config {
             Some(dir) => format!(
-                "echo '[deps] dropping unusable project CMake config {dir}'; rm -rf {dir}; "
+                "echo {}; rm -rf {}; ",
+                shell_quote(&format!(
+                    "[deps] dropping unusable project CMake config {dir}"
+                )),
+                shell_quote(dir)
             ),
             None => String::new(),
         };
@@ -11189,6 +11193,18 @@ mod tests {
 
     /// Runs the Python build step for one frontend layout and returns the
     /// commands the stand-in tools saw.
+    /// The corepack tests describe an image without pnpm. A pnpm installed on
+    /// the host is found first and would hide the fake corepack shim.
+    fn host_has_pnpm() -> bool {
+        std::process::Command::new("pnpm")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
     fn run_frontend_build(
         root: &Path,
         bin: &Path,
@@ -11242,6 +11258,10 @@ mod tests {
 
     #[test]
     fn frontend_package_manager_is_detected() {
+        if host_has_pnpm() {
+            eprintln!("skipped: the host has pnpm, which shadows the corepack shim");
+            return;
+        }
         let root = std::env::temp_dir().join(format!("g2p-py-pm-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let bin = root.join("bin");
@@ -11353,6 +11373,10 @@ mod tests {
 
     #[test]
     fn a_corepack_pnpm_that_cannot_run_falls_back_to_a_compatible_major() {
+        if host_has_pnpm() {
+            eprintln!("skipped: the host has pnpm, which shadows the corepack shim");
+            return;
+        }
         let root =
             std::env::temp_dir().join(format!("g2p-py-pnpm-fallback-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -14472,7 +14496,19 @@ chmod +x "$G2P_BIN/pnpm""#,
         let script = "#!/usr/bin/env bash\nmkdir -p /work/out /work/dist\necho ok\n";
         let dir = "/work/deps-build/destdir/usr/local/lib/cmake/openssl";
         let patched = with_deps_prebuild_flags(script, &[], Some(dir));
-        assert!(patched.contains(&format!("rm -rf {dir}")), "{patched}");
+        assert!(patched.contains(&format!("rm -rf '{dir}'")), "{patched}");
+        // The path comes from build output: a semicolon must stay inside the
+        // quotes and never start a second command.
+        let hostile = "/work/build/x; touch /work/pwned/cmake/Foo";
+        let patched = with_deps_prebuild_flags(script, &[], Some(hostile));
+        assert!(
+            patched.contains("rm -rf '/work/build/x; touch /work/pwned/cmake/Foo'"),
+            "{patched}"
+        );
+        assert!(
+            !patched.contains("; touch /work/pwned/cmake/Foo;"),
+            "{patched}"
+        );
         assert!(
             patched.contains("dropping unusable project CMake config"),
             "{patched}"
