@@ -307,10 +307,13 @@ Every user-facing string lives in `src/gui/i18n.rs`:
 
 ### Reporting a failed build
 
-Click **Copy log** in the GUI and open a new issue using the **Build failure**
-template. Paste the **complete** log, the Git repository URL, your host
-distribution and whether you use Podman or Docker. A screenshot of only the
-last line is usually not enough to identify a missing dependency.
+Click **Copy log** in the GUI (or use the saved run log) and open a new issue
+using the **Build failure** template. Paste the **complete** log, the Git
+repository URL, the **target release** (for example `debian:13` or
+`fedora:45`), your host distribution and whether you use Podman or Docker.
+Say briefly what the project is and that it is a native Linux application:
+web and Electron apps are outside the supported scope. A screenshot of only
+the last line is usually not enough to identify a missing dependency.
 
 ## Support
 
@@ -320,7 +323,7 @@ or contribute a translation. There is no telemetry and no obligation — the too
 works exactly the same whether you do any of this or not.
 
 > [!IMPORTANT]
-> **Project Scope & Solo Maintenance:** `git2pkg` is an independent solo hobby project maintained in my spare time. Starting from the Beta stage, best-effort support will focus strictly on the supported mainstream distribution families (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat**, and **openSUSE**). Other distributions may work, but they are outside the tested support matrix.
+> **Project Scope & Solo Maintenance:** `git2pkg` is an independent solo hobby project maintained in my spare time. There is no support promise and no guaranteed response time. Starting from the Beta stage, best-effort support focuses strictly on the supported mainstream distribution families (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat**, and **openSUSE**). Other distributions may work, but they are outside the tested support matrix.
 
 ## Credits & Transparency
 

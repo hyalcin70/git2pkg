@@ -325,10 +325,14 @@ Toutes les chaînes visibles sont dans `src/gui/i18n.rs` :
 
 ### Signaler un échec de compilation
 
-Cliquez sur **Copier le journal** dans l'interface et ouvrez un issue avec le
-modèle **Build failure**. Collez le journal **complet**, l'URL du dépôt, votre
-distribution et le moteur utilisé (Podman ou Docker). Une capture de la seule
-dernière ligne ne suffit généralement pas.
+Cliquez sur **Copier le journal** dans l'interface (ou utilisez le journal
+d'exécution enregistré) et ouvrez un issue avec le modèle **Build failure**.
+Collez le journal **complet**, l'URL du dépôt, la **version cible** (par
+exemple `debian:13` ou `fedora:45`), votre distribution hôte et le moteur
+utilisé (Podman ou Docker). Précisez brièvement de quel projet il s'agit et
+qu'il s'agit d'une application Linux native — les applications web et Electron
+sont hors du périmètre pris en charge. Une capture de la seule dernière ligne
+ne suffit généralement pas à identifier une dépendance manquante.
 
 ## Soutien
 
@@ -338,7 +342,7 @@ ou contribuez à une traduction. Aucune télémétrie, aucune obligation : l'out
 fonctionne exactement de la même manière avec ou sans tout cela.
 
 > [!IMPORTANT]
-> **Périmètre du projet et développement en solo :** `git2pkg` est un projet personnel indépendant développé sur mon temps libre. À partir de la phase Beta, le support (selon disponibilité) se concentrera strictement sur les grandes familles de distributions prises en charge (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** et **openSUSE**). D'autres distributions peuvent fonctionner, mais ne font pas partie de la matrice de support testée.
+> **Périmètre du projet et développement en solo :** `git2pkg` est un projet personnel indépendant développé sur mon temps libre. Il n'y a aucune promesse de support ni de délai de réponse garanti. À partir de la phase Beta, le support (selon disponibilité) se concentrera strictement sur les grandes familles de distributions prises en charge (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** et **openSUSE**). D'autres distributions peuvent fonctionner, mais ne font pas partie de la matrice de support testée.
 
 ## Remerciements et transparence
 

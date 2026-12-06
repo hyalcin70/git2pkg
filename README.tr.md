@@ -307,9 +307,13 @@ Tüm kullanıcı metinleri `src/gui/i18n.rs` dosyasındadır:
 
 ### Başarısız derleme bildirmek
 
-GUI'de **Günlüğü kopyala**ya tıklayın ve **Build failure** şablonuyla yeni bir
-issue açın. **Tam** günlüğü, depo URL'sini, dağıtımı ve Podman/Docker
-kullandığınızı belirtin. Yalnızca son satırın ekran görüntüsü genellikle
+GUI'de **Günlüğü kopyala**ya tıklayın (veya kaydedilmiş çalışma günlüğünü
+kullanın) ve **Build failure** şablonuyla yeni bir issue açın. **Tam**
+günlüğü, depo URL'sini, **hedef sürümü** (örneğin `debian:13` veya
+`fedora:45`), ana dağıtımınızı ve Podman/Docker kullandığınızı ekleyin.
+Projenin ne olduğunu ve yerel bir Linux uygulaması olduğunu kısaca belirtin –
+web ve Electron uygulamaları desteklenen kapsamın dışındadır. Yalnızca son
+satırın ekran görüntüsü genellikle eksik bir bağımlılığı belirlemek için
 yeterli değildir.
 
 ## Destek
@@ -320,7 +324,7 @@ katkısında bulunun. Telemetri yok, zorunluluk yok — araç bunların hiçbiri
 olmadan da aynı şekilde çalışır.
 
 > [!IMPORTANT]
-> **Proje Kapsamı ve Tek Kişilik Geliştirme:** `git2pkg`, boş zamanlarımda geliştirdiğim bağımsız bir tek kişilik hobi projesidir. Beta aşamasından itibaren sağlanacak destek yalnızca desteklenen ana dağıtım aileleriyle (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** ve **openSUSE**) sınırlıdır. Diğer dağıtımlar çalışabilir ancak test edilen destek matrisinin dışındadır.
+> **Proje Kapsamı ve Tek Kişilik Geliştirme:** `git2pkg`, boş zamanlarımda geliştirdiğim bağımsız bir tek kişilik hobi projesidir. Destek sözü ve garantili yanıt süresi yoktur. Beta aşamasından itibaren sağlanacak destek yalnızca desteklenen ana dağıtım aileleriyle (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** ve **openSUSE**) sınırlıdır. Diğer dağıtımlar çalışabilir ancak test edilen destek matrisinin dışındadır.
 
 ## Teşekkürler ve şeffaflık
 

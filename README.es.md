@@ -319,10 +319,14 @@ Todas las cadenas visibles están en `src/gui/i18n.rs`:
 
 ### Informar de un error de compilación
 
-Pulse **Copiar registro** en la GUI y abra un issue con la plantilla
-**Build failure**. Pegue el registro **completo**, la URL del repositorio, su
-distribución y si usa Podman o Docker. Una captura de solo la última línea
-suele ser insuficiente.
+Pulse **Copiar registro** en la GUI (o use el registro de ejecución guardado) y
+abra un issue con la plantilla **Build failure**. Pegue el registro
+**completo**, la URL del repositorio, la **versión de destino** (por ejemplo
+`debian:13` o `fedora:45`), su distribución anfitriona y si usa Podman o
+Docker. Indique brevemente qué es el proyecto y que es una aplicación nativa
+de Linux: las aplicaciones web y Electron quedan fuera del alcance admitido.
+Una captura de solo la última línea suele ser insuficiente para identificar
+una dependencia que falta.
 
 ## Apoyo
 
@@ -332,7 +336,7 @@ contribuya con una traducción. No hay telemetría ni obligación: la herramient
 funciona exactamente igual con o sin todo ello.
 
 > [!IMPORTANT]
-> **Alcance del proyecto y desarrollo individual:** `git2pkg` es un proyecto independiente desarrollado en mi tiempo libre por una sola persona. A partir de la fase Beta, el soporte (según disponibilidad) se centrará estrictamente en las principales familias de distribuciones compatibles (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** y **openSUSE**). Otras distribuciones pueden funcionar, pero quedan fuera de la matriz de soporte probada.
+> **Alcance del proyecto y desarrollo individual:** `git2pkg` es un proyecto independiente desarrollado en mi tiempo libre por una sola persona. No hay promesa de soporte ni tiempo de respuesta garantizado. A partir de la fase Beta, el soporte (según disponibilidad) se centrará estrictamente en las principales familias de distribuciones compatibles (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** y **openSUSE**). Otras distribuciones pueden funcionar, pero quedan fuera de la matriz de soporte probada.
 
 ## Créditos y transparencia
 

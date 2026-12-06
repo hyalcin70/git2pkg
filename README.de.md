@@ -314,10 +314,14 @@ Alle sichtbaren Texte liegen in `src/gui/i18n.rs`:
 
 ### Fehlgeschlagenen Build melden
 
-In der GUI auf **Log kopieren** klicken und ein Issue mit der Vorlage
-**Build failure** eröffnen. Das **vollständige** Log, die Repository-URL, die
-Host-Distro und die verwendete Engine (Podman/Docker) einfügen. Ein Screenshot
-nur der letzten Zeile reicht meist nicht aus.
+In der GUI auf **Log kopieren** klicken (oder das gespeicherte Run-Log
+verwenden) und ein Issue mit der Vorlage **Build failure** eröffnen. Das
+**vollständige** Log, die Repository-URL, das **Ziel-Release** (zum Beispiel
+`debian:13` oder `fedora:45`), die Host-Distro und die verwendete Engine
+(Podman/Docker) einfügen. Kurz sagen, was das Projekt ist und dass es eine
+native Linux-Anwendung ist – Web- und Electron-Apps liegen außerhalb des
+unterstützten Umfangs. Ein Screenshot nur der letzten Zeile reicht meist nicht
+aus, um eine fehlende Abhängigkeit zu erkennen.
 
 ## Unterstützung
 
@@ -327,7 +331,7 @@ trag eine Übersetzung bei. Es gibt keine Telemetrie und keine Verpflichtung –
 das Tool funktioniert unabhängig davon genau gleich.
 
 > [!IMPORTANT]
-> **Projektumfang & Ein-Personen-Projekt:** `git2pkg` ist ein unabhängiges Ein-Personen-Freizeitprojekt. Ab der Beta-Phase konzentriert sich der freiwillige Support nach verfügbarer Zeit strikt auf die unterstützten Haupt-Distributionsfamilien (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** und **openSUSE**). Andere Distributionen können funktionieren, gehören aber nicht zur getesteten Support-Matrix.
+> **Projektumfang & Ein-Personen-Projekt:** `git2pkg` ist ein unabhängiges Ein-Personen-Freizeitprojekt. Es gibt kein Support-Versprechen und keine garantierte Antwortzeit. Ab der Beta-Phase konzentriert sich der freiwillige Support nach verfügbarer Zeit strikt auf die unterstützten Haupt-Distributionsfamilien (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** und **openSUSE**). Andere Distributionen können funktionieren, gehören aber nicht zur getesteten Support-Matrix.
 
 ## Danksagung & Transparenz
 
