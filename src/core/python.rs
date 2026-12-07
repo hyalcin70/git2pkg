@@ -37,12 +37,179 @@ struct Table {
     families: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
-/// Reads `pyproject.toml` from the project and maps the dependencies.
+/// Reads `pyproject.toml` from the project and maps the dependencies. GI
+/// typelibs and PyCairo are added from the Python sources as well: a GTK
+/// application needs `gir1.2-gtk-3.0` (Debian) or `typelib-1_0-Gtk-3_0`
+/// (openSUSE), and neither appears in the package metadata.
 pub fn runtime_dependencies(src: &Path, family: &DistroFamily) -> PythonDependencies {
-    let Ok(text) = std::fs::read_to_string(src.join("pyproject.toml")) else {
-        return PythonDependencies::default();
+    let mut result = match std::fs::read_to_string(src.join("pyproject.toml")) {
+        Ok(text) => runtime_dependencies_from_pyproject(&text, family),
+        Err(_) => PythonDependencies::default(),
     };
-    runtime_dependencies_from_pyproject(&text, family)
+    for package in gi_typelib_packages(src, family) {
+        push_unique(&mut result.required, package);
+    }
+    result
+}
+
+/// Distribution packages for the GI namespaces a project requires and for
+/// PyCairo when a source imports it.
+fn gi_typelib_packages(src: &Path, family: &DistroFamily) -> Vec<String> {
+    let family_key = match family {
+        DistroFamily::Arch => "arch",
+        DistroFamily::Debian => "debian",
+        DistroFamily::Fedora => "fedora",
+        DistroFamily::Suse => "suse",
+        DistroFamily::Unknown => return Vec::new(),
+    };
+    let Ok(require) =
+        regex::Regex::new(r#"require_version\(\s*["']([A-Za-z0-9]+)["']\s*,\s*["']([0-9.]+)["']"#)
+    else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut cairo = false;
+    let mut seen = 0usize;
+    collect_python_sources(src, 0, &mut seen, &mut |text| {
+        for caps in require.captures_iter(text) {
+            let pair = (caps[1].to_string(), caps[2].to_string());
+            if !found.contains(&pair) {
+                found.push(pair);
+            }
+        }
+        if text
+            .lines()
+            .any(|line| line.trim_start().starts_with("import cairo"))
+        {
+            cairo = true;
+        }
+    });
+    // One typelib per namespace: a project that still names WebKit2 4.0 in a
+    // compatibility branch must not depend on a package the target no longer
+    // ships. The highest version wins.
+    let mut best: BTreeMap<String, (Vec<u32>, String)> = BTreeMap::new();
+    for (namespace, version) in found {
+        let numbers = version_numbers(&version);
+        match best.get(&namespace) {
+            Some((current, _)) if *current >= numbers => {}
+            _ => {
+                best.insert(namespace, (numbers, version));
+            }
+        }
+    }
+    let mut packages = Vec::new();
+    for (namespace, (_, version)) in best {
+        if let Some(list) = typelib_for(&namespace, &version, family_key) {
+            for package in list {
+                push_unique(&mut packages, (*package).to_string());
+            }
+        }
+    }
+    if cairo {
+        let package = match family_key {
+            "arch" => "python-pycairo",
+            "debian" | "fedora" => "python3-cairo",
+            _ => "python3-pycairo",
+        };
+        push_unique(&mut packages, package.to_string());
+    }
+    packages.retain(|package| valid_package_name(package));
+    packages
+}
+
+fn version_numbers(version: &str) -> Vec<u32> {
+    version
+        .split('.')
+        .filter_map(|part| part.parse::<u32>().ok())
+        .collect()
+}
+
+/// GI namespace and version to distribution packages. Only namespaces whose
+/// typelib is not pulled in by PyGObject itself are listed.
+fn typelib_for(namespace: &str, version: &str, family: &str) -> Option<&'static [&'static str]> {
+    match (namespace, version.split('.').next().unwrap_or(version)) {
+        ("Gtk", "3") => Some(match family {
+            "arch" => &["gtk3"],
+            "debian" => &["gir1.2-gtk-3.0"],
+            "fedora" => &["gtk3"],
+            _ => &["typelib-1_0-Gtk-3_0"],
+        }),
+        ("Gtk", "4") => Some(match family {
+            "arch" => &["gtk4"],
+            "debian" => &["gir1.2-gtk-4.0"],
+            "fedora" => &["gtk4"],
+            _ => &["typelib-1_0-Gtk-4_0"],
+        }),
+        ("WebKit2", "4") => Some(match (family, version) {
+            ("arch", "4.0") => &["webkit2gtk-4.0"],
+            ("arch", _) => &["webkit2gtk-4.1"],
+            ("debian", "4.0") => &["gir1.2-webkit2-4.0"],
+            ("debian", _) => &["gir1.2-webkit2-4.1"],
+            ("fedora", "4.0") => &["webkit2gtk4.0"],
+            ("fedora", _) => &["webkit2gtk4.1"],
+            (_, "4.0") => &["typelib-1_0-WebKit2-4_0"],
+            _ => &["typelib-1_0-WebKit2-4_1"],
+        }),
+        ("GnomeDesktop", "3") => Some(match family {
+            "arch" => &["gnome-desktop"],
+            "debian" => &["gir1.2-gnomedesktop-3.0"],
+            "fedora" => &["gnome-desktop3"],
+            _ => &["typelib-1_0-GnomeDesktop-3_0"],
+        }),
+        ("Notify", "0") => Some(match family {
+            "arch" => &["libnotify"],
+            "debian" => &["gir1.2-notify-0.7"],
+            "fedora" => &["libnotify"],
+            _ => &["typelib-1_0-Notify-0_7"],
+        }),
+        _ => None,
+    }
+}
+
+/// Bounded walk over the project's Python sources. Tests, vendored trees and
+/// build output are skipped: their imports do not describe the application.
+fn collect_python_sources(
+    dir: &Path,
+    depth: usize,
+    seen: &mut usize,
+    visit: &mut impl FnMut(&str),
+) {
+    if depth > 6 || *seen >= 2000 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if matches!(
+                name.as_str(),
+                ".git"
+                    | "node_modules"
+                    | "vendor"
+                    | "third_party"
+                    | "build"
+                    | "dist"
+                    | "__pycache__"
+            ) || name.starts_with("test")
+            {
+                continue;
+            }
+            collect_python_sources(&path, depth + 1, seen, visit);
+        } else if name.ends_with(".py")
+            && entry
+                .metadata()
+                .map(|m| m.len() <= 512 * 1024)
+                .unwrap_or(false)
+        {
+            *seen += 1;
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                visit(&text);
+            }
+        }
+    }
 }
 
 pub fn runtime_dependencies_from_pyproject(
@@ -286,6 +453,74 @@ mod tests {
 
     fn deps(text: &str, family: DistroFamily) -> PythonDependencies {
         runtime_dependencies_from_pyproject(text, &family)
+    }
+
+    #[test]
+    fn gi_typelibs_come_from_the_python_sources() {
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-gi-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::write(
+            dir.join("app/main.py"),
+            "import gi\nimport cairo\ngi.require_version('Gtk', '3.0')\ngi.require_version(\"WebKit2\", \"4.1\")\ngi.require_version(\"WebKit2\", \"4.0\")\nfrom gi.repository import Gtk, WebKit2\n",
+        )
+        .unwrap();
+        let debian = runtime_dependencies(&dir, &DistroFamily::Debian);
+        for package in ["gir1.2-gtk-3.0", "gir1.2-webkit2-4.1", "python3-cairo"] {
+            assert!(
+                debian.required.iter().any(|entry| entry == package),
+                "{package} fehlt in {:?}",
+                debian.required
+            );
+        }
+        assert!(
+            !debian
+                .required
+                .iter()
+                .any(|entry| entry == "gir1.2-webkit2-4.0"),
+            "the older compatibility version stays out: {:?}",
+            debian.required
+        );
+        let suse = runtime_dependencies(&dir, &DistroFamily::Suse);
+        assert!(
+            suse.required
+                .iter()
+                .any(|entry| entry == "typelib-1_0-Gtk-3_0"),
+            "{:?}",
+            suse.required
+        );
+        let arch = runtime_dependencies(&dir, &DistroFamily::Arch);
+        assert!(
+            arch.required.iter().any(|entry| entry == "gtk3"),
+            "{:?}",
+            arch.required
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_without_gi_imports_gets_no_typelibs() {
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-gi-empty-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tool.py"), "import json\nprint(json.dumps({}))\n").unwrap();
+        let deps = runtime_dependencies(&dir, &DistroFamily::Debian);
+        assert!(deps.required.is_empty(), "{:?}", deps.required);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
