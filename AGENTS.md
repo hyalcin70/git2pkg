@@ -54,7 +54,13 @@ the repository structure or the workflow changes.
   atomically. A file that exists but cannot be parsed is copied next to itself
   (`learned_mappings.json.corrupt`, a second one `.corrupt.1`), reported on
   stderr and left untouched - that run writes no learnings instead of replacing
-  them with an empty store. All sections are bounded by deterministic LRU eviction
+  them with an empty store. The same damaged file is backed up only once, and no
+  `.tmp`/`.corrupt` path follows a pre-created symlink. Every section is
+  re-validated on load with the validators the importer uses, so a hand-edited or
+  planted file cannot carry shell syntax (a healing command, a CMake flag, a
+  Cargo feature string) into the generated build scripts. The store never falls
+  back to `/tmp` when `HOME` is unset or empty; it then stays in memory for that
+  run. All sections are bounded by deterministic LRU eviction
   (`MAX_LEARNED_PACKAGES`, `MAX_DEP_ENTRIES`, `MAX_NEGATIVE_ENTRIES`,
   `MAX_BUILD_FIXES`, `MAX_REPO_PROFILES`, `MAX_BUILD_RECIPES` in `resolver.rs`).
 - The learning state is reset by `--reset-learning` or the GUI

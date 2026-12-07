@@ -183,7 +183,12 @@ fn collect_python_sources(
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
+        // Follow neither symlinks nor special files: a repository can ship a
+        // link to /dev/zero or a FIFO, and reading it would block the build.
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
             if matches!(
                 name.as_str(),
                 ".git"
@@ -198,7 +203,8 @@ fn collect_python_sources(
                 continue;
             }
             collect_python_sources(&path, depth + 1, seen, visit);
-        } else if name.ends_with(".py")
+        } else if file_type.is_file()
+            && name.ends_with(".py")
             && entry
                 .metadata()
                 .map(|m| m.len() <= 512 * 1024)
@@ -502,6 +508,26 @@ mod tests {
             "{:?}",
             arch.required
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn special_files_are_not_followed() {
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-gi-special-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.py"), "print(1)\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.py")).unwrap();
+        let deps = runtime_dependencies(&dir, &DistroFamily::Debian);
+        assert!(deps.required.is_empty(), "{:?}", deps.required);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

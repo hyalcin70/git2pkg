@@ -234,7 +234,6 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             gui::fonts::install(&cc.egui_ctx);
-            egui_extras::install_image_loaders(&cc.egui_ctx);
             Ok(Box::new(gui::app::Git2PkgApp::new()))
         }),
     )

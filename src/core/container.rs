@@ -7560,16 +7560,16 @@ fn package_slug(raw: &str) -> String {
 /// Central version cleanup for all package formats.
 /// Removes `v`/`V` prefixes, replaces invalid characters with dots,
 /// merges multiple dots and enforces a leading digit.
-/// Drops a version prefix that a tag may carry: `v1.2.3`, `jq-1.8.2` or
+/// Drops a version prefix that a tag may carry: `v1.2.3`, `sample-tool-1.8.2` or
 /// `release_2024.1`. A prefix counts only when it ends with a separator or is
-/// the single letter `v`, so a name such as `x264` keeps its digits.
+/// the single letter `v`, so a name such as `sample123` keeps its digits.
 fn strip_version_prefix(raw: &str) -> &str {
     let Some(start) = raw.find(|ch: char| ch.is_ascii_digit()) else {
         return raw;
     };
     let prefix = &raw[..start];
     // A single-letter revision tag (`r2.45.1`) carries the version after it;
-    // a name such as `x264` has no dotted number and keeps its prefix.
+    // a name such as `sample123` has no dotted number and keeps its prefix.
     let single_letter_number = prefix.chars().count() == 1 && raw[start..].contains('.');
     let prefixed = prefix.is_empty()
         || prefix.eq_ignore_ascii_case("v")
@@ -10137,16 +10137,20 @@ fn install_command(config: &BuildConfig, artifacts: &[PathBuf]) -> String {
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "<artifact>".to_string());
     let target = resolved_target_info(config);
+    // The GUI runs this through `sh -c` on the host, and the artifact name can
+    // come from the project's own `/work/dist` (standalone binaries), so it is
+    // quoted like any other path.
+    let file = shell_quote(&file);
     match (&config.target, &target.family) {
-        (TargetFormat::StandaloneBinary, _) => format!("install -m755 {} ~/.local/bin/", file),
+        (TargetFormat::StandaloneBinary, _) => format!("install -m755 {file} ~/.local/bin/"),
         // Non-interactive: the command also runs under pkexec, where there is no
         // terminal that could answer a prompt.
         (_, DistroFamily::Arch) | (_, DistroFamily::Unknown) => {
-            format!("sudo pacman -U --noconfirm {}", file)
+            format!("sudo pacman -U --noconfirm {file}")
         }
-        (_, DistroFamily::Debian) => format!("sudo apt install -y {}", file),
-        (_, DistroFamily::Fedora) => format!("sudo dnf install -y {}", file),
-        (_, DistroFamily::Suse) => format!("sudo zypper --non-interactive install {}", file),
+        (_, DistroFamily::Debian) => format!("sudo apt install -y {file}"),
+        (_, DistroFamily::Fedora) => format!("sudo dnf install -y {file}"),
+        (_, DistroFamily::Suse) => format!("sudo zypper --non-interactive install {file}"),
     }
 }
 
@@ -12390,8 +12394,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             ("1..2..3", "1.2.3"),
             (".1.2.", "1.2"),
             // Prefixed tags are versions too: the newest tag of a repository
-            // is often called `jq-1.8.2` or `release_2024.1`.
-            ("jq-1.8.2", "1.8.2"),
+            // is often called `sample-tool-1.8.2` or `release_2024.1`.
+            ("sample-tool-1.8.2", "1.8.2"),
             ("release_2024.1", "2024.1"),
             ("libfoo-2.3", "2.3"),
             // A single-letter revision tag carries the dotted version.
@@ -12400,7 +12404,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             // not turned into a version.
             ("release: 3.1", "0.1.0"),
             ("abc123", "0.1.0"),
-            ("x264", "0.1.0"),
+            ("sample123", "0.1.0"),
             ("", "0.1.0"),
         ];
         for (input, expected) in cases {
@@ -12413,7 +12417,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         for value in ["%{myver}", "jq_version", "unknown", "%{?dist}", ""] {
             assert!(!is_version_like(value), "{value}");
         }
-        for value in ["1.8.2", "v1.8.2", "jq-1.8.2", "2024.1"] {
+        for value in ["1.8.2", "v1.8.2", "sample-tool-1.8.2", "2024.1"] {
             assert!(is_version_like(value), "{value}");
         }
     }
@@ -12776,8 +12780,9 @@ chmod +x "$G2P_BIN/pnpm""#,
         // A project prefix must not hide the version, and a release candidate
         // must not win over the final release of the same number.
         assert_eq!(
-            pick_version_tag("jq-1.8.2rc1\njq-1.8.2\njq-1.8.1").as_deref(),
-            Some("jq-1.8.2")
+            pick_version_tag("sample-tool-1.8.2rc1\nsample-tool-1.8.2\nsample-tool-1.8.1")
+                .as_deref(),
+            Some("sample-tool-1.8.2")
         );
         assert_eq!(pick_version_tag("nightly\nstable").as_deref(), None);
         assert_eq!(pick_version_tag("").as_deref(), None);
@@ -15409,22 +15414,38 @@ chmod +x "$G2P_BIN/pnpm""#,
                 &config(DistroFamily::Arch, TargetFormat::NativePackage),
                 &artifact
             ),
-            "sudo pacman -U --noconfirm /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
+            "sudo pacman -U --noconfirm '/tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst'"
         );
         assert_eq!(
             install_command(
                 &config(DistroFamily::Debian, TargetFormat::NativePackage),
                 &artifact
             ),
-            "sudo apt install -y /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
+            "sudo apt install -y '/tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst'"
         );
         assert_eq!(
             install_command(
                 &config(DistroFamily::Suse, TargetFormat::NativePackage),
                 &artifact
             ),
-            "sudo zypper --non-interactive install /tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst"
+            "sudo zypper --non-interactive install '/tmp/dist/git2pkg-build-1.0.0-1-x86_64.pkg.tar.zst'"
         );
+    }
+
+    #[test]
+    fn install_command_quotes_a_project_controlled_artifact_name() {
+        // A standalone binary keeps the file name the project wrote into
+        // /work/dist; a `;` or `$(...)` in it must never reach the host shell.
+        let artifact = vec![PathBuf::from("/tmp/dist/x;touch /tmp/pwned")];
+        let command = install_command(
+            &config(DistroFamily::Arch, TargetFormat::StandaloneBinary),
+            &artifact,
+        );
+        assert_eq!(
+            command,
+            "install -m755 '/tmp/dist/x;touch /tmp/pwned' ~/.local/bin/"
+        );
+        assert!(!command.contains(";touch /tmp/pwned ~/.local/bin/"));
     }
 
     #[test]
@@ -15434,19 +15455,19 @@ chmod +x "$G2P_BIN/pnpm""#,
         cfg.target_distro = TargetDistro::Debian;
         assert_eq!(
             install_command(&cfg, &artifact),
-            "sudo apt install -y /tmp/dist/app_1.0.0_amd64.deb"
+            "sudo apt install -y '/tmp/dist/app_1.0.0_amd64.deb'"
         );
 
         let rpm = vec![PathBuf::from("/tmp/dist/app-1.0-1.x86_64.rpm")];
         cfg.target_distro = TargetDistro::Fedora;
         assert_eq!(
             install_command(&cfg, &rpm),
-            "sudo dnf install -y /tmp/dist/app-1.0-1.x86_64.rpm"
+            "sudo dnf install -y '/tmp/dist/app-1.0-1.x86_64.rpm'"
         );
         cfg.target_distro = TargetDistro::Suse;
         assert_eq!(
             install_command(&cfg, &rpm),
-            "sudo zypper --non-interactive install /tmp/dist/app-1.0-1.x86_64.rpm"
+            "sudo zypper --non-interactive install '/tmp/dist/app-1.0-1.x86_64.rpm'"
         );
     }
 
