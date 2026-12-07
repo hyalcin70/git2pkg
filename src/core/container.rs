@@ -8505,7 +8505,7 @@ touch /work/g2p_python"#
             "if ! make DESTDIR=\"$pkgdir\" install; then echo '[pkg] make install unavailable - staging built binaries' >&2; for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done; fi".to_string()
         }
         BuildSystem::Make => {
-            "if ! make DESTDIR=\"$pkgdir\" PREFIX=/usr install; then echo '[pkg] make install unavailable - staging built binaries' >&2; for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done; fi".to_string()
+            "if ! make DESTDIR=\"$pkgdir\" prefix=/usr PREFIX=/usr install; then echo '[pkg] make install unavailable - staging built binaries' >&2; for binary in /work/dist/*; do [ -f \"$binary\" ] && install -Dm755 \"$binary\" \"$pkgdir/usr/bin/$(basename \"$binary\")\"; done; fi".to_string()
         }
         BuildSystem::Qmake => "make INSTALL_ROOT=\"$pkgdir\" install".to_string(),
         BuildSystem::Unknown => "true".to_string(),
