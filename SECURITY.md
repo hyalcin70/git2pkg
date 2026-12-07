@@ -81,7 +81,12 @@ The repository cache is refreshed fail-closed: a failed `fetch`, reset or clean
 aborts the build, `git fsck` and a clean `git status` must pass, and the build
 workspace must resolve to the verified commit. A requested ref is checked
 against the commit fetched for it, and a full commit id must match character
-for character.
+for character. Host-side Git is hardened as well: hooks and a
+repository-controlled `core.fsmonitor` are disabled
+(`-c core.hooksPath=/dev/null -c core.fsmonitor=false`), and local config keys
+that could execute a command (`core.sshCommand`, `credential.helper`,
+`filter.*`, `submodule.*.update`, includes) are removed before the cache is
+updated.
 
 Opt-in hardening:
 

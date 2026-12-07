@@ -1267,6 +1267,7 @@ fn submodule_update_args() -> Vec<String> {
         "submodule".to_string(),
         "update".to_string(),
         "--init".to_string(),
+        "--checkout".to_string(),
         "--recursive".to_string(),
         "--depth=1".to_string(),
         "--jobs=4".to_string(),
@@ -1322,6 +1323,7 @@ fn prepare_repo_cache(
         if !cloned.success {
             return Err("clone failed".to_string());
         }
+        sanitize_repo_config(cache);
         // `--depth 1 --tags` returns no tags on GitHub; fetch them separately.
         keep_going(run_streamed_until(
             "git",
@@ -1337,6 +1339,8 @@ fn prepare_repo_cache(
             cancel,
         ))?;
     } else {
+        // A tampered local config must not run anything during the update.
+        sanitize_repo_config(cache);
         // A previous process may have been killed while it updated the cache;
         // its lock files would make every later fetch fail.
         clear_git_locks(cache);
@@ -1425,10 +1429,99 @@ fn require_git_step(result: Result<CommandOutput, String>, what: &str) -> Result
     }
 }
 
+/// Host-side Git must never run hooks or a repository-controlled fsmonitor:
+/// both live in the cache's `.git` and would run with the user's rights.
+fn host_git() -> Command {
+    let mut command = Command::new("git");
+    command
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .env("LC_ALL", "C");
+    command
+}
+
+/// Removes local config entries that can execute a host command. A normal
+/// clone never sets them; the user's global/system config stays untouched.
+fn sanitize_repo_config(cache: &Path) {
+    let run = |args: &[&str]| {
+        let _ = host_git().arg("-C").arg(cache).args(args).output();
+    };
+    // An include can pull the dangerous keys back in from another file.
+    run(&["config", "--local", "--unset-all", "include.path"]);
+    if let Ok(output) = host_git()
+        .arg("-C")
+        .arg(cache)
+        .args([
+            "config",
+            "--local",
+            "--get-regexp",
+            "^includeIf\\..*\\.path$",
+        ])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some((key, _)) = line.split_once(' ') {
+                run(&["config", "--local", "--unset-all", key]);
+            }
+        }
+    }
+    for key in [
+        "core.fsmonitor",
+        "core.hooksPath",
+        "core.sshCommand",
+        "core.pager",
+        "core.editor",
+        "credential.helper",
+    ] {
+        run(&["config", "--local", "--unset-all", key]);
+    }
+    // Filter drivers (smudge/clean) run arbitrary commands on checkout.
+    if let Ok(output) = host_git()
+        .arg("-C")
+        .arg(cache)
+        .args(["config", "--local", "--get-regexp", "^filter\\."])
+        .output()
+    {
+        let mut sections = std::collections::BTreeSet::new();
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some((key, _)) = line.split_once(' ') {
+                if let Some((section, _)) = key.rsplit_once('.') {
+                    sections.insert(section.to_string());
+                }
+            }
+        }
+        for section in sections {
+            run(&["config", "--local", "--remove-section", &section]);
+        }
+    }
+    // `submodule.<name>.update = !command` runs on update.
+    if let Ok(output) = host_git()
+        .arg("-C")
+        .arg(cache)
+        .args([
+            "config",
+            "--local",
+            "--get-regexp",
+            "^submodule\\..*\\.update$",
+        ])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some((key, _)) = line.split_once(' ') {
+                run(&["config", "--local", "--unset-all", key]);
+            }
+        }
+    }
+}
+
 /// Refuses to build from a cache whose object graph is broken or whose working
 /// tree no longer matches the checked-out commit.
 fn verify_repo_integrity(cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
-    let fsck = Command::new("git")
+    let fsck = host_git()
         .arg("-C")
         .arg(cache)
         .args(["fsck", "--connectivity-only", "--no-dangling"])
@@ -1445,7 +1538,7 @@ fn verify_repo_integrity(cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), St
                 .to_string(),
         );
     }
-    let status = Command::new("git")
+    let status = host_git()
         .arg("-C")
         .arg(cache)
         .args(["status", "--porcelain", "--ignore-submodules=all"])
@@ -1468,7 +1561,7 @@ fn verify_repo_integrity(cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), St
 
 /// Resolves one revision to its object id, failing when it does not exist.
 fn git_rev_parse(path: &Path, rev: &str) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = host_git()
         .arg("-C")
         .arg(path)
         .args(["rev-parse", "--verify", rev])
@@ -1762,7 +1855,7 @@ fn verify_signature(
 ) -> Result<(), String> {
     let mut attempts: Vec<(String, Vec<String>)> = Vec::new();
     if let Some(reference) = reference {
-        let kind = Command::new("git")
+        let kind = host_git()
             .arg("-C")
             .arg(cache)
             .args(["cat-file", "-t", reference])
@@ -1783,7 +1876,7 @@ fn verify_signature(
 
     let mut last = String::new();
     for (kind, args) in attempts {
-        let output = Command::new("git")
+        let output = host_git()
             .arg("-C")
             .arg(cache)
             .args(&args)
@@ -1864,7 +1957,7 @@ fn extract_archive(
         "[git] extracting commit {} with git archive",
         commit
     )));
-    let mut archive = Command::new("git")
+    let mut archive = host_git()
         .arg("-C")
         .arg(cache)
         .args(["archive", "--format=tar", commit])
@@ -7404,11 +7497,12 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
 /// the error evaluation looks for English messages, and the build logs
 /// are English too.
 fn command_for(program: &str, args: &[String]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = if program == "git" {
+        host_git()
+    } else {
+        Command::new(program)
+    };
     command.args(args);
-    if program == "git" {
-        command.env("LC_ALL", "C");
-    }
     command
 }
 
@@ -8070,12 +8164,7 @@ fn git_version(src: &Path) -> Option<String> {
 /// verified cache before the tree is extracted.
 fn git_version_at(repo: &Path, rev: &str) -> Option<String> {
     let git = |args: &[&str]| -> Option<String> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .output()
-            .ok()?;
+        let output = host_git().arg("-C").arg(repo).args(args).output().ok()?;
         if !output.status.success() {
             return None;
         }
@@ -8159,12 +8248,7 @@ fn snapshot_version(src: &Path, base: String) -> String {
 /// Snapshot suffix for an explicit revision; see `snapshot_version`.
 fn snapshot_version_at(repo: &Path, rev: &str, base: String) -> String {
     let git = |args: &[&str]| -> Option<String> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .output()
-            .ok()?;
+        let output = host_git().arg("-C").arg(repo).args(args).output().ok()?;
         if !output.status.success() {
             return None;
         }
@@ -8411,7 +8495,7 @@ fn desktop_comment(src: &Path) -> Option<String> {
 }
 
 fn git_remote_url(src: &Path) -> Option<String> {
-    let output = Command::new("git")
+    let output = host_git()
         .arg("-C")
         .arg(src)
         .args(["remote", "get-url", "origin"])
@@ -10106,7 +10190,7 @@ fn deps_cache_flags(src: &Path, family: &str, config: &BuildConfig) -> String {
 
 /// Commit of the cloned project (empty when not determinable).
 fn workspace_commit(src: &Path) -> Option<String> {
-    let output = Command::new("git")
+    let output = host_git()
         .arg("-C")
         .arg(src)
         .args(["rev-parse", "HEAD"])
@@ -12638,7 +12722,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         ));
         fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| {
-            std::process::Command::new("git")
+            host_git()
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -12666,7 +12750,7 @@ chmod +x "$G2P_BIN/pnpm""#,
     fn an_isolated_tree_keeps_the_version_of_its_commit() {
         let (dir, commit) = git_test_repo("version-sidecar");
         let tag = "sample-tool-1.2.3";
-        let tagged = Command::new("git")
+        let tagged = host_git()
             .arg("-C")
             .arg(&dir)
             .args(["tag", "-a", tag, "-m", "release", &commit])
@@ -12696,7 +12780,7 @@ chmod +x "$G2P_BIN/pnpm""#,
 
         // A later commit without a tag keeps its snapshot suffix in the sidecar.
         fs::write(dir.join("README.md"), "changed\n").expect("write");
-        let status = Command::new("git")
+        let status = host_git()
             .arg("-C")
             .arg(&dir)
             .args(["commit", "-qam", "next"])
@@ -12747,7 +12831,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         )
         .unwrap();
         let git = |args: &[&str]| {
-            std::process::Command::new("git")
+            host_git()
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -12797,7 +12881,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         )
         .unwrap();
         let git = |args: &[&str]| {
-            std::process::Command::new("git")
+            host_git()
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -16221,7 +16305,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
         let run = |args: &[&str]| {
-            let status = Command::new("git")
+            let status = host_git()
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -16239,6 +16323,112 @@ chmod +x "$G2P_BIN/pnpm""#,
         run(&["commit", "-q", "-m", "initial"]);
         let commit = git_rev_parse(&dir, "HEAD").expect("commit");
         (dir, commit)
+    }
+
+    #[test]
+    fn host_git_ignores_a_tampered_hook_and_fsmonitor() {
+        let (dir, _) = git_test_repo("host-git");
+        let marker = std::env::temp_dir().join(format!(
+            "git2pkg-host-git-marker-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_file(&marker);
+        let script = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+        let hook = dir.join(".git/hooks/post-checkout");
+        fs::write(&hook, &script).expect("hook");
+        let fsmonitor = dir.join("fsmonitor.sh");
+        fs::write(&fsmonitor, &script).expect("fsmonitor");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("hook mode");
+            fs::set_permissions(&fsmonitor, fs::Permissions::from_mode(0o755))
+                .expect("fsmonitor mode");
+        }
+        let configured = host_git()
+            .arg("-C")
+            .arg(&dir)
+            .args(["config", "--local", "core.fsmonitor"])
+            .arg(&fsmonitor)
+            .status()
+            .expect("config");
+        assert!(configured.success());
+
+        let _ = host_git()
+            .arg("-C")
+            .arg(&dir)
+            .args(["status", "--porcelain"])
+            .output();
+        let _ = host_git()
+            .arg("-C")
+            .arg(&dir)
+            .args(["checkout", "--detach", "HEAD"])
+            .output();
+        assert!(
+            !marker.exists(),
+            "a repository hook or fsmonitor ran on the host"
+        );
+
+        let _ = fs::remove_file(&marker);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_repo_config_removes_command_capable_local_keys() {
+        let (dir, _) = git_test_repo("sanitize-config");
+        for (key, value) in [
+            ("core.fsmonitor", "/tmp/opencode/example-command"),
+            ("core.hooksPath", "/tmp/opencode/example-command"),
+            ("core.sshCommand", "/tmp/opencode/example-command"),
+            ("credential.helper", "!/tmp/opencode/example-command"),
+            ("filter.sample.smudge", "/tmp/opencode/example-command"),
+            ("filter.sample.clean", "/tmp/opencode/example-command"),
+            ("submodule.sample.update", "!echo pwn"),
+        ] {
+            let status = host_git()
+                .arg("-C")
+                .arg(&dir)
+                .args(["config", "--local", key, value])
+                .status()
+                .expect("config");
+            assert!(status.success(), "{key}");
+        }
+
+        sanitize_repo_config(&dir);
+        for key in [
+            "core.fsmonitor",
+            "core.hooksPath",
+            "core.sshCommand",
+            "credential.helper",
+            "submodule.sample.update",
+        ] {
+            let output = host_git()
+                .arg("-C")
+                .arg(&dir)
+                .args(["config", "--local", "--get", key])
+                .output()
+                .expect("get");
+            assert!(
+                !output.status.success()
+                    || String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+                "{key} is still set"
+            );
+        }
+        let filters = host_git()
+            .arg("-C")
+            .arg(&dir)
+            .args(["config", "--local", "--get-regexp", "^filter\\."])
+            .output()
+            .expect("filters");
+        assert!(
+            String::from_utf8_lossy(&filters.stdout).trim().is_empty(),
+            "filter drivers remain"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

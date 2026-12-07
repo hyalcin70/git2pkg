@@ -83,7 +83,12 @@ Le cache du dépôt est actualisé en mode strict : un `fetch`, reset ou clean e
 échec arrête la compilation, `git fsck` et un `git status` propre doivent
 passer, et l'arbre de compilation doit correspondre au commit vérifié. Une
 référence demandée est comparée au commit récupéré pour elle, et un identifiant
-de commit complet doit correspondre caractère par caractère.
+de commit complet doit correspondre caractère par caractère. Git côté hôte est
+également durci : les crochets et un `core.fsmonitor` contrôlé par le dépôt sont
+désactivés (`-c core.hooksPath=/dev/null -c core.fsmonitor=false`), et les clés
+de configuration locale pouvant exécuter une commande (`core.sshCommand`,
+`credential.helper`, `filter.*`, `submodule.*.update`, includes) sont supprimées
+avant la mise à jour du cache.
 
 Durcissement facultatif :
 

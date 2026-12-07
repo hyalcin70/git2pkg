@@ -83,7 +83,12 @@ Der Repository-Cache wird ausfallsicher aktualisiert: Ein fehlgeschlagener
 `fetch`, Reset oder Clean bricht den Bau ab, `git fsck` und ein sauberer
 `git status` müssen bestehen, und der Build-Workspace muss zum verifizierten
 Commit passen. Ein angeforderter Ref wird gegen den dafür geholten Commit
-geprüft; eine vollständige Commit-ID muss zeichengenau stimmen.
+geprüft; eine vollständige Commit-ID muss zeichengenau stimmen. Auch das
+hostseitige Git ist gehärtet: Hooks und ein repositorygesteuerter
+`core.fsmonitor` sind deaktiviert (`-c core.hooksPath=/dev/null
+-c core.fsmonitor=false`), und lokale Konfigurationsschlüssel, die einen Befehl
+ausführen könnten (`core.sshCommand`, `credential.helper`, `filter.*`,
+`submodule.*.update`, Includes), werden vor dem Cache-Update entfernt.
 
 Optionale Härtung:
 

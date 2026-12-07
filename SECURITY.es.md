@@ -83,6 +83,12 @@ clean fallido detiene la compilación, `git fsck` y un `git status` limpio deben
 pasar, y el árbol de compilación debe coincidir con la confirmación verificada.
 Una referencia solicitada se compara con la confirmación descargada para ella, y
 un identificador de confirmación completo debe coincidir carácter por carácter.
+También se endurece Git en el host: los ganchos y un `core.fsmonitor`
+controlado por el repositorio se desactivan
+(`-c core.hooksPath=/dev/null -c core.fsmonitor=false`), y las claves de
+configuración local que podrían ejecutar un comando (`core.sshCommand`,
+`credential.helper`, `filter.*`, `submodule.*.update`, includes) se eliminan
+antes de actualizar la caché.
 
 Endurecimiento opcional:
 

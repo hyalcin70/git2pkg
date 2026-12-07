@@ -81,7 +81,12 @@ Depo önbelleği hataya kapalı biçimde yenilenir: başarısız bir `fetch`, re
 veya clean derlemeyi durdurur, `git fsck` ve temiz bir `git status` geçmek
 zorundadır ve derleme çalışma alanı doğrulanmış commit ile eşleşmelidir. İstenen
 ref, onun için alınan commit ile karşılaştırılır; tam bir commit kimliği karakter
-karakter eşleşmelidir.
+karakter eşleşmelidir. Ana makine tarafındaki Git de sertleştirilmiştir: kancalar
+ve depo tarafından denetlenen `core.fsmonitor` devre dışıdır
+(`-c core.hooksPath=/dev/null -c core.fsmonitor=false`) ve komut
+çalıştırabilecek yerel yapılandırma anahtarları (`core.sshCommand`,
+`credential.helper`, `filter.*`, `submodule.*.update`, include'lar) önbellek
+güncellenmeden önce kaldırılır.
 
 İsteğe bağlı sertleştirme:
 

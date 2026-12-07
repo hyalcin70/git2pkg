@@ -679,7 +679,11 @@ the repository structure or the workflow changes.
   (submodules ignored); the workspace copy must resolve to the same commit.
   A requested ref is checked out from `FETCH_HEAD` and verified against
   `FETCH_HEAD^{commit}` (and character-for-character against the given id for a
-  full commit), so the built tree is exactly the verified commit. Two opt-in
+  full commit), so the built tree is exactly the verified commit. Host-side Git
+  runs with `-c core.fsmonitor=false -c core.hooksPath=/dev/null`; local config
+  keys that can execute a command (`core.sshCommand`, `credential.helper`,
+  `filter.*`, `submodule.*.update`, includes) are removed before the update, and
+  submodules are forced to checkout mode. Two opt-in
   switches harden provenance: `--require-signature` (GUI checkbox) refuses the
   build unless `git verify-tag`/`git verify-commit` accepts the tag or commit
   with a key in the user's GPG keyring; `--isolated-source` (GUI checkbox)
