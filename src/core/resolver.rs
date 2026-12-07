@@ -1088,6 +1088,15 @@ fn portable_contains_url(value: &str) -> bool {
     lower.contains("://") || lower.contains("git@")
 }
 
+/// Drops terminal control characters from stored text before it is printed.
+fn printable(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(200)
+        .collect()
+}
+
 fn portable_key_ok(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 200
@@ -1111,7 +1120,9 @@ fn portable_build_system_ok(name: &str) -> bool {
     .any(|system| system.eq_ignore_ascii_case(name))
 }
 
-/// Only commands that configure the tree are accepted from a shared file.
+/// Only the autotools bootstrap tools may run as a pre-configure command: they
+/// regenerate `configure` and never delete or rewrite the workspace, unlike
+/// `cmake -E`, `make` or `ninja`.
 fn portable_command_ok(command: &str) -> bool {
     if !portable_value_ok(command) {
         return false;
@@ -1119,7 +1130,6 @@ fn portable_command_ok(command: &str) -> bool {
     matches!(
         command.split_whitespace().next(),
         Some("autoreconf" | "autoconf" | "aclocal" | "automake" | "libtoolize")
-            | Some("make" | "cmake" | "meson" | "ninja")
     )
 }
 
@@ -1466,6 +1476,12 @@ pub struct MappingStore {
     /// Likewise for downgraded dependency and legacy mappings.
     cleared_deps: HashSet<String>,
     cleared_learned: HashSet<String>,
+    /// Keys this process changed since loading. Such an entry wins over the
+    /// on-disk state unless the file is strictly newer; an untouched entry
+    /// always takes the file's state, so a stale process cannot resurrect a
+    /// mapping another process just penalized.
+    dirty_deps: HashSet<String>,
+    dirty_recipes: HashSet<String>,
     /// Schema version the loaded file was written with.
     schema_version: u32,
     /// One line about a performed migration, handed to the GUI/CLI log once.
@@ -1657,6 +1673,8 @@ impl MappingStore {
             cleared_profiles: HashSet::new(),
             cleared_deps: HashSet::new(),
             cleared_learned: HashSet::new(),
+            dirty_deps: HashSet::new(),
+            dirty_recipes: HashSet::new(),
             defaults,
             read_only,
         };
@@ -1935,17 +1953,44 @@ impl MappingStore {
             if recipe.family.is_empty() || !loaded_recipe_ok(&recipe) {
                 continue;
             }
-            self.build_recipes.entry(key).or_insert(recipe);
+            let touch_key = format!("recipes:{key}");
+            let disk_touch = disk.last_used.get(&touch_key).copied().unwrap_or(0);
+            let local_touch = self.last_used.get(&touch_key).copied().unwrap_or(0);
+            match self.build_recipes.get(&key) {
+                None => {
+                    self.build_recipes.insert(key, recipe);
+                }
+                Some(_) => {
+                    let keep_local = self.dirty_recipes.contains(&key) && disk_touch <= local_touch;
+                    if !keep_local {
+                        self.build_recipes.insert(key, recipe);
+                    }
+                }
+            }
         }
         for (key, stamp) in disk.last_used {
             let entry = self.last_used.entry(key).or_insert(0);
             *entry = (*entry).max(stamp);
         }
         for (key, entry) in disk.deps {
-            if self.cleared_deps.contains(&key) || self.deps.contains_key(&key) {
+            if self.cleared_deps.contains(&key) {
                 continue;
             }
-            self.deps.insert(key, entry);
+            match self.deps.get(&key) {
+                None => {
+                    self.deps.insert(key, entry);
+                }
+                Some(local) => {
+                    // A locally changed entry wins unless the file is strictly
+                    // newer. An untouched entry takes the file's state, so a
+                    // penalty written by another process survives.
+                    let keep_local =
+                        self.dirty_deps.contains(&key) && entry.last_seen <= local.last_seen;
+                    if !keep_local {
+                        self.deps.insert(key, entry);
+                    }
+                }
+            }
         }
     }
 
@@ -2150,6 +2195,7 @@ impl MappingStore {
     ) {
         let key = dependency_key(family, dep);
         let now = now_secs();
+        self.dirty_deps.insert(key.clone());
         match self.deps.get_mut(&key) {
             Some(entry) if entry.package == package => {
                 // A re-verified mapping starts again at 1, even if it was
@@ -2183,6 +2229,7 @@ impl MappingStore {
     /// Downgrades a mapping that does not provide the missing dependency.
     pub fn penalize_dependency(&mut self, family: &str, dep: &MissingDep, package: &str) {
         let key = dependency_key(family, dep);
+        self.dirty_deps.insert(key.clone());
         {
             let entry = self
                 .deps
@@ -2214,7 +2261,11 @@ impl MappingStore {
             .map(|(key, entry)| {
                 format!(
                     "{} -> {} | verified={} score={} evidence={}",
-                    key, entry.package, entry.verified, entry.score, entry.evidence
+                    printable(key),
+                    printable(&entry.package),
+                    entry.verified,
+                    entry.score,
+                    printable(&entry.evidence)
                 )
             })
             .collect();
@@ -2449,7 +2500,9 @@ impl MappingStore {
             summary.imported += 1;
         }
         for rule in portable.healing_rules {
-            if !portable_healing_rule_ok(&rule) {
+            // A shared file may only carry rules the sender verified; importing
+            // must never promote an unverified rule over the built-in ones.
+            if !portable_healing_rule_ok(&rule) || !rule.verified {
                 summary.rejected += 1;
                 continue;
             }
@@ -2462,7 +2515,6 @@ impl MappingStore {
                 continue;
             }
             let mut rule = rule;
-            rule.verified = true;
             rule.last_seen = now_secs();
             self.healing_rules.push(rule);
             summary.imported += 1;
@@ -2584,9 +2636,12 @@ impl MappingStore {
             if track_key != signature_key {
                 self.build_recipes
                     .insert(track_key.clone(), generic.clone());
+                self.dirty_recipes.insert(track_key.clone());
                 self.touch(format!("recipes:{}", track_key));
             }
         }
+        self.dirty_recipes.insert(repo_key.clone());
+        self.dirty_recipes.insert(signature_key.clone());
         self.touch(format!("recipes:{}", repo_key));
         self.touch(format!("recipes:{}", signature_key));
         if changed {
@@ -2647,6 +2702,7 @@ impl MappingStore {
         recipe.packages = packages.to_vec();
         recipe.verified = verified;
         self.build_recipes.insert(key.clone(), recipe);
+        self.dirty_recipes.insert(key.clone());
         self.touch(format!("recipes:{}", key));
         self.save();
     }
@@ -4212,7 +4268,8 @@ mod tests {
                 },
                 {
                     "pattern": "error: safe command",
-                    "action": {"kind": "pre_configure_cmd", "command": "autoreconf -fi"}
+                    "action": {"kind": "pre_configure_cmd", "command": "autoreconf -fi"},
+                    "verified": true
                 }
             ],
             "structure": {
@@ -5180,6 +5237,117 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "the lock attempt must respect its deadline instead of spinning"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pre_configure_command_may_only_bootstrap_autotools() {
+        for command in [
+            "autoreconf -fi",
+            "autoconf",
+            "aclocal -I m4",
+            "automake --add-missing",
+            "libtoolize",
+        ] {
+            assert!(portable_command_ok(command), "{command}");
+        }
+        // None of these configures the tree; they can delete or rewrite the
+        // workspace, so a shared file must not run them.
+        for command in [
+            "cmake -E remove_directory /work",
+            "cmake -E copy_directory /etc /work/out/etc",
+            "make distclean",
+            "ninja -t clean",
+            "meson setup /work/build",
+        ] {
+            assert!(!portable_command_ok(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn an_unverified_imported_rule_is_not_promoted() {
+        let dir =
+            std::env::temp_dir().join(format!("git2pkg-import-unverified-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let mut store = MappingStore::from_path(dir.join("learned_mappings.json"));
+        let portable = serde_json::json!({
+            "schema": PORTABLE_SCHEMA,
+            "version": PORTABLE_VERSION,
+            "healing_rules": [
+                {"pattern": "error: quiet",
+                 "action": {"kind": "cmake_flag", "flag": "-DCMAKE_C_FLAGS=-w"}}
+            ]
+        });
+        let summary = store
+            .import_portable_rules(&portable.to_string())
+            .expect("import");
+        assert_eq!(summary.imported, 0, "{summary:?}");
+        assert_eq!(summary.rejected, 1, "{summary:?}");
+        assert!(store.healing_rules.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_penalty_written_elsewhere_survives_a_stale_save() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-lost-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        let dep = MissingDep::Header("sample.h".into());
+
+        // A seeded store writes the optimistic mapping.
+        let mut seed = MappingStore::from_path(path.clone());
+        seed.learn_dependency("debian", &dep, "libsample-dev", true, "verified");
+        // Another process penalizes it while a further process is still running.
+        let mut stale = MappingStore::from_path(path.clone());
+        let mut second = MappingStore::from_path(path.clone());
+        second.penalize_dependency("debian", &dep, "libsample-dev");
+
+        // The stale process never changed the mapping, so its save must take the
+        // penalty instead of resurrecting the old entry.
+        stale.save();
+
+        let reloaded = MappingStore::from_path(path.clone());
+        let entry = reloaded
+            .deps
+            .get(&dependency_key("debian", &dep))
+            .expect("entry");
+        assert!(
+            !entry.verified,
+            "a stale save must not resurrect the mapping"
+        );
+        assert!(entry.score <= 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explain_output_has_no_terminal_control_characters() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-ansi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("learned_mappings.json");
+        let file = serde_json::json!({
+            "schema_version": RECIPE_SCHEMA_VERSION,
+            "deps": {
+                "debian|header|sample.h": {
+                    "package": "pkg\u{001b}[31mred",
+                    "verified": true,
+                    "evidence": "ev\u{0007}idence",
+                    "score": 1,
+                    "last_seen": 1
+                }
+            }
+        });
+        fs::write(&path, serde_json::to_string(&file).expect("json")).expect("write");
+        let store = MappingStore::from_path(path.clone());
+        let lines = store.explained_dependencies();
+        assert_eq!(lines.len(), 1);
+        assert!(
+            !lines[0].chars().any(char::is_control),
+            "control characters leaked into the report: {:?}",
+            lines[0]
         );
         let _ = fs::remove_dir_all(&dir);
     }

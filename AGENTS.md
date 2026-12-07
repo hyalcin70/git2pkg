@@ -51,7 +51,10 @@ the repository structure or the workflow changes.
   `~/.config/git2pkg/learned_mappings.json`.
 - The learning store is safe against concurrent writers (GUI + CLI): every save
   merges the on-disk state under a short-lived lock file and replaces the file
-  atomically. A file that exists but cannot be parsed is copied next to itself
+  atomically. When the two sides disagree, the newer writer wins (a dependency
+  by `last_seen`, a recipe by its touch stamp), so a stale process cannot
+  resurrect a mapping another process just penalized or a superseded recipe.
+  A file that exists but cannot be parsed is copied next to itself
   (`learned_mappings.json.corrupt`, a second one `.corrupt.1`), reported on
   stderr and left untouched - that run writes no learnings instead of replacing
   them with an empty store. The same damaged file is backed up only once, and no
@@ -71,8 +74,11 @@ the repository structure or the workflow changes.
   verified healing rules and structure blocks under a schema and version,
   without repository hashes, URLs or paths. `--import-learning` and the GUI
   "Tools" menu merge such a file, validate every entry and reject shell syntax, URLs
-  and unknown commands. The import reports imported, already present and
-  rejected entries.
+  and unknown commands. A pre-configure command may only be an autotools
+  bootstrap tool (`autoreconf`, `autoconf`, `aclocal`, `automake`,
+  `libtoolize`), never `cmake -E`, `make` or `ninja`. A rule must be marked
+  verified by the sender; an import never promotes an unverified rule. The
+  import reports imported, already present and rejected entries.
 - Declarative healing: repair rules are data, not Rust code. The built-in
   hypotheses live in `assets/healing_rules.json`; a run that fails on an unknown
   compiler/linker/configure/CMake error tries them one by one in the throwaway
