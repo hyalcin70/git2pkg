@@ -1663,6 +1663,9 @@ fn prepare_source_workspace(
     if require_signature {
         verify_signature(&cache, git_ref.map(str::trim), &target_commit, tx)?;
     }
+    // The isolated tree has no `.git`; resolve the version from the verified
+    // cache before the source is materialized.
+    write_source_version(&cache, &target_commit, src, tx);
 
     if src.exists() {
         make_tree_writable(src);
@@ -1815,6 +1818,37 @@ fn verify_signature(
         )));
     }
     Err("the source is not signed by a key Git can verify - refusing to build it".to_string())
+}
+
+/// Resolves the project version from the verified cache and stores it next to
+/// the workspace source, so an isolated tree without `.git` keeps the version a
+/// normal checkout would report.
+fn write_source_version(cache: &Path, commit: &str, src: &Path, tx: &Sender<BuildEvent>) {
+    let Some(workspace) = src.parent() else {
+        return;
+    };
+    let base = git_version_at(cache, commit)
+        .map(|raw| version_slug(&raw))
+        .unwrap_or_else(|| "0.1.0".to_string());
+    let version = snapshot_version_at(cache, commit, base);
+    if fs::write(workspace.join(".git2pkg-version"), &version).is_ok() {
+        let _ = tx.send(BuildEvent::Log(format!("[git] source version {version}")));
+    }
+}
+
+/// Reads the version that `write_source_version` stored next to the source.
+fn source_version_sidecar(src: &Path) -> Option<String> {
+    if src.as_os_str().is_empty() {
+        return None;
+    }
+    let workspace = src.parent()?;
+    let text = fs::read_to_string(workspace.join(".git2pkg-version")).ok()?;
+    let text = text.trim().to_string();
+    if text.is_empty() || !text.chars().any(|ch| ch.is_ascii_digit()) {
+        None
+    } else {
+        Some(text)
+    }
 }
 
 /// Materializes exactly the verified commit with `git archive`, so the source
@@ -7922,10 +7956,12 @@ fn version_slug(raw: &str) -> String {
     let mut cleaned = String::with_capacity(text.len());
     let mut last_dot = false;
     for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+        if ch.is_ascii_alphanumeric() {
             cleaned.push(ch);
             last_dot = false;
         } else if !cleaned.is_empty() && !last_dot {
+            // `_` is a separator too: Debian and RPM differ on it, and a dot is
+            // valid in every supported package format.
             cleaned.push('.');
             last_dot = true;
         }
@@ -8026,10 +8062,17 @@ fn cmake_version(text: &str) -> Option<String> {
 }
 
 fn git_version(src: &Path) -> Option<String> {
+    git_version_at(src, "HEAD")
+}
+
+/// Same as `git_version`, but for an explicit revision of another repository.
+/// The isolated source tree has no `.git`, so the version is read from the
+/// verified cache before the tree is extracted.
+fn git_version_at(repo: &Path, rev: &str) -> Option<String> {
     let git = |args: &[&str]| -> Option<String> {
         let output = Command::new("git")
             .arg("-C")
-            .arg(src)
+            .arg(repo)
             .args(args)
             .output()
             .ok()?;
@@ -8043,16 +8086,16 @@ fn git_version(src: &Path) -> Option<String> {
             Some(text)
         }
     };
-    // A tag directly at HEAD is the most precise statement.
-    if let Some(tag) = git(&["describe", "--tags", "--exact-match", "HEAD"]) {
+    // A tag directly at the revision is the most precise statement.
+    if let Some(tag) = git(&["describe", "--tags", "--exact-match", rev]) {
         return Some(tag);
     }
     // Otherwise the nearest reachable tag (only with complete history).
-    if let Some(tag) = git(&["describe", "--tags", "--abbrev=0"]) {
+    if let Some(tag) = git(&["describe", "--tags", "--abbrev=0", rev]) {
         return Some(tag);
     }
-    // Shallow clone: HEAD lies in no tagged history, but the tags themselves
-    // are present. Then the newest version tag counts.
+    // Shallow clone: the revision lies in no tagged history, but the tags
+    // themselves are present. Then the newest version tag counts.
     git(&["tag", "--sort=-v:refname"]).and_then(|tags| pick_version_tag(&tags))
 }
 
@@ -8110,10 +8153,15 @@ fn snapshot_version(src: &Path, base: String) -> String {
     if src.as_os_str().is_empty() {
         return base;
     }
+    snapshot_version_at(src, "HEAD", base)
+}
+
+/// Snapshot suffix for an explicit revision; see `snapshot_version`.
+fn snapshot_version_at(repo: &Path, rev: &str, base: String) -> String {
     let git = |args: &[&str]| -> Option<String> {
         let output = Command::new("git")
             .arg("-C")
-            .arg(src)
+            .arg(repo)
             .args(args)
             .output()
             .ok()?;
@@ -8123,17 +8171,17 @@ fn snapshot_version(src: &Path, base: String) -> String {
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
         (!text.is_empty()).then_some(text)
     };
-    // HEAD exactly on a tag: the manifest version is the release version.
-    if git(&["describe", "--tags", "--exact-match", "HEAD"]).is_some() {
+    // The revision is exactly on a tag: the manifest version is the release.
+    if git(&["describe", "--tags", "--exact-match", rev]).is_some() {
         return base;
     }
-    if let Some(described) = git(&["describe", "--tags", "--long", "--abbrev=7", "HEAD"]) {
+    if let Some(described) = git(&["describe", "--tags", "--long", "--abbrev=7", rev]) {
         if let Some(suffix) = snapshot_suffix(&described) {
             return format!("{base}{suffix}");
         }
     }
     // Shallow clone without a reachable tag: at least name the commit.
-    if let Some(hash) = git(&["rev-parse", "--short=7", "HEAD"]) {
+    if let Some(hash) = git(&["rev-parse", "--short=7", rev]) {
         return format!("{base}.g{hash}");
     }
     base
@@ -8495,6 +8543,8 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
         .or_else(|| python_name.map(|raw| package_slug(&raw)))
         .or_else(|| repo_name_from_url(source_url).map(|raw| package_slug(&raw)))
         .unwrap_or_else(|| "app".to_string());
+    let from_sidecar = source_version_sidecar(src);
+    let mut version_is_final = false;
     let mut project_versioned = false;
     let version = if src.as_os_str().is_empty() {
         None
@@ -8536,6 +8586,11 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
             .or(from_python)
             .or(from_autotools)
             .or_else(|| git_version(src))
+            .or_else(|| {
+                let sidecar = from_sidecar.clone()?;
+                version_is_final = true;
+                Some(sidecar)
+            })
     }
     .map(|raw| version_slug(&raw))
     .unwrap_or_else(|| "0.1.0".to_string());
@@ -8543,6 +8598,9 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
         version
     } else if clean_version {
         clean_release_version(&version)
+    } else if version_is_final {
+        // The sidecar already carries the snapshot suffix.
+        version
     } else {
         snapshot_version(src, version)
     };
@@ -12605,6 +12663,60 @@ chmod +x "$G2P_BIN/pnpm""#,
     }
 
     #[test]
+    fn an_isolated_tree_keeps_the_version_of_its_commit() {
+        let (dir, commit) = git_test_repo("version-sidecar");
+        let tag = "sample-tool-1.2.3";
+        let tagged = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["tag", "-a", tag, "-m", "release", &commit])
+            .status()
+            .expect("git tag");
+        assert!(tagged.success());
+
+        let workspace = std::env::temp_dir().join(format!(
+            "git2pkg-int-version-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let src = workspace.join("src");
+        let _ = fs::remove_dir_all(&workspace);
+        fs::create_dir_all(&src).expect("src");
+        let (tx, _rx) = std::sync::mpsc::channel();
+
+        write_source_version(&dir, &commit, &src, &tx);
+        assert_eq!(source_version_sidecar(&src).as_deref(), Some("1.2.3"));
+        assert_eq!(
+            project_identity("https://example.invalid/sample-tool.git", &src, false).version,
+            "1.2.3"
+        );
+
+        // A later commit without a tag keeps its snapshot suffix in the sidecar.
+        fs::write(dir.join("README.md"), "changed\n").expect("write");
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["commit", "-qam", "next"])
+            .status()
+            .expect("git commit");
+        assert!(status.success());
+        let next = git_rev_parse(&dir, "HEAD").expect("next");
+        write_source_version(&dir, &next, &src, &tx);
+        let version = source_version_sidecar(&src).expect("sidecar");
+        assert!(version.starts_with("1.2.3.r1.g"), "{version}");
+        assert_eq!(
+            project_identity("https://example.invalid/sample-tool.git", &src, true).version,
+            "1.2.3"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
     fn clean_release_version_drops_snapshot_and_development_markers() {
         assert_eq!(clean_release_version("2.2.4"), "2.2.4");
         assert_eq!(clean_release_version("2.1.5devel"), "2.1.5");
@@ -12724,6 +12836,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             // is often called `sample-tool-1.8.2` or `release_2024.1`.
             ("sample-tool-1.8.2", "1.8.2"),
             ("release_2024.1", "2024.1"),
+            ("sample-tool_1_2_3", "1.2.3"),
+            ("1.0_rc1", "1.0.rc1"),
             ("libfoo-2.3", "2.3"),
             // A single-letter revision tag carries the dotted version.
             ("r2.45.1", "2.45.1"),

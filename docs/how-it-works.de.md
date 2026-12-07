@@ -26,7 +26,9 @@ offizielle Aussage des Projekts entscheidet.
    den Tag oder Commit mit einem Schlüssel im GPG-Schlüsselbund verifizieren.
    Mit `--isolated-source` wird der verifizierte Commit per `git archive`
    entpackt; der Baum enthält dann kein `.git`, keine Hooks und keine lokale
-   Git-Konfiguration. Projekte, die im Build `git describe` aufrufen, brauchen
+   Git-Konfiguration. Die Paketversion wird vor dem Entpacken aus dem
+   verifizierten Cache ermittelt; ein isolierter Build behält damit die vom Tag
+   abgeleitete Version. Projekte, die im Build `git describe` aufrufen, brauchen
    den normalen Modus. Der Bau selbst arbeitet auf einer unabhängigen Kopie
    unter `builds/build-<id>/src`.
 2. **Profil aufnehmen.** Ein Scanner erfasst die Hauptspur (Build-System) und

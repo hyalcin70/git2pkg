@@ -24,9 +24,11 @@ kendi resmî açıklaması belirleyicidir.
    İstenen ref, onun için alınan commit ile karşılaştırılır. `--require-signature`
    ile Git, etiketi veya commit'i GPG anahtarlığınızdaki bir anahtarla
    doğrulamalıdır. `--isolated-source` ile doğrulanmış commit `git archive` ile
-   açılır; ağaçta `.git`, kanca veya yerel Git yapılandırması bulunmaz. Derleme
-   sırasında `git describe` çağıran projeler normal modu gerektirir. Derleme,
-   `builds/build-<id>/src` altındaki bağımsız bir kopya üzerinde çalışır.
+   açılır; ağaçta `.git`, kanca veya yerel Git yapılandırması bulunmaz. Paket
+   sürümü, açmadan önce doğrulanmış önbellekten çözülür; böylece izole bir
+   derleme etiketten türetilen sürümü korur. Derleme sırasında `git describe`
+   çağıran projeler normal modu gerektirir. Derleme, `builds/build-<id>/src`
+   altındaki bağımsız bir kopya üzerinde çalışır.
 2. **Profil çıkar.** Bir tarayıcı ana izi (derleme sistemi) ve yanındaki yan
    izleri kaydeder: `src-ui/` ya da `frontend/` altındaki web arayüzü, bir belge
    üreticisi, systemd birimleri veya kabuk tamamlamaları. Sonuç günlüğe yazılır:

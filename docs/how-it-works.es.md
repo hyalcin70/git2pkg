@@ -28,9 +28,11 @@ proyecto.
    Git debe verificar la etiqueta o la confirmación con una clave de su llavero
    GPG. Con `--isolated-source`, la confirmación verificada se extrae con
    `git archive`, de modo que el árbol no contiene `.git`, ganchos ni
-   configuración local de Git. Los proyectos que llaman a `git describe` durante
-   la compilación necesitan el modo normal. La compilación trabaja sobre una
-   copia independiente en `builds/build-<id>/src`.
+   configuración local de Git. La versión del paquete se resuelve desde la caché
+   verificada antes de la extracción, de modo que una compilación aislada
+   conserva la versión derivada de la etiqueta. Los proyectos que llaman a
+   `git describe` durante la compilación necesitan el modo normal. La
+   compilación trabaja sobre una copia independiente en `builds/build-<id>/src`.
 2. **Tomar un perfil.** Un escáner registra la pista principal (sistema de
    compilación) y las pistas secundarias: un frontend web en `src-ui/` o
    `frontend/`, un generador de documentación, unidades systemd o

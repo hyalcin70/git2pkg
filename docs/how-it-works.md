@@ -26,8 +26,9 @@ statement decides.
    in your GPG keyring. With `--isolated-source` the verified commit is
    extracted with `git archive`, so the tree carries no `.git`, hooks or local
    Git configuration; projects that call `git describe` during their build need
-   the normal mode. The build itself works on an independent copy under
-   `builds/build-<id>/src`.
+   the normal mode. The package version is resolved from the verified cache
+   before extraction, so an isolated build keeps the tag-derived version. The
+   build itself works on an independent copy under `builds/build-<id>/src`.
 2. **Take a profile.** A scanner records the primary track (build system) and
    the side tracks next to it, such as a web frontend in `src-ui/` or
    `frontend/`, a documentation generator, systemd units or shell completions.

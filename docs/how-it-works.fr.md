@@ -27,8 +27,10 @@ pas à lui seul un support Linux : la déclaration officielle du projet fait foi
    vérifier l'étiquette ou le commit avec une clé de votre trousseau GPG. Avec
    `--isolated-source`, le commit vérifié est extrait avec `git archive` ;
    l'arbre ne contient alors ni `.git`, ni crochets, ni configuration Git
-   locale. Les projets qui appellent `git describe` pendant la compilation ont
-   besoin du mode normal. La compilation travaille sur une copie indépendante
+   locale. La version du paquet est résolue depuis le cache vérifié avant
+   l'extraction, afin qu'une compilation isolée conserve la version issue de
+   l'étiquette. Les projets qui appellent `git describe` pendant la compilation
+   ont besoin du mode normal. La compilation travaille sur une copie indépendante
    sous `builds/build-<id>/src`.
 2. **Établir un profil.** Un scanner relève la piste principale (système de
    compilation) et les pistes secondaires : un frontend web dans `src-ui/` ou

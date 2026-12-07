@@ -214,7 +214,7 @@ while IFS= read -r -d '' binary; do
     add_dep "$entry"
   done
   IFS=$old_ifs
-done < <(find /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/libexec /work/deb/usr/games -type f -perm -u+x -print0 2>/dev/null || true)
+done < <(find /work/deb/usr/bin /work/deb/usr/sbin /work/deb/usr/lib /work/deb/usr/lib64 /work/deb/usr/libexec /work/deb/usr/games -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' \) -print0 2>/dev/null || true)
 # Icons under hicolor/ need the icon theme package.
 if [ -d /work/deb/usr/share/icons/hicolor ]; then
   case ",$depends," in
@@ -382,6 +382,10 @@ mod tests {
         let script = script(&ctx).join("\n");
         assert!(script.contains("Source: repo"));
         assert!(script.contains("dpkg-shlibdeps -O"));
+        // A CMake-installed library often has mode 644, so the executable bit
+        // alone would hide its own dependencies from dpkg-shlibdeps.
+        assert!(script.contains("-name '*.so'"), "{script}");
+        assert!(script.contains("-name '*.so.*'"), "{script}");
         assert!(script.contains("if [ -n \"$depends\" ]"));
         assert!(script.contains("Depends: $depends"));
         assert!(script.contains("hicolor-icon-theme"), "{script}");

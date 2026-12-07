@@ -599,7 +599,9 @@ the repository structure or the workflow changes.
   back to the generated spec when the native run fails.
 - Project versions are read from Cargo, CMake, `pyproject.toml`,
   `AC_INIT`/`PACKAGE_VERSION`, then Git tags. Prefixed tags (`jq-1.8.2`) are
-  recognized, and placeholders such as `%{myver}` do not hide the version. The
+  recognized, and placeholders such as `%{myver}` do not hide the version.
+  Characters a format rejects are normalized to dots (`_` included), so
+  `tool_1_2_3` becomes `1.2.3` and Debian, RPM and Arch agree on it. The
   clone is shallow, so tags are fetched separately
   (`git fetch --tags --depth=1`); a tag directly at `HEAD` wins, otherwise the
   newest version tag is used (stable releases before alpha/beta/rc). If `HEAD`
@@ -684,8 +686,10 @@ the repository structure or the workflow changes.
   materializes the verified commit with `git archive`, so the workspace has no
   `.git`, hooks or local Git configuration. A submodule repository is
   materialized as a verified working tree and then has its Git metadata
-  removed. Projects that call `git describe` during the build need the normal
-  mode, so both switches stay opt-in. Submodules
+  removed. Before the tree is extracted, the package version is resolved from
+  the verified cache and stored next to the workspace source, so an isolated
+  build keeps the tag-derived version. Projects that call `git describe`
+  during their build need the normal mode, so both switches stay opt-in. Submodules
   are initialized shallow and in parallel
   (`git submodule update --init --recursive --depth=1 --jobs=4`) because only
   the working tree is needed - the Rust compiler clone drops from roughly 15 GB
