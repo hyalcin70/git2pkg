@@ -1,3 +1,20 @@
+git2pkg (0.2.0~beta.21) unstable; urgency=medium
+
+  * Warn when the target release is outside the tested matrix (Debian 13,
+    Ubuntu 24.04/26.04/26.10, Fedora 44/45, openSUSE Tumbleweed/Leap 16.x)
+    instead of failing on its older toolchain without an explanation.
+  * Read runtime dependencies from pyproject.toml for every build system, not
+    only Python projects; correct the family names of PyGObject, PyYAML,
+    dbus-python and Pillow, and resolve openSUSE's versioned python313-*
+    packages.
+  * Name the file and its owner when a package install hits a file conflict;
+    upgrade an older Arch container once instead of failing on the rolling
+    repository.
+  * Document the bundled-library security check and the rule that a project's
+    own install rules win over distribution-specific build flags.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 07 Dec 2026 10:00:00 +0100
+
 git2pkg (0.2.0~beta.20) unstable; urgency=medium
 
   * Stop a running build for real: a repository clone or fetch runs in its own
