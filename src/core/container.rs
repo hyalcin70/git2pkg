@@ -3058,7 +3058,7 @@ fn try_candidate(
     // development package). A probe is evidence, not proof: when the build
     // reported the same dependency as missing again, the install is forced.
     if !force_install {
-        if let Some(evidence) = verify_dependency(container, dep, tx) {
+        if let Some(evidence) = verify_dependency(container, dep, &manager, tx) {
             let _ = tx.send(BuildEvent::Log(format!(
                 "[learn] {} is already present ({}) - not installing '{}'",
                 dep.label(),
@@ -3078,7 +3078,7 @@ fn try_candidate(
         mappings.learn_negative(family, &package);
         return None;
     };
-    if let Some(evidence) = verify_dependency(container, dep, tx) {
+    if let Some(evidence) = verify_dependency(container, dep, &manager, tx) {
         return Some((installed, evidence));
     }
     // A stopped container is no evidence against the package.
@@ -3108,6 +3108,7 @@ fn try_candidate(
 fn verify_dependency(
     container: &BuildContainer,
     dep: &MissingDep,
+    package_manager: &str,
     tx: &Sender<BuildEvent>,
 ) -> Option<String> {
     match dep {
@@ -3164,8 +3165,22 @@ fn verify_dependency(
                 shell_quote(tool),
                 shell_quote(tool)
             );
-            first_line(container.exec(&command, tx).ok()?)
+            if let Some(found) = first_line(container.exec(&command, tx).ok()?)
                 .map(|version| format!("pkg-config {tool} {version}"))
+            {
+                return Some(found);
+            }
+            // A configure check names a library by its feature name ("curses",
+            // "libevent"): there is no binary and often no pkg-config module.
+            // The curated table maps the name; an installed package is the
+            // evidence the check needs.
+            if let Some(mapped) = crate::core::resolver::distro_package_name(tool, package_manager)
+            {
+                if package_is_installed(container, package_manager, mapped, tx) {
+                    return Some(format!("package '{}' installed", mapped));
+                }
+            }
+            None
         }
         MissingDep::FinderBroken(_) => None,
         MissingDep::Library(lib) => {
@@ -4493,7 +4508,7 @@ fn resolve_dependency(
     // Nothing could be installed, but the artifact may exist already - shipped
     // by a package whose name does not match the module. Then it is not an
     // unresolved dependency. Only the real probe counts here, never a finder.
-    if let Some(evidence) = verify_dependency(container, dep, tx) {
+    if let Some(evidence) = verify_dependency(container, dep, manager, tx) {
         return Some(ResolvedDep::Present { evidence });
     }
     None
