@@ -19,8 +19,17 @@ pas à lui seul un support Linux : la déclaration officielle du projet fait foi
 ## La compilation, étape par étape
 
 1. **Récupérer la source.** Le dépôt est cloné dans un cache durable
-   (`~/.cache/git2pkg/repos/repo-<hash>`) et mis à jour sur place. La compilation
-   travaille sur une copie indépendante sous `builds/build-<id>/src`.
+   (`~/.cache/git2pkg/repos/repo-<hash>`) et mis à jour sur place. La mise à
+   jour échoue en mode strict : un fetch, reset ou clean en échec arrête la
+   compilation ; `git fsck` et un `git status` propre sont exigés, et l'arbre de
+   travail doit correspondre au commit vérifié. Une référence demandée est
+   comparée au commit récupéré pour elle. Avec `--require-signature`, Git doit
+   vérifier l'étiquette ou le commit avec une clé de votre trousseau GPG. Avec
+   `--isolated-source`, le commit vérifié est extrait avec `git archive` ;
+   l'arbre ne contient alors ni `.git`, ni crochets, ni configuration Git
+   locale. Les projets qui appellent `git describe` pendant la compilation ont
+   besoin du mode normal. La compilation travaille sur une copie indépendante
+   sous `builds/build-<id>/src`.
 2. **Établir un profil.** Un scanner relève la piste principale (système de
    compilation) et les pistes secondaires : un frontend web dans `src-ui/` ou
    `frontend/`, un générateur de documentation, des unités systemd ou des
@@ -265,7 +274,8 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<famille>:<étiquette>] [--ref=<tag|branch|
         commit>] [--release] [--define=KEY=VALUE] [--feature=NAME]
-        [--without-frontend] [--preflight]
+        [--without-frontend] [--require-signature] [--isolated-source]
+        [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <fichier.json>

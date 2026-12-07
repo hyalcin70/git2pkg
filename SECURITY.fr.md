@@ -77,6 +77,29 @@ Hors périmètre :
 - les problèmes nécessitant un hôte déjà compromis ou un accès root,
 - le durcissement manquant qui ne franchit pas de frontière de confiance.
 
+## Intégrité de la source
+
+Le cache du dépôt est actualisé en mode strict : un `fetch`, reset ou clean en
+échec arrête la compilation, `git fsck` et un `git status` propre doivent
+passer, et l'arbre de compilation doit correspondre au commit vérifié. Une
+référence demandée est comparée au commit récupéré pour elle, et un identifiant
+de commit complet doit correspondre caractère par caractère.
+
+Durcissement facultatif :
+
+- `--require-signature` (interface : « Exiger une étiquette ou un commit
+  signé ») refuse la compilation si `git verify-tag`/`git verify-commit`
+  n'accepte pas la source avec une clé de votre trousseau GPG.
+- `--isolated-source` (interface : « Compiler depuis une arborescence isolée »)
+  extrait le commit vérifié avec `git archive` ; l'arbre de compilation ne
+  contient alors ni `.git`, ni crochets, ni configuration Git locale. Les
+  projets qui appellent `git describe` pendant la compilation ont besoin du mode
+  normal.
+
+Ces contrôles prouvent ce que git2pkg a récupéré pour l'URL donnée. Ils ne
+rendent pas fiable un amont compromis et ne remplacent pas la signature du
+paquet produit.
+
 ## Important : les scripts de compilation ne sont pas fiables
 
 `git2pkg` exécute les scripts de compilation du projet dans un conteneur. Le

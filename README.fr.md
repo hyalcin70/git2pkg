@@ -99,6 +99,12 @@ simple interface graphique.
   exigence déclarée n'est pas satisfaite.
 - **Options de compilation explicites :** `--define=KEY=VALUE` pour CMake/Meson,
   `--feature=NAME` pour Cargo et `--without-frontend` pour les projets Python.
+- **Intégrité de la source (facultatif) :** le clone est actualisé en mode
+  strict, vérifié avec `git fsck` et un arbre de travail propre, et l'arbre de
+  compilation doit correspondre au commit vérifié. `--require-signature`
+  refuse les étiquettes et commits non signés ; `--isolated-source` compile
+  depuis un `git archive` sans `.git`, crochets ni configuration Git locale.
+  Les deux existent aussi sous forme de cases à cocher dans l'interface.
 - **Thème automatique** : reprend au démarrage le réglage clair/sombre du
   bureau (via `dark-light`) ; en cas d'échec de détection, le thème clair est
   utilisé. Un bouton **Auto / Clair / Sombre** en haut à droite permet de
@@ -167,7 +173,9 @@ simple interface graphique.
   sans hash Git ».
 - Options de compilation explicites dans la CLI : `--define=KEY=VALUE`
   (répétable) pour CMake/Meson, `--feature=NAME` (répétable) pour Cargo et
-  `--without-frontend` pour les projets Python. `--preflight` vérifie les
+  `--without-frontend` pour les projets Python. `--require-signature` exige une
+  signature Git valide ; `--isolated-source` compile depuis un `git archive`
+  sans `.git`. `--preflight` vérifie les
   versions minimales déclarées et se termine avec 0 (satisfaites), 3 (exigence
   non satisfaite) ou 2 (échec du contrôle préalable).
 - Projets multi-pistes : le scanner journalise le système de compilation principal et les pistes

@@ -146,6 +146,10 @@ pub struct Git2PkgApp {
     show_reset_confirm: bool,
     /// Package version without the Git snapshot suffix.
     clean_version: bool,
+    /// Refuse the build unless Git verifies a signature (opt-in).
+    require_signature: bool,
+    /// Build from a git archive without `.git` (opt-in).
+    isolated_source: bool,
     /// Experimental build options (prototype only). They are filled from the
     /// option popup and reused by a retry; the form itself stays free of
     /// permanent option fields.
@@ -596,6 +600,8 @@ impl Git2PkgApp {
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
             clean_version: settings.clean_version.unwrap_or(true),
+            require_signature: settings.require_signature.unwrap_or(false),
+            isolated_source: settings.isolated_source.unwrap_or(false),
             build_defines: String::new(),
             build_features: String::new(),
             no_default_features: false,
@@ -746,6 +752,8 @@ impl Git2PkgApp {
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
             clean_version: Some(self.clean_version),
+            require_signature: Some(self.require_signature),
+            isolated_source: Some(self.isolated_source),
         }
         .save();
     }
@@ -1202,6 +1210,8 @@ impl Git2PkgApp {
             } else {
                 None
             },
+            require_signature: self.require_signature,
+            isolated_source: self.isolated_source,
             workspace: self.last_workspace.clone(),
             cancel_flag: self.cancel_flag.clone(),
             container_id: self.container_id.clone(),
@@ -3236,6 +3246,30 @@ impl eframe::App for Git2PkgApp {
                                     .checkbox(&mut self.clean_version, texts.clean_version_label())
                                     .on_hover_text(texts.clean_version_hint());
                                 if checked.changed() {
+                                    self.persist_settings();
+                                }
+                            });
+
+                            // Row 5: source integrity (opt-in).
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .checkbox(
+                                        &mut self.require_signature,
+                                        texts.require_signature_label(),
+                                    )
+                                    .on_hover_text(texts.require_signature_hint())
+                                    .changed()
+                                {
+                                    self.persist_settings();
+                                }
+                                if ui
+                                    .checkbox(
+                                        &mut self.isolated_source,
+                                        texts.isolated_source_label(),
+                                    )
+                                    .on_hover_text(texts.isolated_source_hint())
+                                    .changed()
+                                {
                                     self.persist_settings();
                                 }
                             });

@@ -89,6 +89,11 @@ simple GUI.
   target image. Exit code 3 means a declared requirement is not satisfied.
 - **Explicit build options:** `--define=KEY=VALUE` for CMake/Meson,
   `--feature=NAME` for Cargo and `--without-frontend` for Python projects.
+- **Source integrity (opt-in):** the clone is refreshed fail-closed, checked
+  with `git fsck` and a clean working tree, and the build tree must match the
+  verified commit. `--require-signature` refuses unsigned tags/commits;
+  `--isolated-source` builds from a `git archive` without `.git`, hooks or
+  local Git configuration. Both are also checkboxes in the GUI.
 - **Automatic theme**: follows the desktop light/dark setting at startup (via
   the `dark-light` crate); falls back to light when it cannot be detected. An
   **Auto / Light / Dark** button in the top-right corner overrides it.
@@ -148,7 +153,9 @@ simple GUI.
   same switch as the checkbox "Package version without Git hash".
 - Explicit build options in the CLI: `--define=KEY=VALUE` (repeatable) for
   CMake/Meson, `--feature=NAME` (repeatable) for Cargo and
-  `--without-frontend` for Python projects. `--preflight` checks the declared
+  `--without-frontend` for Python projects. `--require-signature` requires a
+  valid Git signature, `--isolated-source` builds from a `git archive` without
+  `.git`. `--preflight` checks the declared
   minimum versions and exits with 0 (satisfied), 3 (requirement not satisfied)
   or 2 (preflight failed).
 - Multi-track projects: the scanner logs the primary build system and the side tracks it found

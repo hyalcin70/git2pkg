@@ -75,6 +75,27 @@ Kapsam dışı:
 - zaten ele geçirilmiş bir ana makine veya root erişimi gerektiren sorunlar,
 - güven sınırını aşmayan eksik sertleştirme.
 
+## Kaynak bütünlüğü
+
+Depo önbelleği hataya kapalı biçimde yenilenir: başarısız bir `fetch`, reset
+veya clean derlemeyi durdurur, `git fsck` ve temiz bir `git status` geçmek
+zorundadır ve derleme çalışma alanı doğrulanmış commit ile eşleşmelidir. İstenen
+ref, onun için alınan commit ile karşılaştırılır; tam bir commit kimliği karakter
+karakter eşleşmelidir.
+
+İsteğe bağlı sertleştirme:
+
+- `--require-signature` (GUI: "İmzalı etiket veya commit iste"), Git
+  `verify-tag`/`verify-commit` ile kaynağı GPG anahtarlığınızdaki bir anahtarla
+  kabul etmezse derlemeyi reddeder.
+- `--isolated-source` (GUI: "İzole kaynak ağacından derle"), doğrulanmış
+  commit'i `git archive` ile açar; derleme ağacında `.git`, kanca veya yerel Git
+  yapılandırması bulunmaz. Derleme sırasında `git describe` çağıran projeler
+  normal modu gerektirir.
+
+Bu denetimler git2pkg'in verilen URL için neyi aldığını kanıtlar. Ele geçirilmiş
+bir üst kaynağı güvenilir yapmaz ve üretilen paketi imzalamanın yerini tutmaz.
+
 ## Önemli: derleme betikleri güvenilmezdir
 
 `git2pkg`, projenin kendi derleme betiklerini bir konteyner içinde çalıştırır.

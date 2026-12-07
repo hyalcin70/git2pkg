@@ -77,6 +77,28 @@ Nicht zum Geltungsbereich gehören:
 - Probleme, die einen bereits kompromittierten Host oder Root-Rechte voraussetzen,
 - fehlende Härtung, die keine Vertrauensgrenze überschreitet.
 
+## Quellintegrität
+
+Der Repository-Cache wird ausfallsicher aktualisiert: Ein fehlgeschlagener
+`fetch`, Reset oder Clean bricht den Bau ab, `git fsck` und ein sauberer
+`git status` müssen bestehen, und der Build-Workspace muss zum verifizierten
+Commit passen. Ein angeforderter Ref wird gegen den dafür geholten Commit
+geprüft; eine vollständige Commit-ID muss zeichengenau stimmen.
+
+Optionale Härtung:
+
+- `--require-signature` (GUI: „Signierten Tag oder Commit verlangen“) bricht ab,
+  wenn `git verify-tag`/`git verify-commit` die Quelle nicht mit einem Schlüssel
+  im GPG-Schlüsselbund akzeptiert.
+- `--isolated-source` (GUI: „Aus isoliertem Quellbaum bauen“) entpackt den
+  verifizierten Commit per `git archive`; der Build-Baum enthält dann kein
+  `.git`, keine Hooks und keine lokale Git-Konfiguration. Projekte, die im Build
+  `git describe` aufrufen, brauchen den normalen Modus.
+
+Diese Prüfungen belegen, was git2pkg für die angegebene URL geholt hat. Sie
+machen einen kompromittierten Upstream nicht vertrauenswürdig und ersetzen
+nicht das Signieren des erzeugten Pakets.
+
 ## Wichtig: Build-Skripte sind nicht vertrauenswürdig
 
 `git2pkg` führt die Build-Skripte des Projekts in einem Container aus. Der

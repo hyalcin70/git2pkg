@@ -108,6 +108,10 @@ fn print_usage() {
     say("                                  (repeatable)");
     say("  --feature=NAME                  Experimental Cargo feature (repeatable)");
     say("  --without-frontend              Skip src-ui/frontend in Python builds");
+    say("  --require-signature             Refuse the build unless Git verifies a");
+    say("                                  signature with a trusted key");
+    say("  --isolated-source               Build from a git archive of the verified");
+    say("                                  commit (no .git, hooks or local config)");
     say("  --preflight                     Check declared versions and exit");
     say("  --release                       Package version without the Git snapshot");
     say("                                  suffix and a trailing devel marker");

@@ -328,6 +328,8 @@ pub fn run_cli(url: &str) {
     }
     // `--release` drops the Git snapshot suffix from the package version.
     let clean_version = std::env::args().any(|arg| arg == "--release");
+    let require_signature = std::env::args().any(|arg| arg == "--require-signature");
+    let isolated_source = std::env::args().any(|arg| arg == "--isolated-source");
     let mut config = BuildConfig {
         url: url.to_string(),
         git_ref,
@@ -362,6 +364,8 @@ pub fn run_cli(url: &str) {
         extra_env,
         preinstall: Vec::new(),
         preinstall_target: None,
+        require_signature,
+        isolated_source,
         workspace: None,
         cancel_flag,
         container_id: std::sync::Arc::new(std::sync::Mutex::new(None)),

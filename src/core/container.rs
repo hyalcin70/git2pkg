@@ -1567,10 +1567,13 @@ fn quick_repo_cache(
 
 /// Updates the durable repo cache and provides a fresh
 /// workspace under `builds/<id>/src`. The cache itself stays clean.
+#[allow(clippy::too_many_arguments)]
 fn prepare_source_workspace(
     url: &str,
     src: &Path,
     git_ref: Option<&str>,
+    require_signature: bool,
+    isolated_source: bool,
     tx: &Sender<BuildEvent>,
     texts: &Texts,
     cancel: Option<&Arc<AtomicBool>>,
@@ -1599,104 +1602,293 @@ fn prepare_source_workspace(
     if cancelled(cancel) {
         return Err(CANCEL_TOKEN.to_string());
     }
+
+    // Resolve a requested ref in the verified cache, before the workspace is
+    // materialized. The objects are then present for both the copy and the
+    // archive path, and the signature is checked against the same commit.
+    let target_commit = match git_ref {
+        Some(reference) => {
+            let reference = reference.trim();
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[git] checking out ref '{}'",
+                reference
+            )));
+            let fetch = run_streamed(
+                "git",
+                &[
+                    "-C".to_string(),
+                    cache.to_string_lossy().into_owned(),
+                    "fetch".to_string(),
+                    "--tags".to_string(),
+                    "--depth=1".to_string(),
+                    "origin".to_string(),
+                    reference.to_string(),
+                ],
+                tx,
+            )?;
+            if !fetch.success {
+                let text = fetch.text.to_ascii_lowercase();
+                let missing = [
+                    "couldn't find remote ref",
+                    "could not find remote ref",
+                    "not our ref",
+                    "unadvertised object",
+                ]
+                .iter()
+                .any(|marker| text.contains(marker));
+                mark_failed_build(src.parent().unwrap_or(src));
+                return Err(if missing {
+                    format!("git ref '{}' not found", reference)
+                } else {
+                    format!(
+                        "git ref '{}' could not be fetched (see the log above)",
+                        reference
+                    )
+                });
+            }
+            let commit = git_rev_parse(&cache, "FETCH_HEAD^{commit}")?;
+            // A full commit id must match character for character.
+            if looks_like_full_commit(reference) && !commit.eq_ignore_ascii_case(reference) {
+                mark_failed_build(src.parent().unwrap_or(src));
+                return Err(format!(
+                    "git ref '{}' resolved to {} - refusing to build it",
+                    reference, commit
+                ));
+            }
+            commit
+        }
+        None => cache_commit.clone(),
+    };
+
+    if require_signature {
+        verify_signature(&cache, git_ref.map(str::trim), &target_commit, tx)?;
+    }
+
     if src.exists() {
         make_tree_writable(src);
         fs::remove_dir_all(src).map_err(|error| format!("workspace: {error}"))?;
     }
-    copy_tree(&cache, src)?;
-    if cancelled(cancel) {
-        return Err(CANCEL_TOKEN.to_string());
-    }
-    // The build reads the workspace, not the cache: a copy that does not match
-    // the verified commit must never be built.
-    if git_rev_parse(src, "HEAD")? != cache_commit {
-        mark_failed_build(src.parent().unwrap_or(src));
-        return Err(
-            "build workspace does not match the verified clone - refusing to build it".to_string(),
-        );
-    }
-    if let Some(reference) = git_ref {
-        let reference = reference.trim();
+    let has_submodules = cache.join(".gitmodules").is_file();
+    if isolated_source && !has_submodules {
+        extract_archive(&cache, &target_commit, src, tx)?;
         let _ = tx.send(BuildEvent::Log(format!(
-            "[git] checking out ref '{}'",
-            reference
+            "[git] isolated source tree (no .git) at {}",
+            target_commit
         )));
-        let fetch = run_streamed(
-            "git",
-            &[
-                "-C".to_string(),
-                src.to_string_lossy().into_owned(),
-                "fetch".to_string(),
-                "--tags".to_string(),
-                "--depth=1".to_string(),
-                "origin".to_string(),
-                reference.to_string(),
-            ],
-            tx,
-        )?;
-        if !fetch.success {
-            let text = fetch.text.to_ascii_lowercase();
-            let missing = [
-                "couldn't find remote ref",
-                "could not find remote ref",
-                "not our ref",
-                "unadvertised object",
-            ]
-            .iter()
-            .any(|marker| text.contains(marker));
-            mark_failed_build(src.parent().unwrap_or(src));
-            return Err(if missing {
-                format!("git ref '{}' not found", reference)
-            } else {
-                format!(
-                    "git ref '{}' could not be fetched (see the log above)",
-                    reference
-                )
-            });
-        }
-        let expected = git_rev_parse(src, "FETCH_HEAD^{commit}")?;
-        let checkout = run_streamed(
-            "git",
-            &[
-                "-C".to_string(),
-                src.to_string_lossy().into_owned(),
-                "checkout".to_string(),
-                "--detach".to_string(),
-                "FETCH_HEAD".to_string(),
-            ],
-            tx,
-        )?;
-        if !checkout.success {
-            return Err(format!("git ref '{}' could not be checked out", reference));
-        }
-        let actual = git_rev_parse(src, "HEAD")?;
-        // The checkout must land on exactly the commit that was fetched for
-        // this ref; a full commit id must match character for character.
-        if actual != expected
-            || (looks_like_full_commit(reference) && !actual.eq_ignore_ascii_case(reference))
-        {
-            mark_failed_build(src.parent().unwrap_or(src));
-            return Err(format!(
-                "git ref '{}' resolved to {} instead of {} - refusing to build it",
-                reference, actual, expected
+    } else {
+        if isolated_source {
+            let _ = tx.send(BuildEvent::Log(
+                "[warn] isolated source was requested but the repository has submodules - materializing the verified working tree and removing its Git metadata"
+                    .to_string(),
             ));
         }
-        let _ = tx.send(BuildEvent::Log(format!(
-            "[git] checked out commit {}",
-            actual
-        )));
-        if src.join(".gitmodules").is_file() {
-            let mut args = vec!["-C".to_string(), src.to_string_lossy().into_owned()];
-            args.extend(submodule_update_args());
-            let update = run_streamed("git", &args, tx)?;
-            if !update.success {
-                let _ = tx.send(BuildEvent::Log(
-                    "[git] submodule update for the requested ref failed - submodules may still be at the default branch"
-                        .to_string(),
+        copy_tree(&cache, src)?;
+        if cancelled(cancel) {
+            return Err(CANCEL_TOKEN.to_string());
+        }
+        // The build reads the workspace, not the cache: a copy that does not
+        // match the verified commit must never be built.
+        if git_rev_parse(src, "HEAD")? != cache_commit {
+            mark_failed_build(src.parent().unwrap_or(src));
+            return Err(
+                "build workspace does not match the verified clone - refusing to build it"
+                    .to_string(),
+            );
+        }
+        if git_ref.is_some() {
+            let checkout = run_streamed(
+                "git",
+                &[
+                    "-C".to_string(),
+                    src.to_string_lossy().into_owned(),
+                    "checkout".to_string(),
+                    "--detach".to_string(),
+                    target_commit.clone(),
+                ],
+                tx,
+            )?;
+            if !checkout.success {
+                mark_failed_build(src.parent().unwrap_or(src));
+                return Err(format!(
+                    "git ref '{}' could not be checked out",
+                    git_ref.unwrap_or_default().trim()
                 ));
+            }
+            let actual = git_rev_parse(src, "HEAD")?;
+            if actual != target_commit {
+                mark_failed_build(src.parent().unwrap_or(src));
+                return Err(format!(
+                    "build workspace resolved to {} instead of {} - refusing to build it",
+                    actual, target_commit
+                ));
+            }
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[git] checked out commit {}",
+                actual
+            )));
+            if has_submodules {
+                let mut args = vec!["-C".to_string(), src.to_string_lossy().into_owned()];
+                args.extend(submodule_update_args());
+                let update = run_streamed("git", &args, tx)?;
+                if !update.success {
+                    let _ = tx.send(BuildEvent::Log(
+                        "[git] submodule update for the requested ref failed - submodules may still be at the default branch"
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+        if isolated_source {
+            strip_git_metadata(src, tx)?;
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[git] isolated source tree (no .git) at {}",
+                target_commit
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the build unless Git verifies a signature on the requested tag or
+/// the resolved commit. Only called in the opt-in strict mode.
+fn verify_signature(
+    cache: &Path,
+    reference: Option<&str>,
+    commit: &str,
+    tx: &Sender<BuildEvent>,
+) -> Result<(), String> {
+    let mut attempts: Vec<(String, Vec<String>)> = Vec::new();
+    if let Some(reference) = reference {
+        let kind = Command::new("git")
+            .arg("-C")
+            .arg(cache)
+            .args(["cat-file", "-t", reference])
+            .output()
+            .ok()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+        if kind.as_deref() == Some("tag") {
+            attempts.push((
+                "tag".to_string(),
+                vec!["verify-tag".to_string(), reference.to_string()],
+            ));
+        }
+    }
+    attempts.push((
+        "commit".to_string(),
+        vec!["verify-commit".to_string(), commit.to_string()],
+    ));
+
+    let mut last = String::new();
+    for (kind, args) in attempts {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(cache)
+            .args(&args)
+            .output()
+            .map_err(|error| format!("git verify: {error}"))?;
+        if output.status.success() {
+            let detail: String = String::from_utf8_lossy(&output.stderr)
+                .trim()
+                .chars()
+                .take(400)
+                .collect();
+            let _ = tx.send(BuildEvent::Log(format!(
+                "[git] verified signed {kind} {}{}",
+                commit,
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({detail})")
+                }
+            )));
+            return Ok(());
+        }
+        last = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(400)
+            .collect();
+    }
+    if !last.is_empty() {
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[git] signature check failed: {last}"
+        )));
+    }
+    Err("the source is not signed by a key Git can verify - refusing to build it".to_string())
+}
+
+/// Materializes exactly the verified commit with `git archive`, so the source
+/// tree carries no `.git` directory, hooks or local configuration.
+fn extract_archive(
+    cache: &Path,
+    commit: &str,
+    src: &Path,
+    tx: &Sender<BuildEvent>,
+) -> Result<(), String> {
+    fs::create_dir_all(src).map_err(|error| format!("workspace: {error}"))?;
+    let _ = tx.send(BuildEvent::Log(format!(
+        "[git] extracting commit {} with git archive",
+        commit
+    )));
+    let mut archive = Command::new("git")
+        .arg("-C")
+        .arg(cache)
+        .args(["archive", "--format=tar", commit])
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("git archive: {error}"))?;
+    let stdout = archive
+        .stdout
+        .take()
+        .ok_or_else(|| "git archive produced no output".to_string())?;
+    let untar = Command::new("tar")
+        .arg("-x")
+        .arg("-C")
+        .arg(src)
+        .stdin(Stdio::from(stdout))
+        .status()
+        .map_err(|error| format!("tar: {error}"))?;
+    let archived = archive.wait().map_err(|error| error.to_string())?;
+    if !archived.success() || !untar.success() {
+        return Err("extracting the verified source archive failed".to_string());
+    }
+    Ok(())
+}
+
+/// Removes every `.git` entry below the workspace, including the gitfile of a
+/// submodule, so the build sees no Git metadata at all.
+fn strip_git_metadata(src: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
+    let mut stack = vec![src.to_path_buf()];
+    let mut removed = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if name == ".git" {
+                if file_type.is_dir() {
+                    make_tree_writable(&path);
+                    fs::remove_dir_all(&path)
+                        .map_err(|error| format!("remove {}: {error}", path.display()))?;
+                } else {
+                    fs::remove_file(&path)
+                        .map_err(|error| format!("remove {}: {error}", path.display()))?;
+                }
+                removed += 1;
+            } else if file_type.is_dir() {
+                stack.push(path);
             }
         }
     }
+    let _ = tx.send(BuildEvent::Log(format!(
+        "[git] removed {removed} Git metadata entr{} from the isolated source tree",
+        if removed == 1 { "y" } else { "ies" }
+    )));
     Ok(())
 }
 
@@ -2229,6 +2421,11 @@ pub struct BuildConfig {
     /// Target key the packages above were resolved for. They are used only
     /// while the key still matches (same family, package manager and image).
     pub preinstall_target: Option<String>,
+    /// Require a valid Git signature on the built tag/commit (opt-in).
+    pub require_signature: bool,
+    /// Build from a `git archive` of the verified commit, so the source tree
+    /// carries no Git metadata or hooks (opt-in).
+    pub isolated_source: bool,
     /// Existing workspace of a failed GUI attempt.
     /// Reused for a strategy retry instead of cloning again.
     pub workspace: Option<PathBuf>,
@@ -2539,6 +2736,8 @@ pub fn detect_build_options(
                 &config.url,
                 &src,
                 Some(reference),
+                config.require_signature,
+                config.isolated_source,
                 &tx,
                 &texts,
                 Some(&config.cancel_flag),
@@ -2733,6 +2932,8 @@ pub fn run_preflight(config: &mut BuildConfig) -> Result<PreflightReport, String
             &config.url,
             &src,
             config.git_ref.as_deref(),
+            config.require_signature,
+            config.isolated_source,
             &tx,
             &texts,
             None,
@@ -5277,6 +5478,8 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             &config.url,
             &src,
             config.git_ref.as_deref(),
+            config.require_signature,
+            config.isolated_source,
             tx,
             &texts,
             Some(&config.cancel_flag),
@@ -10644,6 +10847,8 @@ mod tests {
             extra_env: Vec::new(),
             preinstall: Vec::new(),
             preinstall_target: None,
+            require_signature: false,
+            isolated_source: false,
             workspace: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             container_id: Arc::new(Mutex::new(None)),
@@ -15963,6 +16168,67 @@ chmod +x "$G2P_BIN/pnpm""#,
             text: String::new(),
         };
         assert!(require_git_step(Ok(ok), "fetch").is_ok());
+    }
+
+    #[test]
+    fn an_archived_tree_has_no_git_metadata() {
+        let (dir, commit) = git_test_repo("archive");
+        let src = std::env::temp_dir().join(format!(
+            "git2pkg-int-archive-src-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&src);
+        let (tx, _rx) = std::sync::mpsc::channel();
+
+        extract_archive(&dir, &commit, &src, &tx).expect("archive");
+        assert_eq!(
+            fs::read_to_string(src.join("README.md")).expect("read"),
+            "sample\n"
+        );
+        assert!(!src.join(".git").exists(), "archive must not contain .git");
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&src);
+    }
+
+    #[test]
+    fn stripping_git_metadata_removes_every_git_entry() {
+        let src = std::env::temp_dir().join(format!(
+            "git2pkg-int-strip-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&src);
+        fs::create_dir_all(src.join("nested/.git")).expect("nested");
+        fs::create_dir_all(src.join("sub")).expect("sub");
+        fs::write(src.join(".git"), "gitdir: elsewhere").expect("gitfile");
+        fs::write(src.join("sub/.git"), "gitdir: elsewhere").expect("submodule gitfile");
+        fs::write(src.join("sub/file.txt"), "content").expect("file");
+        let (tx, _rx) = std::sync::mpsc::channel();
+
+        strip_git_metadata(&src, &tx).expect("strip");
+        assert!(!src.join(".git").exists());
+        assert!(!src.join("nested/.git").exists());
+        assert!(!src.join("sub/.git").exists());
+        assert!(src.join("sub/file.txt").is_file());
+
+        let _ = fs::remove_dir_all(&src);
+    }
+
+    #[test]
+    fn a_required_signature_rejects_an_unsigned_commit() {
+        let (dir, commit) = git_test_repo("unsigned");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let error = verify_signature(&dir, None, &commit, &tx).expect_err("unsigned commit");
+        assert!(error.contains("not signed"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

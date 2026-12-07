@@ -677,7 +677,15 @@ the repository structure or the workflow changes.
   (submodules ignored); the workspace copy must resolve to the same commit.
   A requested ref is checked out from `FETCH_HEAD` and verified against
   `FETCH_HEAD^{commit}` (and character-for-character against the given id for a
-  full commit), so the built tree is exactly the verified commit. Submodules
+  full commit), so the built tree is exactly the verified commit. Two opt-in
+  switches harden provenance: `--require-signature` (GUI checkbox) refuses the
+  build unless `git verify-tag`/`git verify-commit` accepts the tag or commit
+  with a key in the user's GPG keyring; `--isolated-source` (GUI checkbox)
+  materializes the verified commit with `git archive`, so the workspace has no
+  `.git`, hooks or local Git configuration. A submodule repository is
+  materialized as a verified working tree and then has its Git metadata
+  removed. Projects that call `git describe` during the build need the normal
+  mode, so both switches stay opt-in. Submodules
   are initialized shallow and in parallel
   (`git submodule update --init --recursive --depth=1 --jobs=4`) because only
   the working tree is needed - the Rust compiler clone drops from roughly 15 GB

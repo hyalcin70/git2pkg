@@ -75,6 +75,28 @@ Out of scope:
 - problems that require an already compromised host or root access,
 - missing hardening that does not cross a trust boundary.
 
+## Source integrity
+
+The repository cache is refreshed fail-closed: a failed `fetch`, reset or clean
+aborts the build, `git fsck` and a clean `git status` must pass, and the build
+workspace must resolve to the verified commit. A requested ref is checked
+against the commit fetched for it, and a full commit id must match character
+for character.
+
+Opt-in hardening:
+
+- `--require-signature` (GUI: "Require a signed tag or commit") refuses the
+  build unless `git verify-tag`/`git verify-commit` accepts the source with a
+  key in your GPG keyring.
+- `--isolated-source` (GUI: "Build from an isolated source tree") extracts the
+  verified commit with `git archive`, so the build tree contains no `.git`,
+  hooks or local Git configuration. Projects that call `git describe` during
+  their build need the normal mode.
+
+These checks prove what git2pkg fetched for the given URL. They do not make a
+compromised upstream trustworthy, and they do not replace signing the resulting
+package.
+
 ## Important: build scripts are untrusted
 
 `git2pkg` runs the project's own build scripts inside a container. The container

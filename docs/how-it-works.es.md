@@ -20,8 +20,17 @@ proyecto.
 ## La compilación paso a paso
 
 1. **Obtener el código.** El repositorio se clona en una caché duradera
-   (`~/.cache/git2pkg/repos/repo-<hash>`) y se actualiza allí. La compilación
-   trabaja sobre una copia independiente en `builds/build-<id>/src`.
+   (`~/.cache/git2pkg/repos/repo-<hash>`) y se actualiza allí. La actualización
+   falla cerrada: un fetch, reset o clean fallido detiene la compilación; se
+   exigen `git fsck` y un `git status` limpio, y el árbol de trabajo debe
+   coincidir con la confirmación verificada. Una referencia solicitada se
+   compara con la confirmación descargada para ella. Con `--require-signature`,
+   Git debe verificar la etiqueta o la confirmación con una clave de su llavero
+   GPG. Con `--isolated-source`, la confirmación verificada se extrae con
+   `git archive`, de modo que el árbol no contiene `.git`, ganchos ni
+   configuración local de Git. Los proyectos que llaman a `git describe` durante
+   la compilación necesitan el modo normal. La compilación trabaja sobre una
+   copia independiente en `builds/build-<id>/src`.
 2. **Tomar un perfil.** Un escáner registra la pista principal (sistema de
    compilación) y las pistas secundarias: un frontend web en `src-ui/` o
    `frontend/`, un generador de documentación, unidades systemd o
@@ -271,7 +280,8 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<familia>:<etiqueta>] [--ref=<tag|branch|
         commit>] [--release] [--define=CLAVE=VALOR] [--feature=NOMBRE]
-        [--without-frontend] [--preflight]
+        [--without-frontend] [--require-signature] [--isolated-source]
+        [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <archivo.json>

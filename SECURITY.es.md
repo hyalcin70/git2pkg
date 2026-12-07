@@ -76,6 +76,29 @@ Fuera de alcance:
 - problemas que requieran un anfitrión ya comprometido o acceso root,
 - endurecimiento ausente que no cruce una frontera de confianza.
 
+## Integridad de la fuente
+
+La caché del repositorio se actualiza con fallo cerrado: un `fetch`, reset o
+clean fallido detiene la compilación, `git fsck` y un `git status` limpio deben
+pasar, y el árbol de compilación debe coincidir con la confirmación verificada.
+Una referencia solicitada se compara con la confirmación descargada para ella, y
+un identificador de confirmación completo debe coincidir carácter por carácter.
+
+Endurecimiento opcional:
+
+- `--require-signature` (interfaz: «Exigir una etiqueta o confirmación
+  firmada») rechaza la compilación salvo que `git verify-tag`/`git verify-commit`
+  acepte la fuente con una clave de su llavero GPG.
+- `--isolated-source` (interfaz: «Compilar desde un árbol de fuentes aislado»)
+  extrae la confirmación verificada con `git archive`, de modo que el árbol de
+  compilación no contiene `.git`, ganchos ni configuración local de Git. Los
+  proyectos que llaman a `git describe` durante la compilación necesitan el modo
+  normal.
+
+Estas comprobaciones demuestran qué descargó git2pkg para la URL indicada. No
+hacen fiable un origen comprometido ni sustituyen la firma del paquete
+resultante.
+
 ## Importante: los scripts de compilación no son de confianza
 
 `git2pkg` ejecuta los scripts de compilación del proyecto dentro de un contenedor.

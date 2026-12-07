@@ -94,6 +94,12 @@ kullanılabiliyor.
   gereksinimin karşılanmadığı anlamına gelir.
 - **Açık derleme seçenekleri:** CMake/Meson için `--define=KEY=VALUE`, Cargo
   için `--feature=NAME` ve Python projeleri için `--without-frontend`.
+- **Kaynak bütünlüğü (isteğe bağlı):** Klon, hata durumunda duran bir güncelleme
+  ile yenilenir, `git fsck` ve temiz çalışma ağacıyla denetlenir ve derleme
+  ağacı doğrulanmış commit ile eşleşmelidir. `--require-signature` imzasız
+  etiket ve commit'leri reddeder; `--isolated-source` `.git`, kancalar veya
+  yerel Git yapılandırması olmadan `git archive` üzerinden derler. İkisi de
+  GUI'de onay kutusu olarak bulunur.
 - **Otomatik tema**: masaüstünün açık/koyu ayarını başlangıçta algılar
   (`dark-light` crate); algılanamazsa açık tema kullanılır. Sağ üstteki
   **Otomatik / Açık / Koyu** düğmesiyle elle değiştirilebilir.
@@ -151,7 +157,9 @@ kullanılabiliyor.
   `--release`, paket sürümünden Git anlık görüntü ekini kaldırır (`2.2.4.g14e6df0` -> `2.2.4`); sondaki `devel` gibi bir geliştirme işareti de kaldırılır (`2.1.5devel` -> `2.1.5`). Arayüz aynı anahtarı „Git hash olmadan paket sürümü“ onay kutusu olarak sunar.
 - CLI'de açık derleme seçenekleri: CMake/Meson için `--define=KEY=VALUE`
   (yinelenebilir), Cargo için `--feature=NAME` (yinelenebilir) ve Python
-  projeleri için `--without-frontend`. `--preflight`, bildirilen asgari
+  projeleri için `--without-frontend`. `--require-signature` geçerli bir Git
+  imzası ister, `--isolated-source` `.git` olmadan bir `git archive` üzerinden
+  derler. `--preflight`, bildirilen asgari
   sürümleri denetler ve 0 (karşılandı), 3 (gereksinim karşılanmadı) veya
   2 (ön denetim başarısız) koduyla çıkar.
 - Çok izli projeler: Tarayıcı, ana derleme sistemini ve bulduğu yan izleri günlüğe yazar

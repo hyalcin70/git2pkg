@@ -18,8 +18,17 @@ offizielle Aussage des Projekts entscheidet.
 ## Der Ablauf eines Baues
 
 1. **Quelle holen.** Das Repository wird in einen dauerhaften Cache
-   (`~/.cache/git2pkg/repos/repo-<hash>`) geklont und dort aktualisiert. Der Bau
-   selbst arbeitet auf einer unabhängigen Kopie unter `builds/build-<id>/src`.
+   (`~/.cache/git2pkg/repos/repo-<hash>`) geklont und dort aktualisiert. Das
+   Update ist ausfallsicher: Ein fehlgeschlagener Fetch, Reset oder Clean bricht
+   den Bau ab; `git fsck` und ein sauberer `git status` sind Pflicht, und der
+   Workspace muss zum verifizierten Commit passen. Ein angeforderter Ref wird
+   gegen den dafür geholten Commit geprüft. Mit `--require-signature` muss Git
+   den Tag oder Commit mit einem Schlüssel im GPG-Schlüsselbund verifizieren.
+   Mit `--isolated-source` wird der verifizierte Commit per `git archive`
+   entpackt; der Baum enthält dann kein `.git`, keine Hooks und keine lokale
+   Git-Konfiguration. Projekte, die im Build `git describe` aufrufen, brauchen
+   den normalen Modus. Der Bau selbst arbeitet auf einer unabhängigen Kopie
+   unter `builds/build-<id>/src`.
 2. **Profil aufnehmen.** Ein Scanner erfasst die Hauptspur (Build-System) und
    die Seitenspuren daneben, etwa ein Web-Frontend in `src-ui/` oder
    `frontend/`, einen Dokumentationsgenerator, systemd-Units oder
@@ -257,7 +266,8 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<familie>:<tag>] [--ref=<tag|branch|commit>]
         [--release] [--define=KEY=VALUE] [--feature=NAME]
-        [--without-frontend] [--preflight]
+        [--without-frontend] [--require-signature] [--isolated-source]
+        [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <datei.json>

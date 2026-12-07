@@ -98,6 +98,12 @@ utilizable desde una interfaz gráfica sencilla.
 - **Opciones de compilación explícitas:** `--define=CLAVE=VALOR` para
   CMake/Meson, `--feature=NOMBRE` para Cargo y `--without-frontend` para
   proyectos Python.
+- **Integridad de la fuente (opcional):** el clon se actualiza con fallo
+  cerrado, se comprueba con `git fsck` y un árbol de trabajo limpio, y el árbol
+  de compilación debe coincidir con la confirmación verificada.
+  `--require-signature` rechaza etiquetas y confirmaciones sin firma;
+  `--isolated-source` compila desde un `git archive` sin `.git`, ganchos ni
+  configuración local de Git. Ambas opciones también son casillas en la interfaz.
 - **Tema automático**: detecta al inicio la preferencia clara/oscura del
   escritorio (mediante `dark-light`); si no se puede determinar, usa el tema
   claro. Un botón **Automático / Claro / Oscuro** arriba a la derecha lo anula.
@@ -161,7 +167,9 @@ utilizable desde una interfaz gráfica sencilla.
   Git».
 - Opciones de compilación explícitas en la CLI: `--define=CLAVE=VALOR`
   (repetible) para CMake/Meson, `--feature=NOMBRE` (repetible) para Cargo y
-  `--without-frontend` para proyectos Python. `--preflight` comprueba las
+  `--without-frontend` para proyectos Python. `--require-signature` exige una
+  firma de Git válida; `--isolated-source` compila desde un `git archive` sin
+  `.git`. `--preflight` comprueba las
   versiones mínimas declaradas y termina con 0 (se cumplen), 3 (un requisito
   no se cumple) o 2 (falló la verificación previa).
 - Proyectos de varias pistas: el escáner registra el sistema de compilación principal y las pistas

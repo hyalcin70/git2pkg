@@ -18,8 +18,15 @@ kendi resmî açıklaması belirleyicidir.
 ## Derleme adım adım
 
 1. **Kaynağı al.** Depo kalıcı önbelleğe (`~/.cache/git2pkg/repos/repo-<hash>`)
-   klonlanır ve orada güncellenir. Derleme, `builds/build-<id>/src` altındaki
-   bağımsız bir kopya üzerinde çalışır.
+   klonlanır ve orada güncellenir. Güncelleme hataya kapalıdır: başarısız bir
+   fetch, reset veya clean derlemeyi durdurur; `git fsck` ve temiz bir
+   `git status` zorunludur ve çalışma alanı doğrulanmış commit ile eşleşmelidir.
+   İstenen ref, onun için alınan commit ile karşılaştırılır. `--require-signature`
+   ile Git, etiketi veya commit'i GPG anahtarlığınızdaki bir anahtarla
+   doğrulamalıdır. `--isolated-source` ile doğrulanmış commit `git archive` ile
+   açılır; ağaçta `.git`, kanca veya yerel Git yapılandırması bulunmaz. Derleme
+   sırasında `git describe` çağıran projeler normal modu gerektirir. Derleme,
+   `builds/build-<id>/src` altındaki bağımsız bir kopya üzerinde çalışır.
 2. **Profil çıkar.** Bir tarayıcı ana izi (derleme sistemi) ve yanındaki yan
    izleri kaydeder: `src-ui/` ya da `frontend/` altındaki web arayüzü, bir belge
    üreticisi, systemd birimleri veya kabuk tamamlamaları. Sonuç günlüğe yazılır:
@@ -246,7 +253,8 @@ silineceğini sorar; boyut gösterilir.
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<aile>:<etiket>] [--ref=<tag|branch|commit>]
         [--release] [--define=KEY=VALUE] [--feature=NAME]
-        [--without-frontend] [--preflight]
+        [--without-frontend] [--require-signature] [--isolated-source]
+        [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <dosya.json>

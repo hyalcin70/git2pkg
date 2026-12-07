@@ -18,8 +18,16 @@ statement decides.
 ## The build at a glance
 
 1. **Fetch the source.** The repository is cloned into a durable cache
-   (`~/.cache/git2pkg/repos/repo-<hash>`) and refreshed there. The build itself
-   works on an independent copy under `builds/build-<id>/src`.
+   (`~/.cache/git2pkg/repos/repo-<hash>`) and refreshed there. The update is
+   fail-closed: a failed fetch, reset or clean aborts the build; `git fsck` and
+   a clean `git status` are required, and the workspace must resolve to the
+   verified commit. A requested ref is verified against the commit fetched for
+   it. With `--require-signature` Git must verify the tag or commit with a key
+   in your GPG keyring. With `--isolated-source` the verified commit is
+   extracted with `git archive`, so the tree carries no `.git`, hooks or local
+   Git configuration; projects that call `git describe` during their build need
+   the normal mode. The build itself works on an independent copy under
+   `builds/build-<id>/src`.
 2. **Take a profile.** A scanner records the primary track (build system) and
    the side tracks next to it, such as a web frontend in `src-ui/` or
    `frontend/`, a documentation generator, systemd units or shell completions.
@@ -249,7 +257,8 @@ repository should be kept or deleted; the size is shown.
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<family>:<tag>] [--ref=<tag|branch|commit>]
         [--release] [--define=KEY=VALUE] [--feature=NAME]
-        [--without-frontend] [--preflight]
+        [--without-frontend] [--require-signature] [--isolated-source]
+        [--preflight]
 git2pkg --explain-learning
 git2pkg --reset-learning
 git2pkg --export-learning <file.json>

@@ -1600,6 +1600,46 @@ impl Texts {
         )
     }
 
+    pub fn require_signature_label(&self) -> &'static str {
+        self.get(
+            "Require a signed tag or commit",
+            "Signierten Tag oder Commit verlangen",
+            "İmzalı etiket veya commit iste",
+            "Exigir una etiqueta o confirmación firmada",
+            "Exiger une étiquette ou un commit signé",
+        )
+    }
+
+    pub fn require_signature_hint(&self) -> &'static str {
+        self.get(
+            "Refuses the build unless Git can verify a signature with a trusted key. The signer's key must be in your GPG keyring.",
+            "Bricht ab, wenn Git keine Signatur mit einem vertrauenswürdigen Schlüssel verifizieren kann. Der Schlüssel des Signierers muss im GPG-Schlüsselbund liegen.",
+            "Git güvenilir bir anahtarla imzayı doğrulayamazsa derlemeyi reddeder. İmzalayanın anahtarı GPG anahtarlığınızda olmalıdır.",
+            "Rechaza la compilación si Git no puede verificar una firma con una clave de confianza. La clave del firmante debe estar en su llavero GPG.",
+            "Refuse la compilation si Git ne peut pas vérifier une signature avec une clé de confiance. La clé du signataire doit être dans votre trousseau GPG.",
+        )
+    }
+
+    pub fn isolated_source_label(&self) -> &'static str {
+        self.get(
+            "Build from an isolated source tree (no .git)",
+            "Aus isoliertem Quellbaum bauen (ohne .git)",
+            "İzole kaynak ağacından derle (.git olmadan)",
+            "Compilar desde un árbol de fuentes aislado (sin .git)",
+            "Compiler depuis une arborescence isolée (sans .git)",
+        )
+    }
+
+    pub fn isolated_source_hint(&self) -> &'static str {
+        self.get(
+            "Extracts the verified commit with git archive, so the build sees no Git metadata or hooks. Projects that call git describe need the normal mode.",
+            "Entpackt den verifizierten Commit mit git archive; der Build sieht keine Git-Metadaten oder Hooks. Projekte, die git describe aufrufen, brauchen den normalen Modus.",
+            "Doğrulanmış commit'i git archive ile açar; derleme Git üst verisi veya kanca görmez. git describe çağıran projeler normal modu gerektirir.",
+            "Extrae la confirmación verificada con git archive; la compilación no ve metadatos ni ganchos de Git. Los proyectos que llaman a git describe necesitan el modo normal.",
+            "Extrait le commit vérifié avec git archive ; la compilation ne voit ni métadonnées ni crochets Git. Les projets qui appellent git describe ont besoin du mode normal.",
+        )
+    }
+
     pub fn cache_title(&self) -> &'static str {
         self.get(
             "Repository cache",

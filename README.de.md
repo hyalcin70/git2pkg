@@ -93,6 +93,12 @@ per GUI nutzbar.
   deklarierte Anforderung nicht erfüllt ist.
 - **Explizite Build-Optionen:** `--define=KEY=VALUE` für CMake/Meson,
   `--feature=NAME` für Cargo und `--without-frontend` für Python-Projekte.
+- **Quellintegrität (optional):** Der Klon wird ausfallsicher aktualisiert, mit
+  `git fsck` und sauberem Arbeitsbaum geprüft, und der Build-Baum muss zum
+  verifizierten Commit passen. `--require-signature` lehnt unsignierte Tags und
+  Commits ab; `--isolated-source` baut aus einem `git archive` ohne `.git`,
+  Hooks oder lokale Git-Konfiguration. Beides gibt es auch als Kontrollkästchen
+  in der GUI.
 - **Automatisches Theme**: übernimmt beim Start die Light/Dark-Einstellung des
   Desktops (über die Crate `dark-light`); falls nicht ermittelbar, wird hell
   verwendet. Ein Button oben rechts schaltet **Auto / Hell / Dunkel** um.
@@ -157,7 +163,9 @@ per GUI nutzbar.
   Git-Hash“.
 - Explizite Build-Optionen in der CLI: `--define=KEY=VALUE` (wiederholbar) für
   CMake/Meson, `--feature=NAME` (wiederholbar) für Cargo und
-  `--without-frontend` für Python-Projekte. `--preflight` prüft die
+  `--without-frontend` für Python-Projekte. `--require-signature` verlangt eine
+  gültige Git-Signatur, `--isolated-source` baut aus einem `git archive` ohne
+  `.git`. `--preflight` prüft die
   deklarierten Mindestversionen und beendet sich mit 0 (erfüllt), 3
   (Anforderung nicht erfüllt) oder 2 (Vorabprüfung fehlgeschlagen).
 - Mehrspurige Projekte: Der Scanner protokolliert das Haupt-Build-System und die gefundenen

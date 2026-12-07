@@ -21,6 +21,10 @@ pub struct GuiSettings {
     pub last_log_dir: Option<PathBuf>,
     /// Package version without the Git snapshot suffix.
     pub clean_version: Option<bool>,
+    /// Refuse the build unless Git verifies a signature (opt-in).
+    pub require_signature: Option<bool>,
+    /// Build from a git archive without `.git` (opt-in).
+    pub isolated_source: Option<bool>,
 }
 
 impl GuiSettings {
@@ -104,6 +108,8 @@ mod tests {
             theme: Some(ThemeMode::Dark),
             last_log_dir: Some(PathBuf::from("/tmp/example-logs")),
             clean_version: Some(true),
+            require_signature: Some(true),
+            isolated_source: Some(false),
         };
         assert!(settings.save_to(&path));
         assert_eq!(GuiSettings::load_from(&path), settings);
