@@ -670,7 +670,15 @@ the repository structure or the workflow changes.
   images are optional - without them everything works as before.
 - Persistent Git clones live in `~/.cache/git2pkg/repos/repo-<repo_hash>/` and
   are refreshed to the remote default branch (`origin/HEAD`) and updated in
-  place; submodules are initialized shallow and in parallel
+  place. The update is fail-closed: a failed `fetch`, `remote set-head`,
+  `reset --hard` or `clean -fdx` aborts the build instead of silently using a
+  stale or tampered `origin/HEAD`. Before the copy, the cache must pass
+  `git fsck --connectivity-only` and have a clean `git status --porcelain`
+  (submodules ignored); the workspace copy must resolve to the same commit.
+  A requested ref is checked out from `FETCH_HEAD` and verified against
+  `FETCH_HEAD^{commit}` (and character-for-character against the given id for a
+  full commit), so the built tree is exactly the verified commit. Submodules
+  are initialized shallow and in parallel
   (`git submodule update --init --recursive --depth=1 --jobs=4`) because only
   the working tree is needed - the Rust compiler clone drops from roughly 15 GB
   to 5 GB and the clone time from about 15 to 8 minutes. Tags are fetched

@@ -1346,24 +1346,43 @@ fn prepare_repo_cache(
             command.extend(args.iter().map(|arg| arg.to_string()));
             run_streamed_until("git", &command, tx, cancel)
         };
-        keep_going(run(&["fetch", "--all", "--tags", "--prune"]))?;
-        // Reliably fetch tags for shallow repositories too.
-        keep_going(run(&["fetch", "--tags", "--depth=1", "origin"]))?;
-        keep_going(run(&["remote", "set-head", "origin", "--auto"]))?;
+        // The cache is the build input. A fetch, reset or clean that did not
+        // complete must never be ignored: otherwise a stale or tampered
+        // `origin/HEAD` would silently become the source of the package.
+        require_git_step(run(&["fetch", "--all", "--tags", "--prune"]), "fetch")?;
+        // Tags are not part of the source; a failure only costs the exact
+        // version, so it is reported instead of aborting.
+        if let Ok(output) = run(&["fetch", "--tags", "--depth=1", "origin"]) {
+            if !output.success {
+                let _ = tx.send(BuildEvent::Log(
+                    "[warn] fetching tags failed - the package version may be a snapshot"
+                        .to_string(),
+                ));
+            }
+        }
+        require_git_step(
+            run(&["remote", "set-head", "origin", "--auto"]),
+            "determine the default branch",
+        )?;
         let reset = run(&["reset", "--hard", "origin/HEAD"]);
         if cancelled(cancel) {
             clear_git_locks(cache);
             return Err(CANCEL_TOKEN.to_string());
         }
-        if !reset.map(|result| result.success).unwrap_or(false) {
-            keep_going(run(&["reset", "--hard", "FETCH_HEAD"]))?;
+        match reset {
+            Ok(output) if output.success => {}
+            Ok(_) => {
+                require_git_step(run(&["reset", "--hard", "FETCH_HEAD"]), "reset")?;
+            }
+            Err(error) => return Err(error),
         }
-        keep_going(run(&["clean", "-fdx"]))?;
+        require_git_step(run(&["clean", "-fdx"]), "clean")?;
         if cancelled(cancel) {
             clear_git_locks(cache);
             return Err(CANCEL_TOKEN.to_string());
         }
     }
+    verify_repo_integrity(cache, tx)?;
     if cache.join(".gitmodules").is_file() {
         let path = cache.to_string_lossy().into_owned();
         let mut args = vec!["-C".to_string(), path.clone()];
@@ -1392,6 +1411,79 @@ fn prepare_repo_cache(
         return Err(CANCEL_TOKEN.to_string());
     }
     Ok(())
+}
+
+/// Runs one git maintenance step and aborts the build when it fails. The cache
+/// is the build input, so a step that did not complete must never be ignored.
+fn require_git_step(result: Result<CommandOutput, String>, what: &str) -> Result<(), String> {
+    match result {
+        Err(error) => Err(error),
+        Ok(output) if output.success => Ok(()),
+        Ok(_) => Err(format!(
+            "git {what} failed - the source tree cannot be verified, refusing to build it"
+        )),
+    }
+}
+
+/// Refuses to build from a cache whose object graph is broken or whose working
+/// tree no longer matches the checked-out commit.
+fn verify_repo_integrity(cache: &Path, tx: &Sender<BuildEvent>) -> Result<(), String> {
+    let fsck = Command::new("git")
+        .arg("-C")
+        .arg(cache)
+        .args(["fsck", "--connectivity-only", "--no-dangling"])
+        .output()
+        .map_err(|error| format!("git fsck: {error}"))?;
+    if !fsck.status.success() {
+        let text = String::from_utf8_lossy(&fsck.stderr);
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[git] integrity check failed: {}",
+            text.trim()
+        )));
+        return Err(
+            "repository cache failed its integrity check - remove the cache entry and retry"
+                .to_string(),
+        );
+    }
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(cache)
+        .args(["status", "--porcelain", "--ignore-submodules=all"])
+        .output()
+        .map_err(|error| format!("git status: {error}"))?;
+    if !status.status.success() {
+        return Err("repository cache status could not be read".to_string());
+    }
+    if !String::from_utf8_lossy(&status.stdout).trim().is_empty() {
+        return Err(
+            "repository cache contains changed files after the reset - refusing to build it"
+                .to_string(),
+        );
+    }
+    let _ = tx.send(BuildEvent::Log(
+        "[git] verified repository integrity".to_string(),
+    ));
+    Ok(())
+}
+
+/// Resolves one revision to its object id, failing when it does not exist.
+fn git_rev_parse(path: &Path, rev: &str) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--verify", rev])
+        .output()
+        .map_err(|error| format!("git rev-parse {rev}: {error}"))?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || text.is_empty() {
+        return Err(format!("git rev-parse {rev} failed"));
+    }
+    Ok(text)
+}
+
+/// A full commit id, as opposed to a branch or tag name.
+fn looks_like_full_commit(reference: &str) -> bool {
+    matches!(reference.len(), 40 | 64) && reference.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 /// A killed `git fetch`/`git reset` can leave its lock files behind. They
@@ -1495,9 +1587,14 @@ fn prepare_source_workspace(
     }
     // A clone that is used now must survive the age and LRU cleanup.
     touch_repo_cache(&cache);
+    let cache_commit = git_rev_parse(&cache, "HEAD")?;
     let _ = tx.send(BuildEvent::Log(format!(
         "[cache] repository cache updated: {}",
         cache.display()
+    )));
+    let _ = tx.send(BuildEvent::Log(format!(
+        "[git] verified source commit {}",
+        cache_commit
     )));
     if cancelled(cancel) {
         return Err(CANCEL_TOKEN.to_string());
@@ -1509,6 +1606,14 @@ fn prepare_source_workspace(
     copy_tree(&cache, src)?;
     if cancelled(cancel) {
         return Err(CANCEL_TOKEN.to_string());
+    }
+    // The build reads the workspace, not the cache: a copy that does not match
+    // the verified commit must never be built.
+    if git_rev_parse(src, "HEAD")? != cache_commit {
+        mark_failed_build(src.parent().unwrap_or(src));
+        return Err(
+            "build workspace does not match the verified clone - refusing to build it".to_string(),
+        );
     }
     if let Some(reference) = git_ref {
         let reference = reference.trim();
@@ -1549,6 +1654,7 @@ fn prepare_source_workspace(
                 )
             });
         }
+        let expected = git_rev_parse(src, "FETCH_HEAD^{commit}")?;
         let checkout = run_streamed(
             "git",
             &[
@@ -1563,6 +1669,22 @@ fn prepare_source_workspace(
         if !checkout.success {
             return Err(format!("git ref '{}' could not be checked out", reference));
         }
+        let actual = git_rev_parse(src, "HEAD")?;
+        // The checkout must land on exactly the commit that was fetched for
+        // this ref; a full commit id must match character for character.
+        if actual != expected
+            || (looks_like_full_commit(reference) && !actual.eq_ignore_ascii_case(reference))
+        {
+            mark_failed_build(src.parent().unwrap_or(src));
+            return Err(format!(
+                "git ref '{}' resolved to {} instead of {} - refusing to build it",
+                reference, actual, expected
+            ));
+        }
+        let _ = tx.send(BuildEvent::Log(format!(
+            "[git] checked out commit {}",
+            actual
+        )));
         if src.join(".gitmodules").is_file() {
             let mut args = vec!["-C".to_string(), src.to_string_lossy().into_owned()];
             args.extend(submodule_update_args());
@@ -15766,5 +15888,111 @@ chmod +x "$G2P_BIN/pnpm""#,
         );
         assert!(with_deps.contains("-DENABLE_XYZ=OFF"));
         assert!(with_deps.contains("-DCMAKE_POLICY_VERSION_MINIMUM=3.5"));
+    }
+
+    fn git_test_repo(name: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "git2pkg-int-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "sample@example.invalid"]);
+        run(&["config", "user.name", "Sample"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["config", "core.hooksPath", "/dev/null"]);
+        fs::write(dir.join("README.md"), "sample\n").expect("write");
+        run(&["add", "README.md"]);
+        run(&["commit", "-q", "-m", "initial"]);
+        let commit = git_rev_parse(&dir, "HEAD").expect("commit");
+        (dir, commit)
+    }
+
+    #[test]
+    fn a_full_commit_is_recognized() {
+        assert!(looks_like_full_commit(&"a".repeat(40)));
+        assert!(looks_like_full_commit(&"0123456789abcdef".repeat(4)));
+        assert!(!looks_like_full_commit("main"));
+        assert!(!looks_like_full_commit("v1.0"));
+        assert!(!looks_like_full_commit(&"g".repeat(40)));
+    }
+
+    #[test]
+    fn repository_integrity_accepts_a_clean_tree_and_rejects_a_changed_one() {
+        let (dir, commit) = git_test_repo("integrity");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        verify_repo_integrity(&dir, &tx).expect("clean tree is accepted");
+        assert_eq!(git_rev_parse(&dir, "HEAD").expect("head"), commit);
+
+        fs::write(dir.join("README.md"), "tampered\n").expect("write");
+        let error = verify_repo_integrity(&dir, &tx).expect_err("changed tree is refused");
+        assert!(error.contains("changed files"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_revision_is_an_error() {
+        let (dir, _) = git_test_repo("missing-rev");
+        assert!(git_rev_parse(&dir, "does-not-exist").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_git_step_is_never_ignored() {
+        let failed = CommandOutput {
+            success: false,
+            text: String::new(),
+        };
+        assert!(require_git_step(Ok(failed), "fetch").is_err());
+        let ok = CommandOutput {
+            success: true,
+            text: String::new(),
+        };
+        assert!(require_git_step(Ok(ok), "fetch").is_ok());
+    }
+
+    #[test]
+    fn a_modified_cache_is_reset_to_the_remote_commit() {
+        let (source, commit) = git_test_repo("cache-source");
+        let cache = std::env::temp_dir().join(format!(
+            "git2pkg-int-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&cache);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let url = format!("file://{}", source.display());
+
+        prepare_repo_cache(&url, &cache, &tx, None).expect("clone");
+        assert_eq!(git_rev_parse(&cache, "HEAD").expect("head"), commit);
+
+        // A changed file in the cache is restored by the next update and the
+        // integrity check then accepts the tree.
+        fs::write(cache.join("README.md"), "tampered\n").expect("write");
+        prepare_repo_cache(&url, &cache, &tx, None).expect("update");
+        assert_eq!(
+            fs::read_to_string(cache.join("README.md")).expect("read"),
+            "sample\n"
+        );
+
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&cache);
     }
 }
