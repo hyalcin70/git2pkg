@@ -3734,6 +3734,18 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         r"(?i)Looking for a fallback subproject for the dependency\s+([A-Za-z0-9_+.\-]+)",
     );
     let meson_program_re = compiled_regex(r"(?i)program\s+'([^']+)'\s+found:\s*NO");
+    // A shell configure step prints many "Checking for package X... not
+    // found" lines, including alternatives the project accepts (json vs
+    // json-c) and optional features. Only the explicit "You need package X in
+    // order to compile" line names a required package; treating every check as
+    // missing made the resolver chase a module whose alternative was found.
+    let configure_needed_re =
+        compiled_regex(r"(?i)you need package\s+([A-Za-z0-9._+-]+)\s+in order to compile");
+    // A missing command is different: the project's default build target often
+    // needs it (a man page generator, for example), and installing it is
+    // harmless when the check was optional.
+    let configure_command_re =
+        compiled_regex(r"(?i)checking for command\s+([A-Za-z0-9._+-]+)\s*\.\.\.\s*not found");
     // Bundled find modules: "Neither Imath (OpenEXR v3) nor IlmBase ... can be found!"
     let neither_re = compiled_regex(r"(?i)neither\s+([A-Za-z0-9_+\-]+)\s+.*can be found");
     // CMake wording of the same check: "Neither webkit2gtk-4.1 nor
@@ -3790,6 +3802,12 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         for caps in pkg_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
+        }
+        for caps in configure_needed_re.captures_iter(trimmed) {
+            push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
+        }
+        for caps in configure_command_re.captures_iter(trimmed) {
+            push_unique(&mut deps, MissingDep::Tool(caps[1].to_string()));
         }
         for caps in pkg_required_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
@@ -6501,6 +6519,37 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
             "{deps:?}"
         );
         assert_eq!(classify_failure("something odd"), FailureKind::Unknown);
+    }
+
+    #[test]
+    fn shell_configure_checks_become_dependencies() {
+        let output = "Checking for package libcurl using curl-config... not found\n\
+                      Checking for package libxml-2.0... not found\n\
+                      Checking for package stfl... not found\n\
+                      Checking for command asciidoctor... not found\n\
+                      Checking for command cargo... not found\n\
+                      Checking for package json... not found\n\
+                      Checking for package ncursesw... not found\n\
+                      You need package ncursesw in order to compile this program.\n";
+        let deps = analyze_output(output);
+        // Only the explicit requirement is a missing dependency: the "Checking
+        // for ... not found" lines also name alternatives (json vs json-c) and
+        // optional features.
+        assert!(
+            deps.contains(&MissingDep::PkgConfig("ncursesw".to_string())),
+            "{deps:?}"
+        );
+        for tool in ["asciidoctor", "cargo"] {
+            assert!(
+                deps.contains(&MissingDep::Tool(tool.to_string())),
+                "{tool} fehlt in {deps:?}"
+            );
+        }
+        // The package checks name alternatives (json vs json-c); they are not
+        // missing dependencies.
+        assert!(!deps.iter().any(
+            |dep| matches!(dep, MissingDep::PkgConfig(name) if name == "json" || name == "stfl")
+        ));
     }
 
     #[test]
