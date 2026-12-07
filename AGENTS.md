@@ -978,6 +978,9 @@ Then:
 
 - Review `git diff` for rule 2 violations (hardcoded project names or repository
   URLs in Rust code).
+- After a successful test round, empty the default output directory
+  `~/Downloads/git2pkg/`: remove every test artifact it contains and keep the
+  directory itself. Never touch anything outside that directory.
 - Restart the GUI with the freshly built `target/release/git2pkg`.
 - Commit locally with a clear message.
 
