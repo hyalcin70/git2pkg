@@ -8273,11 +8273,13 @@ fn snapshot_version_at(repo: &Path, rev: &str, base: String) -> String {
 
 /// Picks the most plausible project version from the tag list.
 ///
-/// Criteria in this order: higher version number (so `1.102.0` wins
-/// against `release-0.7`), stable version before `alpha`/`beta`/`rc`,
-/// then short name prefix ("v2.0.0" before "release-2.0.0").
+/// Criteria: a stable tag before `alpha`/`beta`/`rc`, then the higher
+/// version number (so `1.102.0` wins against `release-0.7`), then the shorter
+/// name prefix ("v2.0.0" before "release-2.0.0"). Numeric parts may be
+/// separated by `.` or `_` (`tool-1_2_3` is version 1.2.3).
 fn pick_version_tag(tags: &str) -> Option<String> {
-    let re = Regex::new(r"(?i)^([a-z][a-z0-9_-]*[-_]?)?v?(\d+)(?:\.(\d+))?(?:\.(\d+))?").ok()?;
+    let re =
+        Regex::new(r"(?i)^([a-z][a-z0-9_-]*?)?[-_]?v?(\d+)(?:[._](\d+))?(?:[._](\d+))?").ok()?;
     let mut best: Option<(usize, Vec<u32>, bool, String)> = None;
     for tag in tags.lines().map(str::trim).filter(|tag| !tag.is_empty()) {
         let Some(caps) = re.captures(tag) else {
@@ -8304,11 +8306,11 @@ fn better_tag(
     candidate: &(usize, Vec<u32>, bool, String),
     current: &(usize, Vec<u32>, bool, String),
 ) -> bool {
-    if candidate.1 != current.1 {
-        return candidate.1 > current.1;
-    }
     if candidate.2 != current.2 {
         return candidate.2;
+    }
+    if candidate.1 != current.1 {
+        return candidate.1 > current.1;
     }
     if candidate.0 != current.0 {
         return candidate.0 < current.0;
@@ -13319,6 +13321,16 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert_eq!(
             pick_version_tag("release-0.7\n1.102.0\n1.101.0").as_deref(),
             Some("1.102.0")
+        );
+        // Underscore-separated numeric parts count as a version, and a stable
+        // tag beats a higher release candidate.
+        assert_eq!(
+            pick_version_tag("sample-tool-8_17_0\nrc-8_24_0-3\nsample-tool-8_23_0").as_deref(),
+            Some("sample-tool-8_23_0")
+        );
+        assert_eq!(
+            pick_version_tag("sample-tool_1_8_2\nsample-tool_1_8_1").as_deref(),
+            Some("sample-tool_1_8_2")
         );
         assert_eq!(
             pick_version_tag("v1.0.0\nrelease-1.0.0").as_deref(),

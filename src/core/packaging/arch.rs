@@ -141,6 +141,25 @@ for dep in $dep_line; do echo "depend = $dep" >> /work/out/.PKGINFO; done
 # the PKGBUILD name, but pacman silently ignores the line:
 # the recommendation is then missing in the local database and in `pacman -Qip`.
 for opt in $opt_line; do echo "optdepend = $opt" >> /work/out/.PKGINFO; done
+# A package that ships a shared library must provide its SONAME. Otherwise
+# pacman refuses to replace a distribution package other packages depend on
+# (`libcurl.so=4-64` is required by libelf, pacman and rust, for example).
+provides=""
+while IFS= read -r -d '' lib; do
+  soname=$(readelf -d "$lib" 2>/dev/null | sed -n 's/.*SONAME.*\[\(.*\)\].*/\1/p')
+  case "$soname" in
+    *".so."*)
+      base="${{soname%%.so.*}}.so"
+      ver="${{soname#*.so.}}"
+      provides="$provides ${{base}}=${{ver}}-64"
+      ;;
+  esac
+done < <(find /work/out/usr/lib /work/out/usr/lib64 -type f -name '*.so.*' -print0 2>/dev/null || true)
+if [ -n "$provides" ]; then
+  for provide in $(printf '%s\n' $provides | sort -u); do
+    echo "provides = $provide" >> /work/out/.PKGINFO
+  done
+fi
 # Mark configuration files as `backup` (Arch counterpart to conffiles).
 # Read line by line: `for conf in $(find ...)` splits paths with
 # spaces into several entries and then writes wrong `backup` lines.
@@ -244,9 +263,32 @@ mod tests {
         // ignored by pacman, the recommendation then misses in the database.
         assert!(script.contains("optdepend = $opt"), "{script}");
         assert!(!script.contains("optdepends = $opt"), "{script}");
+        // A shipped library must provide its SONAME (Arch dependency rule).
+        assert!(script.contains("readelf -d"), "{script}");
+        assert!(script.contains("provides = $provide"), "{script}");
+        assert!(script.contains("-name '*.so.*'"), "{script}");
         assert!(script.contains("g2p_optional_deps"), "{script}");
         assert!(script.contains("pkgver = 1.0.0_beta.1-1"));
         assert!(!script.contains("makepkg -s --noconfirm"));
+    }
+
+    #[test]
+    fn shipped_library_sonames_become_provides() {
+        for (soname, expected) in [
+            ("libsample.so.4", "libsample.so=4-64"),
+            ("libsample.so.1.2", "libsample.so=1.2-64"),
+        ] {
+            let program = format!(
+                r#"soname={soname}; base="${{soname%%.so.*}}.so"; ver="${{soname#*.so.}}"; printf '%s=%s-64' "$base" "$ver""#
+            );
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(&program)
+                .output()
+                .expect("bash");
+            assert!(out.status.success(), "{program}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{program}");
+        }
     }
 
     #[test]
