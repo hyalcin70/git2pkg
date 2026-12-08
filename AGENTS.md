@@ -1053,11 +1053,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.21`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.22`)
 
-Current release: `v0.2.0-beta.21`.
+Current release: `v0.2.0-beta.22`.
 
-Completed through `beta.20`: see Git history and the published changelogs; the
+Completed through `beta.21`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

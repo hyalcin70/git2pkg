@@ -1,3 +1,23 @@
+git2pkg (0.2.0~beta.22) unstable; urgency=medium
+
+  * Verify the cloned source before building: the cache update is fail-closed,
+    git fsck and a clean working tree are required, the built tree must match
+    the verified commit, and host-side Git no longer runs cache-controlled
+    hooks or fsmonitor.
+  * Add opt-in signed and isolated source builds (--require-signature,
+    --isolated-source), including a GUI checkbox for each.
+  * Report a failed install as a failure and name the conflicting package and
+    the remove command on pacman, apt, dnf and zypper; an install started in a
+    terminal is reported as started, not finished.
+  * Recognize underscore-separated version tags, prefer stable tags over
+    release candidates, declare shipped SONAMEs in Arch packages, and resolve
+    Debian dependencies of shared libraries installed without the executable
+    bit.
+  * Harden the learning store (validation on load, concurrent writes, bounded
+    rules, symlink-safe files) and refresh the landing page.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 08 Dec 2026 04:30:00 +0100
+
 git2pkg (0.2.0~beta.21) unstable; urgency=medium
 
   * Warn when the target release is outside the tested matrix (Debian 13,
