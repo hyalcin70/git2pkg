@@ -1364,6 +1364,18 @@ impl Texts {
         )
     }
 
+    pub fn install_conflict_hint(&self, owner: &str, remove: &str) -> String {
+        self.get(
+            "Installation blocked: the package conflicts with `{owner}`. Remove the old package first: `{remove}`.",
+            "Installation blockiert: Das Paket steht in Konflikt mit `{owner}`. Entferne zuerst das alte Paket: `{remove}`.",
+            "Kurulum engellendi: paket `{owner}` ile çakışıyor. Önce eski paketi kaldır: `{remove}`.",
+            "Instalación bloqueada: el paquete entra en conflicto con `{owner}`. Elimina primero el paquete antiguo: `{remove}`.",
+            "Installation bloquée : le paquet est en conflit avec `{owner}`. Supprimez d'abord l'ancien paquet : `{remove}`.",
+        )
+        .replace("{owner}", owner)
+        .replace("{remove}", remove)
+    }
+
     pub fn install_failed(&self) -> &'static str {
         self.get(
             "Installation failed:",

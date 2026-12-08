@@ -543,7 +543,10 @@ the repository structure or the workflow changes.
   before installing (`pacman -Sy`, `apt-get update`, `dnf --refresh`,
   `zypper refresh`); a failed refresh is logged but does not stop the install,
   and a remaining mirror/404 failure becomes a readable hint in all five
-  languages.
+  languages. A failed install is shown as a failure, never as success: a file
+  conflict names the owning package and the remove command for pacman, apt,
+  dnf and zypper, and an install started in a terminal is reported as started
+  (result unknown), not as finished.
 - **Debian metadata:** `Depends` keeps one entry per package with the highest
   version floor and drops duplicates. Optional dependencies are only versioned
   sonames the binary does not already link; 32-bit hits are ignored. Debian

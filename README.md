@@ -148,7 +148,9 @@ simple GUI.
   exact install command before anything is executed. Installing from the GUI
   refreshes the package index first (`pacman -Sy`, `apt-get update`,
   `dnf --refresh`, `zypper refresh`), so stale mirrors do not break the
-  dependency download; a remaining mirror error is reported with a hint.
+  dependency download; a remaining mirror error is reported with a hint. A
+  failed install is never reported as successful; a file conflict names the
+  owning package and the command that removes it.
 - Optional headless mode: `git2pkg --cli <url> [options]`. The GUI always
   builds the repository's default branch; `--ref` is available in the headless
   CLI only. `--release` drops the Git snapshot suffix from the package version

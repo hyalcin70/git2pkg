@@ -145,7 +145,9 @@ per GUI nutzbar.
   Installation aus der GUI aktualisiert zuerst den Paketindex (`pacman -Sy`,
   `apt-get update`, `dnf --refresh`, `zypper refresh`), damit veraltete Mirrors
   den Abhängigkeits-Download nicht blockieren; ein verbleibender Mirror-Fehler
-  wird mit Hinweis gemeldet.
+  wird mit Hinweis gemeldet. Eine fehlgeschlagene Installation wird nie als
+  erfolgreich gemeldet; bei einem Dateikonflikt werden das besitzende Paket und
+  der Entfern-Befehl genannt.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [Optionen]`. Die GUI baut
   immer den Standardbranch des Repositories; `--ref` gibt es nur im
   Headless-CLI. `--release` entfernt den Git-Snapshot-Zusatz aus der

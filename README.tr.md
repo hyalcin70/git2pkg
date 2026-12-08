@@ -143,7 +143,9 @@ kullanılabiliyor.
   çalıştırılmadan önce tam kurulum komutunu gör. Arayüzden kurulum önce paket
   dizinini yeniler (`pacman -Sy`, `apt-get update`, `dnf --refresh`,
   `zypper refresh`); böylece eski yansılar bağımlılık indirmesini engellemez.
-  Kalan bir yansı hatası ipucuyla bildirilir.
+  Kalan bir yansı hatası ipucuyla bildirilir. Başarısız bir kurulum asla
+  başarılı sayılmaz; dosya çakışmasında sahip paket ve kaldırma komutu
+  gösterilir.
 - İsteğe bağlı başsız mod: `git2pkg --cli <url> [seçenekler]`. Arayüz her zaman
   deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
   `--release`, paket sürümünden Git anlık görüntü ekini kaldırır (`2.2.4.g14e6df0` -> `2.2.4`); sondaki `devel` gibi bir geliştirme işareti de kaldırılır (`2.1.5devel` -> `2.1.5`). Arayüz aynı anahtarı „Git hash olmadan paket sürümü“ onay kutusu olarak sunar.

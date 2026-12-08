@@ -156,7 +156,9 @@ simple interface graphique.
   L'installation depuis l'interface actualise d'abord l'index des paquets
   (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) pour que
   des miroirs obsolètes ne bloquent pas le téléchargement des dépendances ; une
-  erreur de miroir restante est signalée avec une indication.
+  erreur de miroir restante est signalée avec une indication. Une installation
+  échouée n'est jamais signalée comme réussie ; un conflit de fichiers indique le
+  paquet propriétaire et la commande de suppression.
 - Mode headless optionnel : `git2pkg --cli <url> [options]`. L'interface
   compile toujours la branche par défaut du dépôt ; `--ref` n'est disponible
   que dans la CLI headless. `--release` supprime le suffixe d'instantané Git de

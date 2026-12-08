@@ -149,7 +149,9 @@ utilizable desde una interfaz gráfica sencilla.
   instalación desde la interfaz actualiza primero el índice de paquetes
   (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) para que
   los espejos obsoletos no bloqueen la descarga de dependencias; un error de
-  espejo restante se informa con una pista.
+  espejo restante se informa con una pista. Una instalación fallida nunca se
+  informa como correcta; un conflicto de archivos indica el paquete propietario
+  y el comando para eliminarlo.
 - Modo headless opcional: `git2pkg --cli <url> [opciones]`. La interfaz compila
   siempre la rama predeterminada del repositorio; `--ref` solo está disponible
   en la CLI headless. `--release` elimina el sufijo de instantánea de Git de la

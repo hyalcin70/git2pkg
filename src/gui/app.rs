@@ -1546,6 +1546,15 @@ impl Git2PkgApp {
             loop {
                 match rx.try_recv() {
                     Ok(text) => {
+                        if let Some(owner) = install_conflict_owner(&text) {
+                            let hint = self.texts().install_conflict_hint(
+                                &owner,
+                                &remove_command(&self.distro.family, &owner),
+                            );
+                            self.error = Some(hint);
+                        } else if text.contains("[install] Exit:") {
+                            self.error = Some(self.texts().install_failed().to_string());
+                        }
                         self.log.push_str(&text);
                         self.log.push('\n');
                         trim_live_log_buffer(&mut self.log);
@@ -1595,11 +1604,22 @@ impl Git2PkgApp {
 
     fn run_confirmed_install(&mut self, command: String) {
         self.note_log(&format!("[install] $ {}", command));
+        let via_terminal = runs_in_terminal(&command);
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(
-            move || match Command::new("sh").arg("-c").arg(&command).output() {
+        std::thread::spawn(move || {
+            match Command::new("sh")
+                .arg("-c")
+                .arg(&command)
+                .env("LC_ALL", "C")
+                .output()
+            {
                 Ok(output) => {
                     let mut text = String::new();
+                    if via_terminal {
+                        text.push_str(
+                            "[install] started in the terminal - check its output for the result\n",
+                        );
+                    }
                     text.push_str(&String::from_utf8_lossy(&output.stdout));
                     text.push_str(&String::from_utf8_lossy(&output.stderr));
                     if !output.status.success() {
@@ -1610,8 +1630,8 @@ impl Git2PkgApp {
                 Err(error) => {
                     let _ = tx.send(format!("[install] {}", error));
                 }
-            },
-        );
+            }
+        });
         self.install_receiver = Some(rx);
         self.confirm_install = false;
     }
@@ -1642,7 +1662,11 @@ impl Git2PkgApp {
         self.note_log(&format!("[install] {}", running));
         let last = commands.len().saturating_sub(1);
         for (index, command) in commands.iter().enumerate() {
-            let mut full = vec!["pkexec".to_string()];
+            let mut full = vec![
+                "pkexec".to_string(),
+                "env".to_string(),
+                "LC_ALL=C".to_string(),
+            ];
             full.extend(command.iter().cloned());
             self.note_log(&format!("[install] $ {}", full.join(" ")));
             let output = match Command::new(&full[0]).args(&full[1..]).output() {
@@ -1682,9 +1706,19 @@ impl Git2PkgApp {
                     output.status,
                     path.display()
                 ));
-                if looks_like_mirror_error(&format!("{stdout}\n{stderr}")) {
+                let detail = format!("{stdout}\n{stderr}");
+                if let Some(owner) = install_conflict_owner(&detail) {
+                    let hint = texts.install_conflict_hint(
+                        &owner,
+                        &remove_command(&self.distro.family, &owner),
+                    );
+                    self.note_log(&format!("[install] {hint}"));
+                    self.error = Some(hint);
+                } else if looks_like_mirror_error(&detail) {
                     self.note_log(&format!("[install] {}", mirror_hint));
                     self.error = Some(mirror_hint.clone());
+                } else {
+                    self.error = Some(format!("{} {}", failed, output.status));
                 }
                 self.install_dialog = None;
                 return;
@@ -1753,6 +1787,77 @@ fn install_commands(family: &DistroFamily, path: &Path) -> Vec<Vec<String>> {
         "--refresh".to_string(),
         package,
     ]]
+}
+
+/// Names the package that owns a conflicting file. Pacman, dpkg/apt and
+/// zypper/rpm each use a different sentence, but all name the owner.
+fn install_conflict_owner(output: &str) -> Option<String> {
+    let lower = output.to_ascii_lowercase();
+    let conflict = lower.contains("conflicting files")
+        || lower.contains("exists in filesystem")
+        || lower.contains("which is also in package")
+        || lower.contains("conflicts with file from package")
+        || lower.contains("file conflict");
+    if !conflict {
+        return None;
+    }
+    let mut lines = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .peekable();
+    while let Some(line) = lines.next() {
+        if let Some((_, rest)) = line.split_once("(owned by ") {
+            let owner = rest.trim_end_matches(')').trim();
+            if !owner.is_empty() {
+                return Some(owner.to_string());
+            }
+        }
+        if let Some((_, rest)) = line.split_once("which is also in package ") {
+            let owner = rest.split_whitespace().next().unwrap_or("").trim();
+            if !owner.is_empty() {
+                return Some(owner.to_string());
+            }
+        }
+        if let Some((_, rest)) = line.split_once("conflicts with file from package") {
+            let owner = rest.split_whitespace().next().unwrap_or("").trim();
+            if !owner.is_empty() {
+                return Some(owner.to_string());
+            }
+            // zypper puts the owning package on the following line.
+            if let Some(next) = lines.peek() {
+                let owner = next.split_whitespace().next().unwrap_or("").trim();
+                if !owner.is_empty() {
+                    return Some(owner.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Command that removes the conflicting package on the host.
+fn remove_command(family: &DistroFamily, owner: &str) -> String {
+    let manager = match family {
+        DistroFamily::Arch | DistroFamily::Unknown => "pacman -Rns",
+        DistroFamily::Debian => "apt remove",
+        DistroFamily::Fedora => "dnf remove",
+        DistroFamily::Suse => "zypper remove",
+    };
+    format!("sudo {manager} {owner}")
+}
+
+/// A terminal launcher returns as soon as it has started; the GUI cannot see
+/// the install result in that case.
+fn runs_in_terminal(command: &str) -> bool {
+    let first = command.split_whitespace().next().unwrap_or("");
+    [
+        "x-terminal-emulator",
+        "konsole",
+        "gnome-terminal",
+        "xfce4-terminal",
+    ]
+    .contains(&first)
 }
 
 /// A failed install whose output names a download or mirror problem.
@@ -4015,6 +4120,57 @@ mod tests {
         assert!(warn.r() > warn.b());
         let learn = log_line_color("[learn] mapping stored", false);
         assert!(learn.g() > learn.r());
+    }
+
+    #[test]
+    fn a_package_file_conflict_names_the_owner() {
+        // Recorded from pacman, dpkg/apt, dnf and zypper with two packages that
+        // ship the same file. The package names are neutral placeholders.
+        let pacman = "error: failed to commit transaction (conflicting files)\n\
+                      sample-app: /usr/bin/sample-app exists in filesystem (owned by old-sample-app)\n\
+                      Errors occurred, no packages were upgraded.\n";
+        let dpkg = "dpkg: error processing archive /tmp/sample-app.deb (--unpack):\n\
+                    trying to overwrite '/usr/bin/sample-app', which is also in package old-sample-app (1.0)\n";
+        let dnf = "Transaction failed: Rpm transaction failed.\n\
+                   - file /usr/bin/sample-app from install of sample-app-2.0-1.noarch conflicts with file from package old-sample-app-1.0-1.noarch\n";
+        let zypper = "Detected 1 file conflict:\n\n\
+                      File /usr/bin/sample-app\n\
+                        from install of\n\
+                           sample-app-2.0-1.noarch (Plain RPM files cache)\n\
+                        conflicts with file from package\n\
+                           old-sample-app-1.0-1.noarch (@System)\n";
+        assert_eq!(
+            install_conflict_owner(pacman).as_deref(),
+            Some("old-sample-app")
+        );
+        assert_eq!(
+            install_conflict_owner(dpkg).as_deref(),
+            Some("old-sample-app")
+        );
+        assert_eq!(
+            install_conflict_owner(dnf).as_deref(),
+            Some("old-sample-app-1.0-1.noarch")
+        );
+        assert_eq!(
+            install_conflict_owner(zypper).as_deref(),
+            Some("old-sample-app-1.0-1.noarch")
+        );
+        assert_eq!(
+            install_conflict_owner("error: failed to commit transaction (conflicting files)\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_terminal_install_is_not_reported_as_a_finished_command() {
+        assert!(runs_in_terminal(
+            "konsole -e sh -c 'sudo pacman -U --noconfirm x'"
+        ));
+        assert!(runs_in_terminal(
+            "gnome-terminal -- sh -c 'sudo apt install -y x'"
+        ));
+        assert!(!runs_in_terminal("pkexec pacman -U --noconfirm x"));
+        assert!(!runs_in_terminal("sh -c 'sudo pacman -U --noconfirm x'"));
     }
 
     #[test]
