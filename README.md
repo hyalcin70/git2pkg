@@ -16,6 +16,8 @@ default). The host never needs a compiler toolchain or build libraries.
 no LLM and no external API calls.** Build decisions come from file detection,
 regular expressions over compiler output, and the container's package manager.
 
+**Documentation:** [How it works](docs/how-it-works.md) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
 > [!WARNING]
 > **Beta status:** `git2pkg` is in beta: the supported scope is complete and the focus is stability. Please test with disposable containers, keep backups, and report failures with the complete build log.
 
@@ -46,27 +48,26 @@ not part of the tested support scope.
 | Dependency lookup | Distribution packages inside the target container, verified after installation |
 | Not supported | Embedded/microcontroller toolchains, mobile apps, web apps, IDE plugins, kernel modules, cross-architecture builds, proprietary SDKs that cannot be installed in the container, guaranteed compliance with distribution packaging policies |
 
-> **ⓘ Information**
+> **Note**
 >
-> **« Public source code alone does not imply Linux support. »**
->
-> But: git2pkg supports projects that officially target Linux. What matters is
-> the project's own support statement, not the availability of its source code.
->
-> <details>
-> <summary>Detail: What is in the support matrix?</summary>
->
-> - ✓ **Official Linux-target projects** (supported by git2pkg).
-> - ✗ **Windows/macOS-only projects** and **community-only ports** are outside
->   the support matrix.
->
-> </details>
+> Public source code alone does not imply Linux support. `git2pkg` supports
+> projects that officially target Linux: what matters is the project's own
+> support statement, not the availability of its source code.
+
+<details>
+<summary>What is in the support matrix?</summary>
+
+- ✓ **Official Linux-target projects** (supported by git2pkg).
+- ✗ **Windows/macOS-only projects** and **community-only ports** are outside
+  the support matrix.
+
+</details>
 
 `git2pkg` is not a replacement for distribution packaging, AUR, Flatpak or a
 security audit. It builds what it can build reliably, reports the rest clearly,
 and the resulting package should be tested on the target distribution.
 
-## Why I Built This
+## Why git2pkg
 
 I love discovering new open-source tools on GitHub, GitLab and elsewhere, but I
 did not want to clutter my main system with dozens of build libraries and
@@ -84,11 +85,6 @@ simple GUI.
   Defaults stay selected; only values you change are passed to the build. A
   Refresh action updates the cached clone and keeps choices for options that
   still exist.
-- **Preflight:** `--preflight` in the CLI or **Check requirements** in the GUI
-  compares declared CMake, Meson, Rust, Python and Node minimums with the
-  target image. Exit code 3 means a declared requirement is not satisfied.
-- **Explicit build options:** `--define=KEY=VALUE` for CMake/Meson,
-  `--feature=NAME` for Cargo and `--without-frontend` for Python projects.
 - **Source integrity (opt-in):** the clone is refreshed fail-closed, checked
   with `git fsck` and a clean working tree, and the build tree must match the
   verified commit. `--require-signature` refuses unsigned tags/commits;
@@ -113,6 +109,10 @@ simple GUI.
 - Live, scrollable build log streamed from the container, with a copy button.
 - Retrying with another strategy reuses the existing build workspace (no second
   clone) and automatically saves the previous failed log.
+
+<details>
+<summary><strong>Dependency resolution and healing</strong></summary>
+
 - Missing-dependency resolution: the compiler output is scanned for missing
   headers, pkg-config packages, CMake modules, tools and linker libraries; the
   matching package is installed **inside the throwaway container** and then
@@ -122,6 +122,9 @@ simple GUI.
   mismatch, bundled code, compiler error, packaging error). Fatal ABI or
   bundled-finder conflicts stop the build immediately with a clear version/ABI
   diagnosis instead of trying random packages.
+
+</details>
+
 - Native packages: `.pkg.tar.zst` (Arch; assembled directly, in-tree `PKGBUILD`
   via `makepkg` when present), `.deb` (Debian/Ubuntu, via `dpkg-deb`), `.rpm`
   (Fedora/openSUSE, via `rpmbuild`). Projects that ship their own `debian/` or
@@ -135,6 +138,7 @@ simple GUI.
   filenames include the target image, for example
   `name_1.0_amd64-ubuntu-24.04.deb`, so different releases do not overwrite
   each other.
+
 - Optional prebuilt builder images (`packaging/builders/build.sh`) carry the
   complete toolchain for each distribution and make repeated builds several
   times faster; without them everything works as before.
@@ -151,13 +155,15 @@ simple GUI.
   (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as
   `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the
   same switch as the checkbox "Package version without Git hash".
-- Explicit build options in the CLI: `--define=KEY=VALUE` (repeatable) for
-  CMake/Meson, `--feature=NAME` (repeatable) for Cargo and
-  `--without-frontend` for Python projects. `--require-signature` requires a
-  valid Git signature, `--isolated-source` builds from a `git archive` without
-  `.git`. `--preflight` checks the declared
-  minimum versions and exits with 0 (satisfied), 3 (requirement not satisfied)
-  or 2 (preflight failed).
+- **CLI options:** `--define=KEY=VALUE` (repeatable) for CMake/Meson,
+  `--feature=NAME` (repeatable) for Cargo and `--without-frontend` for Python
+  projects. `--preflight` (GUI: **Check requirements**) compares declared
+  CMake, Meson, Rust, Python and Node minimums with the target image and exits
+  with 0 (satisfied), 3 (requirement not satisfied) or 2 (preflight failed).
+
+<details>
+<summary><strong>Frontend, learning and assets</strong></summary>
+
 - Multi-track projects: the scanner logs the primary build system and the side tracks it found
   (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). A web frontend in `src-ui/` or
   `frontend/` is built with npm, pnpm or yarn, and its compiled assets are shipped in the package
@@ -167,12 +173,11 @@ simple GUI.
 - The GUI always starts with the detected host target; a release or format from
   an earlier session is not restored. A failed `cargo build` whose own error
   names `--features …` is retried once with exactly those flags.
-- How it works, step by step: [`docs/how-it-works.md`](docs/how-it-works.md).
-- Security policy and how to report a vulnerability: [`SECURITY.md`](SECURITY.md).
-- Maintainer support is available in German, Turkish and English; the documentation is also translated into German, Turkish, Spanish and French, but support in other languages may be limited.
 - Reset learned mappings with `git2pkg --reset-learning` (the Git repository cache is kept).
 - Inspect learned dependency mappings with `git2pkg --explain-learning`.
 - Stages the project's own `.desktop`, icon, man-page and standardized `packaging/` files (udev, polkit, systemd, sysusers, modprobe); systemd units whose `Exec` path is missing are skipped.
+
+</details>
 
 ## Requirements
 
@@ -257,7 +262,8 @@ sudo zypper install rpm-build cargo rust pkgconf-pkg-config \
 sudo zypper install ~/rpmbuild/RPMS/*/git2pkg-*.rpm
 ```
 
-## Project layout
+<details>
+<summary><strong>Project layout</strong></summary>
 
 ```
 src/
@@ -282,7 +288,10 @@ debian/              Debian/Ubuntu packaging (dpkg-buildpackage)
 .gitlab-ci.yml       GitLab CI build and package job
 ```
 
-## CI / Releases
+</details>
+
+<details>
+<summary><strong>CI and releases</strong></summary>
 
 Pushing a tag matching `v*` triggers `.github/workflows/release.yml`. The job
 builds the Linux `x86_64` binary on `ubuntu-24.04`, produces
@@ -291,6 +300,8 @@ GitHub release. Alpha tags are internal snapshots and are skipped; beta,
 release-candidate and stable tags are published (beta/RC as pre-releases).
 `.gitlab-ci.yml` builds the same tarball on GitLab and exposes it as a job
 artifact.
+
+</details>
 
 ## Contributing & Translations
 
@@ -333,12 +344,10 @@ share it with someone who builds from source, report a bug with the saved log,
 or contribute a translation. There is no telemetry and no obligation — the tool
 works exactly the same whether you do any of this or not.
 
+Maintainer support is available in German, Turkish and English; the documentation is also translated into German, Turkish, Spanish and French, but support in other languages may be limited.
+
 > [!IMPORTANT]
 > **Project Scope & Solo Maintenance:** `git2pkg` is an independent solo hobby project maintained in my spare time. There is no support promise and no guaranteed response time. Starting from the Beta stage, best-effort support focuses strictly on the supported mainstream distribution families (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat**, and **openSUSE**). Other distributions may work, but they are outside the tested support matrix.
-
-## Credits & Transparency
-
-I came up with the idea for this project, steered its direction, tested it, and analyzed bugs — while almost the entire source code was written with the help of AI tools. I want to state that openly and honestly.
 
 ## License
 
@@ -348,6 +357,8 @@ Mono font files in `assets/` are licensed under the SIL Open Font License 1.1.
 ## Acknowledgments
 
 <a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode with DeepSeek V4.1 Flash 1017" height="28"></a>
+
+I came up with the idea for this project, steered its direction, tested it, and analyzed bugs — while almost the entire source code was written with the help of AI tools. I want to state that openly and honestly.
 
 `git2pkg` was written with help from the AI tool [OpenCode](https://opencode.ai) and the model **DeepSeek V4.1 Flash 1017**. It ran locally on the developer's computer and helped write the code and the tests.
 

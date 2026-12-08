@@ -48,28 +48,26 @@ ancak test edilen destek kapsamına girmez.
 | Bağımlılık arama | Hedef konteynerdeki dağıtım paketleri, kurulumdan sonra doğrulanır |
 | Desteklenmeyen | Gömülü/mikrodenetleyici araç zincirleri, mobil uygulamalar, web uygulamaları, IDE eklentileri, çekirdek modülleri, farklı mimari derlemeleri, konteynere kurulamayan tescilli SDK'lar, dağıtım paketleme politikalarına garantili uyum |
 
-> **ⓘ Information**
+> **Not**
 >
-> **« Açık kaynak kodu tek başına Linux desteği anlamına gelmez. »**
->
-> Ancak: git2pkg, Linux'u resmi olarak hedefleyen projeleri destekler.
-> Belirleyici olan projenin kendi destek beyanıdır, kaynak kodunun erişilebilir
-> olması değildir.
->
-> <details>
-> <summary>Ayrıntı: Destek matrisinde neler var?</summary>
->
-> - ✓ **Resmi Linux hedefli projeler** (git2pkg tarafından desteklenir).
-> - ✗ **Yalnızca Windows/macOS için olan projeler** ve **yalnızca topluluk
->   portları** destek matrisinin dışındadır.
->
-> </details>
+> Açık kaynak kodu tek başına Linux desteği anlamına gelmez. `git2pkg`, Linux'u
+> resmi olarak hedefleyen projeleri destekler: Belirleyici olan projenin kendi
+> destek beyanıdır, kaynak kodunun erişilebilir olması değildir.
+
+<details>
+<summary>Destek matrisinde neler var?</summary>
+
+- ✓ **Resmi Linux hedefli projeler** (git2pkg tarafından desteklenir).
+- ✗ **Yalnızca Windows/macOS için olan projeler** ve **yalnızca topluluk
+  portları** destek matrisinin dışındadır.
+
+</details>
 
 `git2pkg`, dağıtım paketlemesinin, AUR'un, Flatpak'ın veya bir güvenlik
 denetiminin yerini almaz. Güvenilir şekilde derleyebildiğini derler, gerisini
 açıkça bildirir ve ortaya çıkan paket hedef dağıtımda test edilmelidir.
 
-## Neden bunu geliştirdim
+## Neden git2pkg
 
 GitHub, GitLab ve benzeri yerlerde yeni açık kaynak araçları keşfetmeyi
 seviyorum; ama ana sistemimi onlarca derleme kütüphanesi ve başlık dosyasıyla
@@ -88,12 +86,6 @@ kullanılabiliyor.
   seçenekleri penceresinde gösterir. Varsayılanlar seçili kalır; derlemeye
   yalnızca değiştirdiğiniz değerler aktarılır. **Yenile** işlemi önbellekteki
   klonu günceller ve hâlâ var olan seçeneklerdeki seçimleri korur.
-- **Ön denetim:** CLI'deki `--preflight` veya arayüzdeki **Gereksinimleri
-  denetle** seçeneği, bildirilen CMake, Meson, Rust, Python ve Node asgari
-  sürümlerini hedef imajla karşılaştırır. Çıkış kodu 3, bildirilen bir
-  gereksinimin karşılanmadığı anlamına gelir.
-- **Açık derleme seçenekleri:** CMake/Meson için `--define=KEY=VALUE`, Cargo
-  için `--feature=NAME` ve Python projeleri için `--without-frontend`.
 - **Kaynak bütünlüğü (isteğe bağlı):** Klon, hata durumunda duran bir güncelleme
   ile yenilenir, `git fsck` ve temiz çalışma ağacıyla denetlenir ve derleme
   ağacı doğrulanmış commit ile eşleşmelidir. `--require-signature` imzasız
@@ -155,12 +147,11 @@ kullanılabiliyor.
 - İsteğe bağlı başsız mod: `git2pkg --cli <url> [seçenekler]`. Arayüz her zaman
   deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
   `--release`, paket sürümünden Git anlık görüntü ekini kaldırır (`2.2.4.g14e6df0` -> `2.2.4`); sondaki `devel` gibi bir geliştirme işareti de kaldırılır (`2.1.5devel` -> `2.1.5`). Arayüz aynı anahtarı „Git hash olmadan paket sürümü“ onay kutusu olarak sunar.
-- CLI'de açık derleme seçenekleri: CMake/Meson için `--define=KEY=VALUE`
-  (yinelenebilir), Cargo için `--feature=NAME` (yinelenebilir) ve Python
-  projeleri için `--without-frontend`. `--require-signature` geçerli bir Git
-  imzası ister, `--isolated-source` `.git` olmadan bir `git archive` üzerinden
-  derler. `--preflight`, bildirilen asgari
-  sürümleri denetler ve 0 (karşılandı), 3 (gereksinim karşılanmadı) veya
+- **CLI seçenekleri:** CMake/Meson için `--define=KEY=VALUE` (yinelenebilir),
+  Cargo için `--feature=NAME` (yinelenebilir) ve Python projeleri için
+  `--without-frontend`. `--preflight` (GUI: **Gereksinimleri denetle**),
+  bildirilen CMake, Meson, Rust, Python ve Node asgari sürümlerini hedef
+  imajla karşılaştırır ve 0 (karşılandı), 3 (gereksinim karşılanmadı) veya
   2 (ön denetim başarısız) koduyla çıkar.
 - Çok izli projeler: Tarayıcı, ana derleme sistemini ve bulduğu yan izleri günlüğe yazar
   (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). `src-ui/` veya `frontend/` altındaki
@@ -260,7 +251,8 @@ sudo zypper install rpm-build cargo rust pkgconf-pkg-config \
 sudo zypper install ~/rpmbuild/RPMS/*/git2pkg-*.rpm
 ```
 
-## Proje yapısı
+<details>
+<summary><strong>Proje yapısı</strong></summary>
 
 ```
 src/
@@ -285,7 +277,10 @@ debian/              Debian/Ubuntu paketleme (dpkg-buildpackage)
 .gitlab-ci.yml       GitLab CI derleme ve paketleme işi
 ```
 
-## CI / Sürümler
+</details>
+
+<details>
+<summary><strong>CI ve sürümler</strong></summary>
 
 `v*` ile eşleşen bir etiket `.github/workflows/release.yml` akışını tetikler.
 İş akışı Linux `x86_64` ikilisini `ubuntu-24.04` üzerinde derler,
@@ -293,6 +288,8 @@ debian/              Debian/Ubuntu paketleme (dpkg-buildpackage)
 GitHub sürümüne ekler. Alpha etiketleri dahili anlık görüntülerdir ve atlanır;
 beta, sürüm adayı ve kararlı etiketler yayımlanır (beta/RC ön sürüm olarak).
 `.gitlab-ci.yml` aynı arşivi GitLab'da derler ve iş çıktısı olarak sunar.
+
+</details>
 
 ## Katkı ve çeviriler
 
@@ -338,10 +335,6 @@ olmadan da aynı şekilde çalışır.
 > [!IMPORTANT]
 > **Proje Kapsamı ve Tek Kişilik Geliştirme:** `git2pkg`, boş zamanlarımda geliştirdiğim bağımsız bir tek kişilik hobi projesidir. Destek sözü ve garantili yanıt süresi yoktur. Beta aşamasından itibaren sağlanacak destek yalnızca desteklenen ana dağıtım aileleriyle (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** ve **openSUSE**) sınırlıdır. Diğer dağıtımlar çalışabilir ancak test edilen destek matrisinin dışındadır.
 
-## Teşekkürler ve şeffaflık
-
-Bu projenin fikri bana ait; yönünü belirledim, testlerini yaptım ve hataları analiz ettim — ancak kaynak kodun neredeyse tamamı yapay zeka araçlarının yardımıyla oluşturuldu. Bunu özellikle açık ve dürüstçe belirtmek istiyorum.
-
 ## Lisans
 
 GPL-3.0-or-later — bkz. [LICENSE](LICENSE). `assets/` içindeki Noto Sans ve
@@ -350,6 +343,8 @@ Noto Sans Mono yazı tipi dosyaları SIL Open Font License 1.1 ile lisanslıdır
 ## Teşekkürler
 
 <a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode ve DeepSeek V4.1 Flash 1017" height="28"></a>
+
+Bu projenin fikri bana ait; yönünü belirledim, testlerini yaptım ve hataları analiz ettim — ancak kaynak kodun neredeyse tamamı yapay zeka araçlarının yardımıyla oluşturuldu. Bunu özellikle açık ve dürüstçe belirtmek istiyorum.
 
 `git2pkg`, yapay zeka aracı [OpenCode](https://opencode.ai) ve **DeepSeek V4.1 Flash 1017** modelinin yardımıyla yazıldı. Geliştiricinin bilgisayarında yerel olarak çalıştı; kodun ve testlerin yazılmasına yardımcı oldu.
 

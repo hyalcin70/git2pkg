@@ -50,29 +50,28 @@ partie du périmètre de support testé.
 | Recherche des dépendances | Paquets de la distribution dans le conteneur cible, vérifiés après installation |
 | Non pris en charge | Chaînes d'outils embarquées/microcontrôleurs, applications mobiles, applications web, plugins d'IDE, modules du noyau, compilations pour une autre architecture, SDK propriétaires non installables dans le conteneur, conformité garantie aux politiques d'empaquetage de la distribution |
 
-> **ⓘ Information**
+> **Remarque**
 >
-> **« La disponibilité du code source ne suffit pas à garantir la prise en charge de Linux. »**
->
-> Mais : git2pkg prend en charge les projets qui ciblent officiellement Linux.
-> Ce qui compte est la déclaration de support du projet lui-même, et non la
+> La disponibilité du code source ne suffit pas à garantir la prise en charge de
+> Linux. `git2pkg` prend en charge les projets qui ciblent officiellement Linux :
+> ce qui compte est la déclaration de support du projet lui-même, et non la
 > disponibilité de son code source.
->
-> <details>
-> <summary>Détail : Que contient la matrice de prise en charge ?</summary>
->
-> - ✓ **Projets officiellement ciblés Linux** (pris en charge par git2pkg).
-> - ✗ **Les projets exclusivement Windows/macOS** et **les ports uniquement
->   communautaires** sont hors de la matrice de prise en charge.
->
-> </details>
+
+<details>
+<summary>Que contient la matrice de prise en charge ?</summary>
+
+- ✓ **Projets officiellement ciblés Linux** (pris en charge par git2pkg).
+- ✗ **Les projets exclusivement Windows/macOS** et **les ports uniquement
+  communautaires** sont hors de la matrice de prise en charge.
+
+</details>
 
 `git2pkg` ne remplace ni l'empaquetage de la distribution, ni AUR, ni Flatpak, ni
 un audit de sécurité. Il compile ce qu'il peut compiler de manière fiable,
 signale clairement le reste, et le paquet produit doit être testé sur la
 distribution cible.
 
-## Pourquoi je l'ai créé
+## Pourquoi git2pkg
 
 J'adore découvrir de nouveaux outils open source sur GitHub, GitLab et ailleurs,
 mais je ne voulais pas encombrer mon système principal avec des dizaines de
@@ -93,12 +92,6 @@ simple interface graphique.
   sélectionnées ; seules les valeurs que vous modifiez sont transmises à la
   compilation. Une action Actualiser met à jour le clone en cache et conserve
   les choix des options qui existent encore.
-- **Contrôle préalable :** `--preflight` dans la CLI ou **Vérifier les
-  prérequis** dans l'interface compare les minimums déclarés pour CMake, Meson,
-  Rust, Python et Node avec l'image cible. Le code de sortie 3 signifie qu'une
-  exigence déclarée n'est pas satisfaite.
-- **Options de compilation explicites :** `--define=KEY=VALUE` pour CMake/Meson,
-  `--feature=NAME` pour Cargo et `--without-frontend` pour les projets Python.
 - **Intégrité de la source (facultatif) :** le clone est actualisé en mode
   strict, vérifié avec `git fsck` et un arbre de travail propre, et l'arbre de
   compilation doit correspondre au commit vérifié. `--require-signature`
@@ -171,13 +164,12 @@ simple interface graphique.
   développement final comme `devel` est également retiré (`2.1.5devel` devient
   `2.1.5`). L'interface propose le même réglage via la case « Version du paquet
   sans hash Git ».
-- Options de compilation explicites dans la CLI : `--define=KEY=VALUE`
-  (répétable) pour CMake/Meson, `--feature=NAME` (répétable) pour Cargo et
-  `--without-frontend` pour les projets Python. `--require-signature` exige une
-  signature Git valide ; `--isolated-source` compile depuis un `git archive`
-  sans `.git`. `--preflight` vérifie les
-  versions minimales déclarées et se termine avec 0 (satisfaites), 3 (exigence
-  non satisfaite) ou 2 (échec du contrôle préalable).
+- **Options de la CLI :** `--define=KEY=VALUE` (répétable) pour CMake/Meson,
+  `--feature=NAME` (répétable) pour Cargo et `--without-frontend` pour les
+  projets Python. `--preflight` (interface : **Vérifier les prérequis**)
+  compare les minimums déclarés pour CMake, Meson, Rust, Python et Node avec
+  l'image cible et se termine avec 0 (satisfaites), 3 (exigence non satisfaite)
+  ou 2 (échec du contrôle préalable).
 - Projets multi-pistes : le scanner journalise le système de compilation principal et les pistes
   secondaires détectées (`[profile] primary=python, side_tracks=[web-frontend:pnpm]`). Un frontend web
   dans `src-ui/` ou `frontend/` est compilé avec npm, pnpm ou yarn, et ses fichiers compilés sont inclus
@@ -278,7 +270,8 @@ sudo zypper install rpm-build cargo rust pkgconf-pkg-config \
 sudo zypper install ~/rpmbuild/RPMS/*/git2pkg-*.rpm
 ```
 
-## Structure du projet
+<details>
+<summary><strong>Structure du projet</strong></summary>
 
 ```
 src/
@@ -303,7 +296,10 @@ debian/              empaquetage Debian/Ubuntu (dpkg-buildpackage)
 .gitlab-ci.yml       compilation et paquetage GitLab CI
 ```
 
-## CI / Releases
+</details>
+
+<details>
+<summary><strong>CI et releases</strong></summary>
 
 Un tag `v*` déclenche `.github/workflows/release.yml`. Le job compile le binaire
 Linux `x86_64` sur `ubuntu-24.04`, génère `git2pkg-linux-x86_64.tar.gz` et son
@@ -311,6 +307,8 @@ Linux `x86_64` sur `ubuntu-24.04`, génère `git2pkg-linux-x86_64.tar.gz` et son
 instantanés internes et sont ignorés ; les tags beta, release candidate et
 stables sont publiés (beta/RC en pré-release). `.gitlab-ci.yml` construit la
 même archive sur GitLab et l'expose comme artefact de tâche.
+
+</details>
 
 ## Contribuer et traductions
 
@@ -354,10 +352,6 @@ fonctionne exactement de la même manière avec ou sans tout cela.
 > [!IMPORTANT]
 > **Périmètre du projet et développement en solo :** `git2pkg` est un projet personnel indépendant développé sur mon temps libre. Il n'y a aucune promesse de support ni de délai de réponse garanti. À partir de la phase Beta, le support (selon disponibilité) se concentrera strictement sur les grandes familles de distributions prises en charge (**Arch / CachyOS**, **Debian / Ubuntu / Linux Mint**, **Fedora / Red Hat** et **openSUSE**). D'autres distributions peuvent fonctionner, mais ne font pas partie de la matrice de support testée.
 
-## Remerciements et transparence
-
-J’ai eu l’idée de ce projet, j’en ai orienté le développement, effectué les tests et analysé les bugs — tandis que la quasi-totalité du code source a été générée à l’aide d’outils d’IA. Je tiens à le dire ouvertement et honnêtement.
-
 ## Licence
 
 GPL-3.0-or-later — voir [LICENSE](LICENSE). Les fichiers de polices Noto Sans
@@ -366,6 +360,8 @@ et Noto Sans Mono dans `assets/` sont sous SIL Open Font License 1.1.
 ## Remerciements
 
 <a href="https://opencode.ai"><img src="assets/badges/opencode-deepseek.svg" alt="OpenCode avec DeepSeek V4.1 Flash 1017" height="28"></a>
+
+J’ai eu l’idée de ce projet, j’en ai orienté le développement, effectué les tests et analysé les bugs — tandis que la quasi-totalité du code source a été générée à l’aide d’outils d’IA. Je tiens à le dire ouvertement et honnêtement.
 
 `git2pkg` a été écrit avec l’aide de l’outil d’IA [OpenCode](https://opencode.ai) et du modèle **DeepSeek V4.1 Flash 1017**. Il a tourné en local sur l’ordinateur du développeur et a aidé à écrire le code et les tests.
 
