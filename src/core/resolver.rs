@@ -3884,6 +3884,12 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     // Meson prints `Program 'foo' found: NO` and also the unquoted path form
     // `Program /usr/bin/foo found: NO`; the basename is the tool.
     let meson_program_re = compiled_regex(r"(?i)program\s+'?([^'\s]+)'?\s+found:\s*NO");
+    // A `found: NO` line is usually an optional feature summary. Only when the
+    // same configure aborts with "You need to have <name> installed" is the
+    // module required; the found line names the exact pkg-config module.
+    let meson_found_no_re =
+        compiled_regex(r"(?i)run-time dependency\s+'?([A-Za-z0-9_+.\-]+)'?\s+found:\s*NO");
+    let meson_need_re = compiled_regex(r"(?i)you need to have\s+([A-Za-z0-9_+.\-]+)\s+installed");
     // Some Meson versions omit the `Program ...` line and only report the
     // broken tool variable. The path names the missing tool as well.
     let meson_tool_variable_re =
@@ -3912,6 +3918,7 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let mut in_cmake_error = false;
     let mut cmake_block_has_module = false;
     let mut meson_wrap_dependency: Option<String> = None;
+    let mut meson_missing_dependency: Option<String> = None;
 
     for line in output.lines() {
         let trimmed = line.trim();
@@ -4000,6 +4007,17 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
         }
         for caps in meson_dep_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
+        }
+        if let Some(caps) = meson_found_no_re.captures(trimmed) {
+            meson_missing_dependency = Some(caps[1].to_string());
+        }
+        if let Some(caps) = meson_need_re.captures(trimmed) {
+            let base = &caps[1];
+            if let Some(module) = meson_missing_dependency.take() {
+                if module.starts_with(base) {
+                    push_unique(&mut deps, MissingDep::PkgConfig(module));
+                }
+            }
         }
         for caps in meson_program_re.captures_iter(trimmed) {
             let raw = &caps[1];
@@ -5380,6 +5398,16 @@ mod tests {
             analyze_output(output).contains(&MissingDep::Library("ncurses".into())),
             "{:?}",
             analyze_output(output)
+        );
+    }
+
+    #[test]
+    fn a_required_meson_dependency_found_no_is_installed() {
+        let output = "Run-time dependency gobject-introspection-1.0 found: NO (tried pkg-config and cmake)\nsample-app/meson.build:103:6: ERROR: Problem encountered: You need to have gobject-introspection installed to generate Gir data. Disable it with -Dintrospection=false if you don't want to.\n";
+        let deps = analyze_output(output);
+        assert!(
+            deps.contains(&MissingDep::PkgConfig("gobject-introspection-1.0".into())),
+            "{deps:?}"
         );
     }
 
