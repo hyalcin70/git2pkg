@@ -923,6 +923,14 @@ prohibited by rule 2.
    Build logs, diagnostics and test function names are English as well. A German
    string in a log line or a CLI message is a bug.
 
+9. **Maintainer authorization.** The maintainer decides who does what. No agent
+   may add or change a rule, edit a file, run a build or test, delete data, or
+   push a commit, tag or release without the maintainer's explicit prior
+   approval. When an agent believes a rule addition or any action is needed, it
+   must ask first and wait for an explicit yes. Silence, a general instruction,
+   an earlier approval or an inference from context is not consent for a new
+   action.
+
 Additional practical rules:
 
 - Create physical backups in a folder outside the repository when a backup is
