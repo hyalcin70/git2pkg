@@ -3821,6 +3821,9 @@ fn is_package_manager_noise(line: &str) -> bool {
 
 pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let header_re = compiled_regex(r"fatal error:\s*([^\s:]+):\s*No such file or directory");
+    // g-ir-scanner: "Couldn't find include 'GObject-2.0.gir'". It is a data
+    // file like a header; the package file database names its owner.
+    let gir_include_re = compiled_regex(r#"(?i)couldn't find include\s+'([^']+\.gir)'"#);
     let pkg_re = compiled_regex(r"No package '([^']+)' found");
     // CMake's FindPkgConfig: "None of the required 'fftw3' found".
     let pkg_required_re = compiled_regex(r"None of the required '([^']+)' found");
@@ -3960,6 +3963,15 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
 
         for caps in header_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::Header(caps[1].to_string()));
+        }
+        for caps in gir_include_re.captures_iter(trimmed) {
+            let name = &caps[1];
+            if name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._+-/".contains(c))
+            {
+                push_unique(&mut deps, MissingDep::Header(name.to_string()));
+            }
         }
         for caps in pkg_re.captures_iter(trimmed) {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
@@ -5389,6 +5401,17 @@ mod tests {
             lines[0]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_gir_include_maps_to_a_file_dependency() {
+        let output =
+            "Couldn't find include 'GObject-2.0.gir' (search path: ['/usr/share/gir-1.0'])\n";
+        let deps = analyze_output(output);
+        assert!(
+            deps.contains(&MissingDep::Header("GObject-2.0.gir".into())),
+            "{deps:?}"
+        );
     }
 
     #[test]

@@ -3571,12 +3571,7 @@ fn verify_dependency(
             {
                 return None;
             }
-            // Not only /usr/include: some packages install headers deeper
-            // (e.g. /usr/include/<arch>/... or /usr/lib/.../include).
-            let command = format!(
-                "find /usr /usr/local -maxdepth 8 -path '*/include/*' -name {} -print -quit 2>/dev/null",
-                shell_quote(base)
-            );
+            let command = artifact_file_command(base);
             container
                 .exec(&command, tx)
                 .ok()
@@ -5307,6 +5302,18 @@ fn owner_query(manager: &str, path: &str) -> Option<String> {
     })
 }
 
+/// Command that locates a dependency file by base name.
+///
+/// Not only `/usr/include`: some packages install headers deeper
+/// (e.g. `/usr/include/<arch>/...` or `/usr/lib/.../include`), and
+/// GObject-Introspection data lives under `share/gir-1.0`.
+fn artifact_file_command(base: &str) -> String {
+    format!(
+        "find /usr /usr/local -maxdepth 8 \\( -path '*/include/*' -o -path '*/gir-1.0/*' \\) -name {} -print -quit 2>/dev/null",
+        shell_quote(base)
+    )
+}
+
 /// Package that owns the artifact of a dependency inside the container.
 ///
 /// A candidate can make an artifact appear without shipping it: it pulls a
@@ -5328,10 +5335,7 @@ fn artifact_owner(
             {
                 return None;
             }
-            let command = format!(
-                "find /usr /usr/local -maxdepth 8 -path '*/include/*' -name {} -print -quit 2>/dev/null",
-                shell_quote(base)
-            );
+            let command = artifact_file_command(base);
             first_output_line(&container.exec(&command, tx).ok()?)?
         }
         MissingDep::PkgConfig(name) => {
@@ -13238,6 +13242,14 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(step.contains("./bootstrap || exit 1"));
         assert!(step.contains("[ -x ./autogen.sh ]"));
         assert!(step.contains("autoreconf -fi"));
+    }
+
+    #[test]
+    fn artifact_file_search_covers_headers_and_gir_data() {
+        let command = artifact_file_command("Example-1.0.gir");
+        assert!(command.contains("*/include/*"), "{command}");
+        assert!(command.contains("*/gir-1.0/*"), "{command}");
+        assert!(command.contains("'Example-1.0.gir'"), "{command}");
     }
 
     #[test]
