@@ -1,3 +1,20 @@
+git2pkg (0.2.0~beta.23) unstable; urgency=medium
+
+  * Install the curses development package when an Autotools configure
+    reports "No curses lib was found".
+  * Recognize a missing Meson program in quoted and unquoted form, including
+    a broken tool variable, and install the package that owns the tool.
+  * Install the exact pkg-config module when a Meson configure aborts with
+    "You need to have <name> installed".
+  * Treat a missing .gir include reported by g-ir-scanner as a file
+    dependency and install its owner; the artifact search also covers
+    share/gir-1.0.
+  * Ignore quality flags from a project's build scripts and CI files
+    (*_CLANG_TIDY, CMAKE_COMPILE_WARNING_AS_ERROR) instead of applying them
+    as distribution build configuration.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Wed, 09 Dec 2026 12:00:00 +0100
+
 git2pkg (0.2.0~beta.22) unstable; urgency=medium
 
   * Verify the cloned source before building: the cache update is fail-closed,

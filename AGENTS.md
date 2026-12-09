@@ -139,6 +139,15 @@ the repository structure or the workflow changes.
   (exported as `CFLAGS`/`CXXFLAGS`). For pkg-config dependencies the `cflags`
   from `pkg-config` are added the same way. This is intentionally generic: never
   add project-specific include paths or macro definitions by name.
+- Dependency patterns stay generic: an Autotools configure that aborts with
+  `No curses lib was found` installs the curses development package; a Meson
+  `Program <path> found: NO` (quoted, unquoted or a broken tool variable)
+  installs the owner of the missing tool; a required Meson dependency that the
+  configure aborts on (`You need to have <name> installed`) installs that
+  pkg-config module, while optional `found: NO` lines are ignored; a missing
+  `.gir` include reported by `g-ir-scanner` is a file dependency whose owner
+  the package database names. The artifact search used for verification and
+  for the owner query covers `share/gir-1.0` as well as include directories.
 - A failed build overrides a dependency probe that wrongly reported the
   package as found; a probe is not proof when the build still fails. A missing
   "tool" for which no program appears but a pkg-config module of the same name
@@ -452,6 +461,9 @@ the repository structure or the workflow changes.
   need shell variables are skipped. The same switches are also read from the
   project's CI files (`.github/workflows`, `.gitlab-ci.yml`); jobs whose
   `runs-on` names another platform are skipped, so only Linux intent is used.
+  Developer and quality switches (`*_CLANG_TIDY`,
+  `CMAKE_COMPILE_WARNING_AS_ERROR`) are not distribution build configuration
+  and are ignored.
 - Autotools projects without a pre-generated `configure` run their own
   `./bootstrap` or `./autogen.sh` first (GNU projects fetch gnulib there), then
   `autoreconf -fi`. The rustup healing only applies to Cargo projects - learned
@@ -1062,11 +1074,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.22`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.23`)
 
-Current release: `v0.2.0-beta.22`.
+Current release: `v0.2.0-beta.23`.
 
-Completed through `beta.21`: see Git history and the published changelogs; the
+Completed through `beta.22`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.
