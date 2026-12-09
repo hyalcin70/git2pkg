@@ -3881,7 +3881,13 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let meson_wrap_re = compiled_regex(
         r"(?i)Looking for a fallback subproject for the dependency\s+([A-Za-z0-9_+.\-]+)",
     );
-    let meson_program_re = compiled_regex(r"(?i)program\s+'([^']+)'\s+found:\s*NO");
+    // Meson prints `Program 'foo' found: NO` and also the unquoted path form
+    // `Program /usr/bin/foo found: NO`; the basename is the tool.
+    let meson_program_re = compiled_regex(r"(?i)program\s+'?([^'\s]+)'?\s+found:\s*NO");
+    // Some Meson versions omit the `Program ...` line and only report the
+    // broken tool variable. The path names the missing tool as well.
+    let meson_tool_variable_re =
+        compiled_regex(r#"(?i)tool variable\s+'[^']+'\s+contains erroneous value:\s*'([^']+)'"#);
     // A shell configure step prints many "Checking for package X... not
     // found" lines, including alternatives the project accepts (json vs
     // json-c) and optional features. Only the explicit "You need package X in
@@ -3996,7 +4002,15 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
             push_unique(&mut deps, MissingDep::PkgConfig(caps[1].to_string()));
         }
         for caps in meson_program_re.captures_iter(trimmed) {
-            let name = &caps[1];
+            let raw = &caps[1];
+            let name = raw.rsplit('/').next().unwrap_or(raw);
+            if !is_generic_tool_word(name) {
+                push_unique(&mut deps, MissingDep::Tool(name.to_string()));
+            }
+        }
+        for caps in meson_tool_variable_re.captures_iter(trimmed) {
+            let raw = &caps[1];
+            let name = raw.rsplit('/').next().unwrap_or(raw);
             if !is_generic_tool_word(name) {
                 push_unique(&mut deps, MissingDep::Tool(name.to_string()));
             }
@@ -4120,6 +4134,13 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
                 continue;
             }
             push_unique(&mut deps, MissingDep::Library(name.to_string()));
+        }
+        // Autoconf projects (nano, and others) abort with a multi-line message
+        // that the generic `cannot find required ... library` pattern misses.
+        if lower.contains("no curses lib was found")
+            || lower.contains("please install the curses header files")
+        {
+            push_unique(&mut deps, MissingDep::Library("ncurses".to_string()));
         }
         if !lower.contains("-- found ") {
             for caps in library_re.captures_iter(trimmed) {
@@ -5350,6 +5371,27 @@ mod tests {
             lines[0]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autotools_curses_error_maps_to_ncurses() {
+        let output = "configure: error: \n *** No curses lib was found.  Please install the curses header files\n *** from libncurses-dev (Debian), ncurses-devel (Fedora), or similar.\n";
+        assert!(
+            analyze_output(output).contains(&MissingDep::Library("ncurses".into())),
+            "{:?}",
+            analyze_output(output)
+        );
+    }
+
+    #[test]
+    fn a_meson_program_without_quotes_is_a_missing_tool() {
+        let output = "Program /usr/bin/gdbus-codegen found: NO\nsample-app/meson.build:10:28: ERROR: Dependency 'gio-2.0' tool variable 'gdbus_codegen' contains erroneous value: '/usr/bin/gdbus-codegen'\n";
+        let deps = analyze_output(output);
+        assert!(
+            deps.iter()
+                .any(|dep| matches!(dep, MissingDep::Tool(name) if name == "gdbus-codegen")),
+            "{deps:?}"
+        );
     }
 
     #[test]

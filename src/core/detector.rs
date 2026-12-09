@@ -500,6 +500,7 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
                 || name.len() > 48
                 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 || BLOCKED_FLAGS.contains(&name)
+                || is_developer_cmake_flag(name)
             {
                 continue;
             }
@@ -617,6 +618,9 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
                 ) {
                     continue;
                 }
+                if is_developer_cmake_flag(name) {
+                    continue;
+                }
                 if name.is_empty()
                     || value.is_empty()
                     || name.len() > 48
@@ -636,6 +640,13 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
         }
     }
     flags
+}
+
+/// A developer/quality gate does not describe the distribution build and may
+/// require tools (clang-tidy) that a package build does not install.
+fn is_developer_cmake_flag(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.ends_with("_CLANG_TIDY") || upper == "CMAKE_COMPILE_WARNING_AS_ERROR"
 }
 
 /// Flags from build scripts and CI merged, without duplicates.
@@ -1359,7 +1370,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
         std::fs::write(
             root.join(".github/workflows/linux.yml"),
-            "jobs:\n  linux:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmake -S . -B build -DUSE_GTK=3 -DSHARED=ON\n",
+            "jobs:\n  linux:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmake -S . -B build -DUSE_GTK=3 -DSHARED=ON -DNINJA_CLANG_TIDY=1 -DCMAKE_COMPILE_WARNING_AS_ERROR=1\n",
         )
         .unwrap();
         std::fs::write(
@@ -1371,6 +1382,16 @@ mod tests {
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DSHARED=ON".to_string()), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("MAC_ONLY")), "{flags:?}");
+        assert!(
+            !flags.iter().any(|f| f.contains("NINJA_CLANG_TIDY")),
+            "{flags:?}"
+        );
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("CMAKE_COMPILE_WARNING_AS_ERROR")),
+            "{flags:?}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1381,7 +1402,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("build_linux.sh"),
-            "cmake -S . -B build -DUSE_GTK=3 -DSTATIC=ON \\\n  -DCMAKE_INSTALL_PREFIX=/usr -DVALUE=\"${NOPE}\" -DCOUNT=2\n",
+            "cmake -S . -B build -DUSE_GTK=3 -DSTATIC=ON \\\n  -DCMAKE_INSTALL_PREFIX=/usr -DVALUE=\"${NOPE}\" -DCOUNT=2 -DCMAKE_CXX_CLANG_TIDY=clang-tidy -DCMAKE_COMPILE_WARNING_AS_ERROR=1\n",
         )
         .unwrap();
         std::fs::write(root.join("README.txt"), "-DIGNORED=1").unwrap();
@@ -1394,6 +1415,13 @@ mod tests {
         assert!(flags.contains(&"-DUSE_TOOLKIT=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DCOUNT=2".to_string()), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("CMAKE_INSTALL_PREFIX")));
+        assert!(!flags.iter().any(|f| f.contains("CLANG_TIDY")), "{flags:?}");
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("CMAKE_COMPILE_WARNING_AS_ERROR")),
+            "{flags:?}"
+        );
         assert!(!flags.iter().any(|f| f.contains("NOPE")));
         // Conflicting branches: the switch is not taken over at all.
         std::fs::write(
