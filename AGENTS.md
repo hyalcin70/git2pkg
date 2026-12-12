@@ -959,8 +959,10 @@ Additional practical rules:
   the selected binaries are compiled. If that targeted build fails, fall back
   to the full workspace build.
 - Package metadata (description, license, URL) is read from the project
-  manifests (`Cargo.toml`, `pyproject.toml`, Python `setup.cfg`/`setup.py`,
-  CMake, nfpm) and desktop files;
+  manifests (`Cargo.toml`, `pyproject.toml`, nfpm) and desktop files; Python
+  `setup.cfg` (`[metadata] description`) and `setup.py` (`setup(description=...)`)
+  supply only the description, never name, license or URL. CMake contributes the
+  version, not these three fields.
   `README*`, `LICENSE*`, `NOTICE*` and `THIRD-PARTY*` are staged. Never use the
   builder's own GPL license as a project fallback.
 - `install.sh` writes the user-level entry as `git2pkg-local.desktop`
@@ -1075,11 +1077,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.23`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.24`)
 
-Current release: `v0.2.0-beta.23`.
+Current release: `v0.2.0-beta.24`.
 
-Completed through `beta.22`: see Git history and the published changelogs; the
+Completed through `beta.23`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

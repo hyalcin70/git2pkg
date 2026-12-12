@@ -1,3 +1,14 @@
+git2pkg (0.2.0~beta.24) unstable; urgency=medium
+
+  * Read the project description from Python packaging metadata: setup.cfg
+    ([metadata] description) and setup.py (description=...). Arch pkgdesc,
+    Debian Description and the RPM Summary show the project's own text
+    instead of the placeholder "Built by git2pkg".
+  * Documentation: the metadata sources and their limits are explicit; Python
+    metadata and CMake never supply name, license or URL.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 12 Dec 2026 17:10:00 +0100
+
 git2pkg (0.2.0~beta.23) unstable; urgency=medium
 
   * Install the curses development package when an Autotools configure
