@@ -8424,6 +8424,43 @@ fn toml_string_field(text: &str, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// `description` from the `[metadata]` section of a Python `setup.cfg`.
+fn setup_cfg_description(text: &str) -> Option<String> {
+    let mut in_metadata = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(section) = trimmed
+            .strip_prefix('[')
+            .and_then(|value| value.strip_suffix(']'))
+        {
+            in_metadata = section.trim() == "metadata";
+            continue;
+        }
+        if !in_metadata {
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once('=') {
+            if key.trim().eq_ignore_ascii_case("description") {
+                let value = metadata_text(value.trim());
+                if !value.is_empty() {
+                    return Some(value);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `description="..."` in a Python `setup.py` `setup(...)` call.
+fn setup_py_description(text: &str) -> Option<String> {
+    let pattern = r#"(?m)^\s*description\s*=\s*[rRuU]?["']([^"']+)["']"#;
+    Regex::new(pattern)
+        .ok()?
+        .captures(text)
+        .map(|caps| metadata_text(&caps[1]))
+        .filter(|value| !value.is_empty())
+}
+
 fn yaml_string_field(text: &str, key: &str) -> Option<String> {
     let pattern = format!(r#"(?m)^\s*{}\s*:\s*([^|>#\n][^\n#]*)$"#, regex::escape(key));
     Regex::new(&pattern)
@@ -8705,6 +8742,16 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
     } else {
         fs::read_to_string(src.join("pyproject.toml")).ok()
     };
+    let setup_cfg = if src.as_os_str().is_empty() {
+        None
+    } else {
+        fs::read_to_string(src.join("setup.cfg")).ok()
+    };
+    let setup_py = if src.as_os_str().is_empty() {
+        None
+    } else {
+        fs::read_to_string(src.join("setup.py")).ok()
+    };
     let (nfpm_description, nfpm_license, nfpm_url) = if src.as_os_str().is_empty() {
         (None, None, None)
     } else {
@@ -8721,6 +8768,8 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
                 .as_deref()
                 .and_then(|text| toml_string_field(text, "description"))
         })
+        .or_else(|| setup_cfg.as_deref().and_then(setup_cfg_description))
+        .or_else(|| setup_py.as_deref().and_then(setup_py_description))
         .or_else(|| {
             if src.as_os_str().is_empty() {
                 None
@@ -13572,6 +13621,18 @@ chmod +x "$G2P_BIN/pnpm""#,
     }
 
     #[test]
+    fn python_setup_metadata_provides_the_description() {
+        let cfg = "[metadata]\nname = Example\nlicense = MIT\ndescription = A sample tool\n";
+        assert_eq!(setup_cfg_description(cfg).as_deref(), Some("A sample tool"));
+        assert_eq!(
+            setup_cfg_description("[options]\ndescription = ignored\n"),
+            None
+        );
+        let py = "setup(\n    name=\"Example\",\n    description=\"A sample tool\",\n)\n";
+        assert_eq!(setup_py_description(py).as_deref(), Some("A sample tool"));
+    }
+
+    #[test]
     fn project_metadata_read_from_manifests() {
         let root = std::env::temp_dir().join(format!(
             "git2pkg-metadata-{}-{}",
@@ -13599,6 +13660,27 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert_eq!(identity.license, "Apache-2.0");
         assert_eq!(identity.url, "https://example.com/app");
         assert_eq!(identity.description, "A sample app");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn project_identity_reads_python_setup_description() {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-setup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("setup.py"),
+            "setup(\n    name=\"Example\",\n    description=\"A sample tool\",\n)\n",
+        )
+        .unwrap();
+        let identity = project_identity("https://example.com/example", &root, false);
+        assert_eq!(identity.description, "A sample tool");
         let _ = fs::remove_dir_all(root);
     }
 

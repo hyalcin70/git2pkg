@@ -959,7 +959,8 @@ Additional practical rules:
   the selected binaries are compiled. If that targeted build fails, fall back
   to the full workspace build.
 - Package metadata (description, license, URL) is read from the project
-  manifests (`Cargo.toml`, `pyproject.toml`, CMake, nfpm) and desktop files;
+  manifests (`Cargo.toml`, `pyproject.toml`, Python `setup.cfg`/`setup.py`,
+  CMake, nfpm) and desktop files;
   `README*`, `LICENSE*`, `NOTICE*` and `THIRD-PARTY*` are staged. Never use the
   builder's own GPL license as a project fallback.
 - `install.sh` writes the user-level entry as `git2pkg-local.desktop`
