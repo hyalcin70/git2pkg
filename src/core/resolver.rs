@@ -3846,6 +3846,11 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     );
     let cmd_tool_re = compiled_regex(r"(?i)command not found:\s*([A-Za-z0-9_+\-]+)");
     let shell_cmd_re = compiled_regex(r"(?i)([A-Za-z0-9_.\-]+):\s*command not found");
+    // GNU make reports a command that cannot be executed as
+    // `make[1]: <tool>: No such file or directory` (exit status 127).
+    let make_tool_re = compiled_regex(
+        r"(?im)^\s*make(?:\[\d+\])?:\s+([A-Za-z0-9_+.\-]+):\s*No such file or directory",
+    );
     let tool_quoted_re =
         compiled_regex(r#"(?i)(?:tool|executable|program)\s+['\"]([A-Za-z0-9_+.\-]+)['\"]"#);
     // CMake: "Example-Tool requested but executable not found".
@@ -4148,6 +4153,12 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
             }
         }
         for caps in shell_cmd_re.captures_iter(trimmed) {
+            let name = &caps[1];
+            if !is_generic_tool_word(name) {
+                push_unique(&mut deps, MissingDep::Tool(name.to_string()));
+            }
+        }
+        for caps in make_tool_re.captures_iter(trimmed) {
             let name = &caps[1];
             if !is_generic_tool_word(name) {
                 push_unique(&mut deps, MissingDep::Tool(name.to_string()));
@@ -5401,6 +5412,13 @@ mod tests {
             lines[0]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_make_command_missing_is_a_tool_dependency() {
+        let output = "make[1]: Entering directory '/work/src/example-ui'\nmake[1]: npm: No such file or directory\nmake[1]: *** [Makefile:6: dist] Error 127\nmake: *** [Makefile:70: build-ui] Error 2\n";
+        let deps = analyze_output(output);
+        assert!(deps.contains(&MissingDep::Tool("npm".into())), "{deps:?}");
     }
 
     #[test]

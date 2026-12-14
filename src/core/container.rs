@@ -9882,6 +9882,14 @@ fn build_script_full(
         .map(|p| sanitize_package(p))
         .filter(|p| !p.is_empty())
         .collect();
+    // Only Cargo projects build into the shared cache directory. Make,
+    // Autotools or CMake projects may call cargo themselves and install from
+    // their own target directory (./target/release); a redirect breaks them.
+    let cargo_target_dir = if *system == BuildSystem::Cargo {
+        "export CARGO_TARGET_DIR=/work/cargo-target"
+    } else {
+        ""
+    };
     let mut lines: Vec<String> = vec![
         "#!/usr/bin/env bash".to_string(),
         "set -e".to_string(),
@@ -9895,7 +9903,7 @@ fn build_script_full(
         "trap 'code=$?; echo \"[err] line $LINENO: $BASH_COMMAND (exit $code)\" >&2' ERR"
             .to_string(),
         "export CMAKE_POLICY_VERSION_MINIMUM=3.5".to_string(),
-        "export CARGO_TARGET_DIR=/work/cargo-target".to_string(),
+        cargo_target_dir.to_string(),
         "export CARGO_HOME=/work/cargo-home".to_string(),
         "export CCACHE_DIR=/work/ccache".to_string(),
         "export PIP_BREAK_SYSTEM_PACKAGES=1".to_string(),
@@ -12543,6 +12551,28 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(!static_archive_was_inspected(
             "CMake Error: The following variables are used in this project: EXAMPLE_DIR\n"
         ));
+    }
+
+    #[test]
+    fn cargo_target_dir_is_only_forced_for_cargo_projects() {
+        let config = config(DistroFamily::Arch, TargetFormat::NativePackage);
+        let cargo = build_script(&config, &BuildSystem::Cargo, &[]);
+        assert!(
+            cargo.contains("export CARGO_TARGET_DIR=/work/cargo-target"),
+            "{cargo}"
+        );
+        for system in [
+            BuildSystem::Make,
+            BuildSystem::CMake,
+            BuildSystem::Autotools,
+            BuildSystem::Meson,
+        ] {
+            let script = build_script(&config, &system, &[]);
+            assert!(
+                !script.contains("export CARGO_TARGET_DIR"),
+                "{system:?}: {script}"
+            );
+        }
     }
 
     #[test]
