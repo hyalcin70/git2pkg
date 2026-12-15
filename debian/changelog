@@ -1,3 +1,17 @@
+git2pkg (0.2.0~beta.25) unstable; urgency=medium
+
+  * Recognize GNU make's "<tool>: No such file or directory" as a missing
+    tool and install its owner package (for example npm for a Makefile UI).
+  * Build non-Cargo projects that ship a Cargo.toml with the Rust toolchain
+    and use rustup when the distribution rustc is too old.
+  * Export CARGO_TARGET_DIR only for Cargo build systems, so Make/CMake
+    projects that call cargo themselves install from their own target dir.
+  * Require apt-file hits to match the executable name exactly, verify that
+    a tool really runs, and parse the file database of every package
+    manager.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 15 Dec 2026 02:00:00 +0100
+
 git2pkg (0.2.0~beta.24) unstable; urgency=medium
 
   * Read the project description from Python packaging metadata: setup.cfg
