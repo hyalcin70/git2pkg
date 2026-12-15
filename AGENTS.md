@@ -699,11 +699,12 @@ the repository structure or the workflow changes.
   keys that can execute a command (`core.sshCommand`, `credential.helper`,
   `filter.*`, `submodule.*.update`, includes) are removed before the update, and
   submodules are forced to checkout mode. Two opt-in
-  switches harden provenance: `--require-signature` (GUI checkbox) refuses the
-  build unless `git verify-tag`/`git verify-commit` accepts the tag or commit
-  with a key in the user's GPG keyring; `--isolated-source` (GUI checkbox)
-  materializes the verified commit with `git archive`, so the workspace has no
-  `.git`, hooks or local Git configuration. A submodule repository is
+  switches harden provenance: `--require-signature` refuses the build unless
+  `git verify-tag`/`git verify-commit` accepts the tag or commit with a key in
+  the user's GPG keyring; `--isolated-source` materializes the verified commit
+  with `git archive`, so the workspace has no
+  `.git`, hooks or local Git configuration. Both are CLI switches; the GUI
+  form has no checkbox for them. A submodule repository is
   materialized as a verified working tree and then has its Git metadata
   removed. Before the tree is extracted, the package version is resolved from
   the verified cache and stored next to the workspace source, so an isolated

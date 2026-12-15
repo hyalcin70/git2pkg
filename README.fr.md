@@ -97,7 +97,6 @@ simple interface graphique.
   compilation doit correspondre au commit vérifié. `--require-signature`
   refuse les étiquettes et commits non signés ; `--isolated-source` compile
   depuis un `git archive` sans `.git`, crochets ni configuration Git locale.
-  Les deux existent aussi sous forme de cases à cocher dans l'interface.
 - **Thème automatique** : reprend au démarrage le réglage clair/sombre du
   bureau (via `dark-light`) ; en cas d'échec de détection, le thème clair est
   utilisé. Un bouton **Auto / Clair / Sombre** en haut à droite permet de

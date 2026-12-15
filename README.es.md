@@ -95,7 +95,7 @@ utilizable desde una interfaz gráfica sencilla.
   de compilación debe coincidir con la confirmación verificada.
   `--require-signature` rechaza etiquetas y confirmaciones sin firma;
   `--isolated-source` compila desde un `git archive` sin `.git`, ganchos ni
-  configuración local de Git. Ambas opciones también son casillas en la interfaz.
+  configuración local de Git.
 - **Tema automático**: detecta al inicio la preferencia clara/oscura del
   escritorio (mediante `dark-light`); si no se puede determinar, usa el tema
   claro. Un botón **Automático / Claro / Oscuro** arriba a la derecha lo anula.

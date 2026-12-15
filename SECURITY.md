@@ -90,10 +90,10 @@ updated.
 
 Opt-in hardening:
 
-- `--require-signature` (GUI: "Require a signed tag or commit") refuses the
+- `--require-signature` refuses the
   build unless `git verify-tag`/`git verify-commit` accepts the source with a
   key in your GPG keyring.
-- `--isolated-source` (GUI: "Build from an isolated source tree") extracts the
+- `--isolated-source` extracts the
   verified commit with `git archive`, so the build tree contains no `.git`,
   hooks or local Git configuration. Projects that call `git describe` during
   their build need the normal mode.

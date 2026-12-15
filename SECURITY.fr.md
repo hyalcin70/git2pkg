@@ -92,11 +92,11 @@ avant la mise à jour du cache.
 
 Durcissement facultatif :
 
-- `--require-signature` (interface : « Exiger une étiquette ou un commit
-  signé ») refuse la compilation si `git verify-tag`/`git verify-commit`
+- `--require-signature` refuse la compilation si
+  `git verify-tag`/`git verify-commit`
   n'accepte pas la source avec une clé de votre trousseau GPG.
-- `--isolated-source` (interface : « Compiler depuis une arborescence isolée »)
-  extrait le commit vérifié avec `git archive` ; l'arbre de compilation ne
+- `--isolated-source` extrait le commit vérifié avec `git archive` ; l'arbre de
+  compilation ne
   contient alors ni `.git`, ni crochets, ni configuration Git locale. Les
   projets qui appellent `git describe` pendant la compilation ont besoin du mode
   normal.

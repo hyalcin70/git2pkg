@@ -90,8 +90,7 @@ kullanılabiliyor.
   ile yenilenir, `git fsck` ve temiz çalışma ağacıyla denetlenir ve derleme
   ağacı doğrulanmış commit ile eşleşmelidir. `--require-signature` imzasız
   etiket ve commit'leri reddeder; `--isolated-source` `.git`, kancalar veya
-  yerel Git yapılandırması olmadan `git archive` üzerinden derler. İkisi de
-  GUI'de onay kutusu olarak bulunur.
+  yerel Git yapılandırması olmadan `git archive` üzerinden derler.
 - **Otomatik tema**: masaüstünün açık/koyu ayarını başlangıçta algılar
   (`dark-light` crate); algılanamazsa açık tema kullanılır. Sağ üstteki
   **Otomatik / Açık / Koyu** düğmesiyle elle değiştirilebilir.

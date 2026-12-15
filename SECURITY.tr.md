@@ -90,10 +90,10 @@ güncellenmeden önce kaldırılır.
 
 İsteğe bağlı sertleştirme:
 
-- `--require-signature` (GUI: "İmzalı etiket veya commit iste"), Git
+- `--require-signature`, Git
   `verify-tag`/`verify-commit` ile kaynağı GPG anahtarlığınızdaki bir anahtarla
   kabul etmezse derlemeyi reddeder.
-- `--isolated-source` (GUI: "İzole kaynak ağacından derle"), doğrulanmış
+- `--isolated-source`, doğrulanmış
   commit'i `git archive` ile açar; derleme ağacında `.git`, kanca veya yerel Git
   yapılandırması bulunmaz. Derleme sırasında `git describe` çağıran projeler
   normal modu gerektirir.

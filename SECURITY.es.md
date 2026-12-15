@@ -92,11 +92,11 @@ antes de actualizar la caché.
 
 Endurecimiento opcional:
 
-- `--require-signature` (interfaz: «Exigir una etiqueta o confirmación
-  firmada») rechaza la compilación salvo que `git verify-tag`/`git verify-commit`
+- `--require-signature` rechaza la compilación salvo que
+  `git verify-tag`/`git verify-commit`
   acepte la fuente con una clave de su llavero GPG.
-- `--isolated-source` (interfaz: «Compilar desde un árbol de fuentes aislado»)
-  extrae la confirmación verificada con `git archive`, de modo que el árbol de
+- `--isolated-source` extrae la confirmación verificada con `git archive`, de
+  modo que el árbol de
   compilación no contiene `.git`, ganchos ni configuración local de Git. Los
   proyectos que llaman a `git describe` durante la compilación necesitan el modo
   normal.

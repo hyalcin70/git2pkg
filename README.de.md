@@ -89,8 +89,7 @@ per GUI nutzbar.
   `git fsck` und sauberem Arbeitsbaum geprüft, und der Build-Baum muss zum
   verifizierten Commit passen. `--require-signature` lehnt unsignierte Tags und
   Commits ab; `--isolated-source` baut aus einem `git archive` ohne `.git`,
-  Hooks oder lokale Git-Konfiguration. Beides gibt es auch als Kontrollkästchen
-  in der GUI.
+  Hooks oder lokale Git-Konfiguration.
 - **Automatisches Theme**: übernimmt beim Start die Light/Dark-Einstellung des
   Desktops (über die Crate `dark-light`); falls nicht ermittelbar, wird hell
   verwendet. Ein Button oben rechts schaltet **Auto / Hell / Dunkel** um.

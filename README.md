@@ -89,7 +89,7 @@ simple GUI.
   with `git fsck` and a clean working tree, and the build tree must match the
   verified commit. `--require-signature` refuses unsigned tags/commits;
   `--isolated-source` builds from a `git archive` without `.git`, hooks or
-  local Git configuration. Both are also checkboxes in the GUI.
+  local Git configuration.
 - **Automatic theme**: follows the desktop light/dark setting at startup (via
   the `dark-light` crate); falls back to light when it cannot be detected. An
   **Auto / Light / Dark** button in the top-right corner overrides it.

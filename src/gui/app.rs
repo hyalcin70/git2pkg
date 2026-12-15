@@ -3355,30 +3355,6 @@ impl eframe::App for Git2PkgApp {
                                 }
                             });
 
-                            // Row 5: source integrity (opt-in).
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.require_signature,
-                                        texts.require_signature_label(),
-                                    )
-                                    .on_hover_text(texts.require_signature_hint())
-                                    .changed()
-                                {
-                                    self.persist_settings();
-                                }
-                                if ui
-                                    .checkbox(
-                                        &mut self.isolated_source,
-                                        texts.isolated_source_label(),
-                                    )
-                                    .on_hover_text(texts.isolated_source_hint())
-                                    .changed()
-                                {
-                                    self.persist_settings();
-                                }
-                            });
-
                             // Build options are detected when a build starts and
                             // shown in a popup; the form keeps no permanent
                             // option fields.

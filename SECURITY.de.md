@@ -92,10 +92,10 @@ ausführen könnten (`core.sshCommand`, `credential.helper`, `filter.*`,
 
 Optionale Härtung:
 
-- `--require-signature` (GUI: „Signierten Tag oder Commit verlangen“) bricht ab,
+- `--require-signature` bricht ab,
   wenn `git verify-tag`/`git verify-commit` die Quelle nicht mit einem Schlüssel
   im GPG-Schlüsselbund akzeptiert.
-- `--isolated-source` (GUI: „Aus isoliertem Quellbaum bauen“) entpackt den
+- `--isolated-source` entpackt den
   verifizierten Commit per `git archive`; der Build-Baum enthält dann kein
   `.git`, keine Hooks und keine lokale Git-Konfiguration. Projekte, die im Build
   `git describe` aufrufen, brauchen den normalen Modus.
