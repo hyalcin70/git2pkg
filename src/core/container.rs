@@ -11,9 +11,9 @@ use crate::core::resolver::{
     detect_repo_script_distro_rejection, detect_source_group_error, dso_missing_libraries,
     failed_finder_modules, family_key, file_database_packages, is_cmake_policy_error,
     is_compiled_build_system, is_compiler_too_old, is_transient_network_error, last_build_error,
-    missing_imported_namespaces, packages_from_file_database, packages_from_search, probe_commands,
-    search_command, should_penalize_mapping, tool_file_database_commands, valid_package_name,
-    BuildRecipe, FailureKind, HealingRule, MappingStore, MissingDep, SourceGroupError,
+    missing_imported_namespaces, packages_from_search, probe_commands, search_command,
+    should_penalize_mapping, tool_file_database_commands, valid_package_name, BuildRecipe,
+    FailureKind, HealingRule, MappingStore, MissingDep, SourceGroupError,
 };
 use crate::gui::i18n::{Language, Texts};
 use regex::Regex;
@@ -3555,6 +3555,20 @@ fn try_candidate(
 
 /// Checks inside the container whether a dependency is present after the
 /// installation. Only then may a package be learned as a solution.
+/// Shell command that prints the tool's path when it is in PATH and actually
+/// runnable.
+///
+/// Some distributions ship a dispatcher (a libalternatives wrapper, for
+/// example) whose target appears only when an implementation package is
+/// installed; `command -v` accepts the wrapper, `--version` exposes the
+/// missing target.
+fn runnable_tool_command(tool: &str) -> String {
+    let quoted = shell_quote(tool);
+    format!(
+        "p=$(command -v {quoted} 2>/dev/null) || exit 1; out=$(timeout 5 {quoted} --version 2>&1); rc=$?; case \"$rc\" in 126|127) exit 1;; esac; case \"$out\" in *'No such file or directory'*) exit 1;; esac; printf '%s\\n' \"$p\""
+    )
+}
+
 fn verify_dependency(
     container: &BuildContainer,
     dep: &MissingDep,
@@ -3596,7 +3610,7 @@ fn verify_dependency(
             // Error messages often name programs in display spelling
             // (`Example-Tool`); the command itself is lowercase.
             for name in [tool.clone(), tool.to_ascii_lowercase()] {
-                let command = format!("command -v {} 2>/dev/null", shell_quote(&name));
+                let command = runnable_tool_command(&name);
                 if let Some(found) = first_line(container.exec(&command, tx).ok()?) {
                     return Some(found);
                 }
@@ -4892,7 +4906,7 @@ fn resolve_dependency(
             let Ok(found) = container.exec(&command, tx) else {
                 continue;
             };
-            for package in packages_from_file_database(&found.text, tool) {
+            for package in file_database_packages(&found.text, manager, tool) {
                 if let Some(result) = try_candidate(
                     config,
                     container,
@@ -6860,12 +6874,14 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         config.cmake_compat |= mappings.build_fix("cmake_policy").is_some();
         config.cstdint_fix = mappings.build_fix("cstdint").is_some();
         config.submodule_fix = mappings.build_fix("submodules").is_some();
-        let cargo_project = system == BuildSystem::Cargo;
+        // A Make, CMake or Meson project can build a Rust component; the
+        // error line still names rustc and the source tree has a Cargo.toml.
+        let rust_component = system == BuildSystem::Cargo || source_has_cargo_manifest(&work);
         // Learned fixes apply globally; but they may only take effect when the
         // current error text matches. Otherwise an old entry from another project
         // installs a toolchain for a build that compiled cleanly, which is wrong
         // and wastes a full toolchain download.
-        let rustup_evidence = cargo_project
+        let rustup_evidence = rust_component
             && crate::core::resolver::detect_outdated_rustc(&last_output)
             && mappings.build_fix("rustup_toolchain").is_some();
         if !config.rustup_fix && rustup_evidence {
@@ -7783,15 +7799,53 @@ fn target_libdir(family: &DistroFamily) -> &'static str {
     }
 }
 
+/// True when the source tree contains a Cargo manifest, for example a Rust
+/// daemon built by a Makefile project.
+fn source_has_cargo_manifest(work: &Path) -> bool {
+    fn walk(dir: &Path, depth: usize) -> bool {
+        if depth > 4 {
+            return false;
+        }
+        if dir.join("Cargo.toml").is_file() {
+            return true;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if matches!(
+                name,
+                ".git" | "target" | "node_modules" | "deps-build" | "vendor"
+            ) {
+                continue;
+            }
+            if walk(&path, depth + 1) {
+                return true;
+            }
+        }
+        false
+    }
+    walk(&work.join("src"), 0)
+}
+
+fn rust_packages(family: &DistroFamily) -> Vec<&'static str> {
+    match family {
+        DistroFamily::Arch => vec!["rust"],
+        DistroFamily::Debian => vec!["cargo", "rustc"],
+        DistroFamily::Fedora | DistroFamily::Suse => vec!["cargo", "rust"],
+        DistroFamily::Unknown => Vec::new(),
+    }
+}
+
 fn toolchain_packages(family: &DistroFamily, system: &BuildSystem) -> Vec<&'static str> {
     let mut packages: Vec<&'static str> = Vec::new();
     match system {
-        BuildSystem::Cargo => match family {
-            DistroFamily::Arch => packages.push("rust"),
-            DistroFamily::Debian => packages.extend(["cargo", "rustc"]),
-            DistroFamily::Fedora | DistroFamily::Suse => packages.extend(["cargo", "rust"]),
-            DistroFamily::Unknown => {}
-        },
+        BuildSystem::Cargo => packages.extend(rust_packages(family)),
         BuildSystem::Go => match family {
             DistroFamily::Arch | DistroFamily::Suse => packages.push("go"),
             DistroFamily::Debian | DistroFamily::Fedora => packages.push("golang"),
@@ -7845,6 +7899,24 @@ fn toolchain_setup_lines(
         ));
     } else {
         lines.push(base_dependencies(family, system));
+    }
+    if *system != BuildSystem::Cargo {
+        let rust = rust_packages(family);
+        if !rust.is_empty() {
+            let install = install_packages_command(
+                family,
+                &rust
+                    .iter()
+                    .map(|name| (*name).to_string())
+                    .collect::<Vec<_>>(),
+            );
+            // A Make, CMake, Meson or Autotools project can build a Rust
+            // component through its own scripts. Without Cargo as the primary
+            // build system the base install above brings no toolchain.
+            lines.push(format!(
+                "cargo_manifest=$(find /work/src -maxdepth 4 -name Cargo.toml -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/deps-build/*' -print -quit 2>/dev/null || true); if [ -n \"$cargo_manifest\" ] && ! command -v cargo >/dev/null 2>&1; then echo '[build] Rust toolchain for the project Cargo manifest'; {install} || true; fi"
+            ));
+        }
     }
     if let Some(frontend) = frontend_setup_step(family, system) {
         lines.push(frontend);
@@ -10073,7 +10145,7 @@ fn build_script_full(
             )),
         }
     }
-    if config.rustup_fix && *system == BuildSystem::Cargo {
+    if config.rustup_fix {
         lines.extend(rustup_bootstrap_step(&target.family));
     }
     if config.newer_gxx && is_compiled_build_system(system.label()) {
@@ -12551,6 +12623,65 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(!static_archive_was_inspected(
             "CMake Error: The following variables are used in this project: EXAMPLE_DIR\n"
         ));
+    }
+
+    #[test]
+    fn a_non_cargo_project_with_a_cargo_manifest_gets_the_rust_toolchain() {
+        let cfg = config(DistroFamily::Debian, TargetFormat::NativePackage);
+        let script = build_script(&cfg, &BuildSystem::Make, &[]);
+        assert!(script.contains("-name Cargo.toml"), "{script}");
+        assert!(
+            script.contains("apt-get install -y cargo rustc"),
+            "{script}"
+        );
+        let fedora = build_script(
+            &config(DistroFamily::Fedora, TargetFormat::NativePackage),
+            &BuildSystem::CMake,
+            &[],
+        );
+        assert!(fedora.contains("dnf install -y cargo rust"), "{fedora}");
+        let cargo = build_script(
+            &config(DistroFamily::Debian, TargetFormat::NativePackage),
+            &BuildSystem::Cargo,
+            &[],
+        );
+        assert!(!cargo.contains("-name Cargo.toml"), "{cargo}");
+    }
+
+    #[test]
+    fn a_rust_component_under_a_makefile_is_detected() {
+        let root = std::env::temp_dir().join(format!(
+            "git2pkg-cargo-manifest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let work = root.join("work");
+        fs::create_dir_all(work.join("src/example-daemon")).unwrap();
+        fs::write(work.join("src/Makefile"), "all:\n").unwrap();
+        assert!(!source_has_cargo_manifest(&work));
+        fs::write(work.join("src/example-daemon/Cargo.toml"), "[package]\n").unwrap();
+        assert!(source_has_cargo_manifest(&work));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rustup_fix_applies_to_a_make_project_with_rust_component() {
+        let mut cfg = config(DistroFamily::Debian, TargetFormat::NativePackage);
+        cfg.rustup_fix = true;
+        let script = build_script(&cfg, &BuildSystem::Make, &[]);
+        assert!(script.contains("sh.rustup.rs"), "{script}");
+        assert!(script.contains("$HOME/.cargo/bin"), "{script}");
+    }
+
+    #[test]
+    fn a_tool_must_be_runnable_not_only_present() {
+        let command = runnable_tool_command("npm");
+        assert!(command.contains("--version"), "{command}");
+        assert!(command.contains("No such file or directory"), "{command}");
+        assert!(command.contains("command -v"), "{command}");
     }
 
     #[test]

@@ -3023,7 +3023,20 @@ pub fn file_database_packages(output: &str, package_manager: &str, term: &str) -
             continue;
         }
         let name = match package_manager {
-            "apt" => line.split(':').next().unwrap_or("").to_string(),
+            "apt" => {
+                let (package, path) = line.split_once(':').unwrap_or((line, ""));
+                let path = path.trim();
+                // `apt-file search` is a substring match: searching
+                // `/usr/bin/build` also returns `/usr/bin/build-astrometry-index`.
+                // An executable in a bin directory must match the term exactly.
+                if path.contains("/bin/") {
+                    let base = path.rsplit('/').next().unwrap_or("");
+                    if !base.eq_ignore_ascii_case(term) {
+                        continue;
+                    }
+                }
+                package.to_string()
+            }
             "dnf" => dnf_package_name(line).unwrap_or_default(),
             "zypper" => zypper_package_name(line).unwrap_or_default(),
             _ => continue,
@@ -6711,6 +6724,15 @@ option(EXAMPLE_OTHER "Unrelated" OFF)
         assert_eq!(
             packages_from_file_database(owned, "vdb_print"),
             vec!["devtools".to_string()]
+        );
+    }
+
+    #[test]
+    fn apt_file_search_requires_the_exact_executable_name() {
+        let output = "astrometry.net: /usr/bin/build-astrometry-index\nbuildd: /usr/bin/buildd\nbuild-essential: /usr/bin/build\n";
+        assert_eq!(
+            file_database_packages(output, "apt", "build"),
+            vec!["build-essential".to_string()]
         );
     }
 
