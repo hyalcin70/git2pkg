@@ -182,9 +182,6 @@ pub struct Git2PkgApp {
     /// A cancel was requested and the old build/container is still winding down.
     cancelling: bool,
     show_cleanup_dialog: bool,
-    /// Pending destructive cache choice (1 = everything, 2 = build cache)
-    /// while the safety question is open.
-    confirm_cache_delete: Option<u8>,
     force_close: bool,
     logo: Option<egui::TextureHandle>,
     app_icon: Option<egui::TextureHandle>,
@@ -624,7 +621,6 @@ impl Git2PkgApp {
             build_cancelled: false,
             cancelling: false,
             show_cleanup_dialog: false,
-            confirm_cache_delete: None,
             force_close: false,
             logo: None,
             app_icon: None,
@@ -1261,7 +1257,6 @@ impl Git2PkgApp {
         self.cache_prompt = None;
         self.failed_cache = None;
         self.log.clear();
-        self.confirm_cache_delete = None;
         // The previous run log is only a temporary file; a new attempt starts
         // a fresh one.
         self.discard_run_log_file();
@@ -1660,73 +1655,76 @@ impl Git2PkgApp {
         let mirror_hint = texts.install_mirror_error().to_string();
         let commands = self.install_args(path);
         self.note_log(&format!("[install] {}", running));
-        let last = commands.len().saturating_sub(1);
-        for (index, command) in commands.iter().enumerate() {
-            let mut full = vec![
-                "pkexec".to_string(),
-                "env".to_string(),
-                "LC_ALL=C".to_string(),
-            ];
-            full.extend(command.iter().cloned());
-            self.note_log(&format!("[install] $ {}", full.join(" ")));
-            let output = match Command::new(&full[0]).args(&full[1..]).output() {
-                Ok(output) => output,
-                Err(error) => {
-                    self.note_log(&format!(
-                        "[install] {} {} {}",
-                        failed,
-                        error,
-                        path.display()
-                    ));
-                    self.install_dialog = None;
-                    return;
-                }
-            };
-            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-            for line in stdout.lines() {
-                self.note_log(&format!("[out] {}", line));
-            }
-            for line in stderr.lines() {
-                self.note_log(&format!("[err] {}", line));
-            }
-            if !output.status.success() {
-                if index < last {
-                    // A failed index refresh must not block installing a local
-                    // package; the install below still gets its chance.
-                    self.note_log(&format!(
-                        "[install] index refresh failed ({}) - continuing",
-                        output.status
-                    ));
-                    continue;
-                }
+        // One `pkexec` call for the whole sequence: refresh and install share
+        // a single authentication dialog instead of asking for the password
+        // once per command. The first command may fail without blocking the
+        // install, so `;` joins them.
+        let script = commands
+            .iter()
+            .map(|command| shell_join_command(command))
+            .collect::<Vec<_>>()
+            .join(" ; ");
+        let full = ["pkexec", "env", "LC_ALL=C", "sh", "-c", script.as_str()];
+        self.note_log(&format!("[install] $ {}", full.join(" ")));
+        let output = match Command::new(full[0]).args(&full[1..]).output() {
+            Ok(output) => output,
+            Err(error) => {
                 self.note_log(&format!(
                     "[install] {} {} {}",
                     failed,
-                    output.status,
+                    error,
                     path.display()
                 ));
-                let detail = format!("{stdout}\n{stderr}");
-                if let Some(owner) = install_conflict_owner(&detail) {
-                    let hint = texts.install_conflict_hint(
-                        &owner,
-                        &remove_command(&self.distro.family, &owner),
-                    );
-                    self.note_log(&format!("[install] {hint}"));
-                    self.error = Some(hint);
-                } else if looks_like_mirror_error(&detail) {
-                    self.note_log(&format!("[install] {}", mirror_hint));
-                    self.error = Some(mirror_hint.clone());
-                } else {
-                    self.error = Some(format!("{} {}", failed, output.status));
-                }
                 self.install_dialog = None;
                 return;
             }
-            self.note_log(&format!("[install] {}", ok));
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        for line in stdout.lines() {
+            self.note_log(&format!("[out] {}", line));
         }
+        for line in stderr.lines() {
+            self.note_log(&format!("[err] {}", line));
+        }
+        if !output.status.success() {
+            self.note_log(&format!(
+                "[install] {} {} {}",
+                failed,
+                output.status,
+                path.display()
+            ));
+            let detail = format!("{stdout}\n{stderr}");
+            if let Some(owner) = install_conflict_owner(&detail) {
+                let hint = texts
+                    .install_conflict_hint(&owner, &remove_command(&self.distro.family, &owner));
+                self.note_log(&format!("[install] {hint}"));
+                self.error = Some(hint);
+            } else if looks_like_mirror_error(&detail) {
+                self.note_log(&format!("[install] {}", mirror_hint));
+                self.error = Some(mirror_hint.clone());
+            } else {
+                self.error = Some(format!("{} {}", failed, output.status));
+            }
+            self.install_dialog = None;
+            return;
+        }
+        self.note_log(&format!("[install] {}", ok));
         self.install_dialog = None;
     }
+}
+
+/// Quotes one argument for a POSIX shell command line.
+fn shell_quote_arg(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// Joins an argument vector into one shell-quoted command.
+fn shell_join_command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| shell_quote_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Commands that install a built package, in order. The package index is
@@ -2218,6 +2216,10 @@ impl eframe::App for Git2PkgApp {
                 .constrain(true)
                 .frame(dialog_frame(ctx))
                 .show(ctx, |ui| {
+                    // Enter confirms the popup like the Start button; consume the
+                    // key first so a focused text field does not swallow it.
+                    let enter_pressed = !dialog.loading
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                     ui.set_max_width(660.0);
                     ui.horizontal(|ui| {
                         ui.label(texts.build_options_project());
@@ -2349,9 +2351,13 @@ impl eframe::App for Git2PkgApp {
                     }
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(!dialog.loading, egui::Button::new(texts.build_start()))
-                            .clicked()
+                        if enter_pressed
+                            || ui
+                                .add_enabled(
+                                    !dialog.loading,
+                                    egui::Button::new(texts.build_start()),
+                                )
+                                .clicked()
                         {
                             start = true;
                         }
@@ -2648,7 +2654,7 @@ impl eframe::App for Git2PkgApp {
         }
 
         // Cleanup prompt on exit after a failed build.
-        if self.show_cleanup_dialog && self.confirm_cache_delete.is_none() {
+        if self.show_cleanup_dialog {
             let title = self.texts().cleanup_title().to_string();
             let body = self.texts().cleanup_body().to_string();
             let all = self.texts().cleanup_delete_all().to_string();
@@ -2681,7 +2687,20 @@ impl eframe::App for Git2PkgApp {
                     }
                 });
             match choice {
-                1 | 2 => self.confirm_cache_delete = Some(choice),
+                1 | 2 => {
+                    // The cleanup question is the single confirmation; remove
+                    // the chosen cache and close.
+                    self.stop_active_build_for_exit();
+                    if choice == 1 {
+                        cleanup_all_cache_with(self.engine.clone(), &self.distro.base_image);
+                    } else {
+                        cleanup_all_builds_with(self.engine.clone(), &self.distro.base_image);
+                    }
+                    self.last_build_failed = false;
+                    self.show_cleanup_dialog = false;
+                    self.force_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 3 => {
                     // "Keep everything" must still stop a running build: an
                     // orphaned container would keep compiling after the window
@@ -2692,63 +2711,6 @@ impl eframe::App for Git2PkgApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 _ => {}
-            }
-        }
-
-        // A cache deletion removes built dependencies and compiler output.
-        // Ask once before touching them; normal operation stays warning-free.
-        if let Some(choice) = self.confirm_cache_delete {
-            let title = self.texts().cache_delete_confirm_title().to_string();
-            let body = self
-                .texts()
-                .cache_delete_confirm_body(choice == 1)
-                .to_string();
-            let confirm = if choice == 1 {
-                self.texts().cleanup_delete_all().to_string()
-            } else {
-                self.texts().cleanup_delete_artifacts().to_string()
-            };
-            let cancel = self.texts().cache_keep().to_string();
-            let mut confirmed = false;
-            let mut cancelled = false;
-            egui::Window::new(&title)
-                .default_pos(ctx.available_rect().center() - egui::vec2(220.0, 130.0))
-                .resizable(false)
-                .collapsible(false)
-                .movable(true)
-                .constrain(true)
-                .frame(dialog_frame(ctx))
-                .show(ctx, |ui| {
-                    ui.set_max_width(460.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(dialog_scroll_height(ctx))
-                        .show(ui, |ui| {
-                            ui.label(&body);
-                        });
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button(&confirm).clicked() {
-                            confirmed = true;
-                        }
-                        if ui.button(&cancel).clicked() {
-                            cancelled = true;
-                        }
-                    });
-                });
-            if confirmed {
-                self.stop_active_build_for_exit();
-                if choice == 1 {
-                    cleanup_all_cache_with(self.engine.clone(), &self.distro.base_image);
-                } else {
-                    cleanup_all_builds_with(self.engine.clone(), &self.distro.base_image);
-                }
-                self.last_build_failed = false;
-                self.confirm_cache_delete = None;
-                self.show_cleanup_dialog = false;
-                self.force_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if cancelled {
-                self.confirm_cache_delete = None;
             }
         }
 
@@ -3914,6 +3876,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn install_runs_refresh_and_install_with_one_privileged_call() {
+        let arch = install_commands(
+            &DistroFamily::Arch,
+            Path::new("/tmp/example; touch x.pkg.tar.zst"),
+        );
+        let script = arch
+            .iter()
+            .map(|command| shell_join_command(command))
+            .collect::<Vec<_>>()
+            .join(" ; ");
+        assert!(script.contains("'pacman' '-Sy' '--noconfirm'"), "{script}");
+        assert!(script.contains("'pacman' '-U' '--noconfirm'"), "{script}");
+        assert!(
+            script.contains("'/tmp/example; touch x.pkg.tar.zst'"),
+            "{script}"
+        );
     }
 
     #[test]
