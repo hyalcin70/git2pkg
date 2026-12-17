@@ -82,9 +82,10 @@ simple GUI.
 - Paste a Git repository URL, pick a target format, click **Start build**.
 - **Build options before the build:** git2pkg reads Cargo features and
   CMake/Meson options from the project manifests and shows them in a popup.
-  Defaults stay selected; only values you change are passed to the build. A
-  Refresh action updates the cached clone and keeps choices for options that
-  still exist.
+  Defaults stay selected; only values you change are passed to the build. When
+  there is nothing to choose, the build starts without the popup. A Refresh
+  action updates the cached clone and keeps choices for options that still
+  exist.
 - **Source integrity (opt-in):** the clone is refreshed fail-closed, checked
   with `git fsck` and a clean working tree, and the build tree must match the
   verified commit. `--require-signature` refuses unsigned tags/commits;
@@ -153,10 +154,7 @@ simple GUI.
   owning package and the command that removes it.
 - Optional headless mode: `git2pkg --cli <url> [options]`. The GUI always
   builds the repository's default branch; `--ref` is available in the headless
-  CLI only. `--release` drops the Git snapshot suffix from the package version
-  (`2.2.4.g14e6df0` becomes `2.2.4`); a trailing development marker such as
-  `devel` is removed as well (`2.1.5devel` becomes `2.1.5`). The GUI offers the
-  same switch as the checkbox "Package version without Git hash".
+  CLI only.
 - **CLI options:** `--define=KEY=VALUE` (repeatable) for CMake/Meson,
   `--feature=NAME` (repeatable) for Cargo and `--without-frontend` for Python
   projects. `--preflight` (GUI: **Check requirements**) compares declared

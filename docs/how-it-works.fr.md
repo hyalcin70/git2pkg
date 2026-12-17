@@ -74,7 +74,10 @@ un projet avec d'autres pistes secondaires retombe sur la principale.
 ## Options de compilation et contrôle préalable
 
 Après l'envoi de l'URL, l'interface lit les manifests du projet et ouvre une
-fenêtre d'options de compilation avant que la compilation ne démarre :
+fenêtre d'options de compilation avant que la compilation ne démarre. Si la
+détection ne trouve rien à choisir (aucune option déclarée, aucun commutateur
+d'interface Python et aucun champ manuel CMake/Meson), la fenêtre est ignorée
+et la compilation démarre directement :
 
 - **Fonctionnalités Cargo** depuis `[features]` dans `Cargo.toml`.
 - **Options CMake** depuis `option(...)` dans `CMakeLists.txt`.
@@ -204,9 +207,6 @@ versions différentes ne s'écrasent pas.
 Les métadonnées (nom, version, description, licence, URL) viennent des manifests
 du projet ou des étiquettes Git. Si `HEAD` n'est pas exactement sur une
 étiquette, la version reçoit un suffixe d'instantané (`.r<compte>.g<hash>`).
-L'option « Version du paquet sans hash Git » (CLI : `--release`, interface :
-case à cocher, activée par défaut) retire ce suffixe et un marqueur de
-développement final.
 
 Les dépendances d'exécution sont déterminées, pas devinées : bibliothèques liées
 directement, thème d'icônes pour les icônes `hicolor`, interpréteur Python pour
@@ -254,8 +254,7 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
   thème et une fenêtre d'information.
 - **Formulaire** : URL du dépôt, format cible, version cible (texte libre avec
   préréglages pour Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
-  Leap/Tumbleweed et Arch), dossier de sortie, l'option « Version du paquet sans
-  hash Git ». La barre supérieure propose un menu « Outils » avec le nombre de
+  Leap/Tumbleweed et Arch) et le dossier de sortie. La barre supérieure propose un menu « Outils » avec le nombre de
   règles apprises et exporter, importer et réinitialiser. **Vérifier les prérequis** exécute le contrôle
   préalable.
   **Lancer la compilation** ouvre la fenêtre des options de compilation avant le
@@ -275,7 +274,7 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<famille>:<étiquette>] [--ref=<tag|branch|
-        commit>] [--release] [--define=KEY=VALUE] [--feature=NAME]
+        commit>] [--define=KEY=VALUE] [--feature=NAME]
         [--without-frontend] [--require-signature] [--isolated-source]
         [--preflight]
 git2pkg --explain-learning

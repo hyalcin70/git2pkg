@@ -87,9 +87,10 @@ utilizable desde una interfaz gráfica sencilla.
 - **Opciones de compilación antes de compilar:** git2pkg lee las características
   de Cargo y las opciones de CMake/Meson de los manifiestos del proyecto y las
   muestra en una ventana emergente. Los valores predeterminados permanecen
-  seleccionados; solo se pasan a la compilación los valores que cambie. La
-  acción Actualizar pone al día el clon en caché y conserva las elecciones de
-  las opciones que aún existen.
+  seleccionados; solo se pasan a la compilación los valores que cambie. Si no
+  hay nada que elegir, la compilación empieza sin la ventana. La acción
+  Actualizar pone al día el clon en caché y conserva las elecciones de las
+  opciones que aún existen.
 - **Integridad de la fuente (opcional):** el clon se actualiza con fallo
   cerrado, se comprueba con `git fsck` y un árbol de trabajo limpio, y el árbol
   de compilación debe coincidir con la confirmación verificada.
@@ -154,11 +155,7 @@ utilizable desde una interfaz gráfica sencilla.
   y el comando para eliminarlo.
 - Modo headless opcional: `git2pkg --cli <url> [opciones]`. La interfaz compila
   siempre la rama predeterminada del repositorio; `--ref` solo está disponible
-  en la CLI headless. `--release` elimina el sufijo de instantánea de Git de la
-  versión del paquete (`2.2.4.g14e6df0` pasa a `2.2.4`); también se quita un
-  marcador de desarrollo final como `devel` (`2.1.5devel` pasa a `2.1.5`). La
-  interfaz ofrece el mismo ajuste como casilla «Versión del paquete sin hash de
-  Git».
+  en la CLI headless.
 - **Opciones de la CLI:** `--define=CLAVE=VALOR` (repetible) para CMake/Meson,
   `--feature=NOMBRE` (repetible) para Cargo y `--without-frontend` para
   proyectos Python. `--preflight` (interfaz: **Comprobar requisitos**) compara

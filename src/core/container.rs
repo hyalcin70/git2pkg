@@ -2517,9 +2517,6 @@ pub struct BuildConfig {
     pub jobs: Option<u8>,
     /// Cargo feature flags the compiler asked for in a failed build.
     pub cargo_features: String,
-    /// Package version without the Git snapshot suffix and without a trailing
-    /// development marker (`2.1.5devel.gccf6f06` -> `2.1.5`).
-    pub clean_version: bool,
     pub distro: DistroInfo,
     pub engine: ContainerEngine,
     pub output_dir: PathBuf,
@@ -5672,7 +5669,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         .clone()
         .or_else(|| find_repo_script(&src, family));
     let repo_pkgbuild = src.join("PKGBUILD").is_file();
-    let identity = project_identity(&config.url, &src, config.clean_version);
+    let identity = project_identity(&config.url, &src);
     let _ = tx.send(BuildEvent::Log(format!(
         "[project] {} {}",
         identity.name, identity.version
@@ -8279,38 +8276,6 @@ fn snapshot_suffix(describe: &str) -> Option<String> {
     Some(format!(".r{count}.g{hash}"))
 }
 
-/// The version a project would release as: no Git snapshot suffix and no
-/// trailing development marker. `2.2.4.g14e6df0` becomes `2.2.4`, and
-/// `2.1.5devel` becomes `2.1.5`.
-fn clean_release_version(version: &str) -> String {
-    let version = version.trim_end_matches('.');
-    let lower = version.to_ascii_lowercase();
-    for word in ["devel", "dev", "snapshot"] {
-        if !lower.ends_with(word) {
-            continue;
-        }
-        let before = version[..version.len() - word.len()].trim_end_matches(['.', '-', '_', '+']);
-        if !before.is_empty() && before.ends_with(|ch: char| ch.is_ascii_digit()) {
-            return before.to_string();
-        }
-    }
-    // A version that already carries a snapshot suffix loses it as well,
-    // including the commit count of `.r<count>.g<hash>`.
-    if let Some(index) = lower.rfind(".g") {
-        let hash = &version[index + 2..];
-        if hash.len() >= 7 && hash.chars().all(|ch| ch.is_ascii_hexdigit()) {
-            let mut base = &version[..index];
-            if let Some((head, count)) = base.rsplit_once(".r") {
-                if !count.is_empty() && count.chars().all(|ch| ch.is_ascii_digit()) {
-                    base = head;
-                }
-            }
-            return base.to_string();
-        }
-    }
-    version.to_string()
-}
-
 /// Marks a state that does not lie exactly on a tag. A package `1.2.3` from
 /// a `main` 1249 commits away would otherwise be indistinguishable from the
 /// real release.
@@ -8714,7 +8679,7 @@ fn debian_changelog_version(text: &str) -> Option<String> {
     re.captures(first).map(|caps| caps[1].to_string())
 }
 
-fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> ProjectIdentity {
+fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
     // If the project ships its own Debian packaging, its data is binding -
     // the package is then named like the distribution package builder would.
     let debian_name = if src.as_os_str().is_empty() {
@@ -8793,12 +8758,8 @@ fn project_identity(source_url: &str, src: &Path, clean_version: bool) -> Projec
     }
     .map(|raw| version_slug(&raw))
     .unwrap_or_else(|| "0.1.0".to_string());
-    let version = if project_versioned {
-        version
-    } else if clean_version {
-        clean_release_version(&version)
-    } else if version_is_final {
-        // The sidecar already carries the snapshot suffix.
+    let version = if project_versioned || version_is_final {
+        // An own recipe or the sidecar already carries the final version.
         version
     } else {
         snapshot_version(src, version)
@@ -9475,7 +9436,7 @@ fn sanitize_package(raw: &str) -> String {
 
 #[allow(dead_code)]
 fn build_script(config: &BuildConfig, system: &BuildSystem, extra: &[String]) -> String {
-    let identity = project_identity(&config.url, Path::new(""), config.clean_version);
+    let identity = project_identity(&config.url, Path::new(""));
     build_script_with(
         config,
         system,
@@ -11101,7 +11062,6 @@ mod tests {
         BuildConfig {
             url: "example-app".to_string(),
             git_ref: None,
-            clean_version: false,
             target,
             target_distro: TargetDistro::Auto,
             distro,
@@ -11258,7 +11218,7 @@ mod tests {
             "[build-system]\nrequires = [\"example\"]\n\n[project]\nname = \"example-tool\"\nversion = \"1.2.3\"\n",
         )
         .unwrap();
-        let identity = project_identity("https://example.invalid/owner/repo-name", &root, false);
+        let identity = project_identity("https://example.invalid/owner/repo-name", &root);
         assert_eq!(identity.name, "example-tool");
         assert_eq!(identity.version, "1.2.3");
         assert_eq!(
@@ -12990,7 +12950,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         write_source_version(&dir, &commit, &src, &tx);
         assert_eq!(source_version_sidecar(&src).as_deref(), Some("1.2.3"));
         assert_eq!(
-            project_identity("https://example.invalid/sample-tool.git", &src, false).version,
+            project_identity("https://example.invalid/sample-tool.git", &src).version,
             "1.2.3"
         );
 
@@ -13008,71 +12968,12 @@ chmod +x "$G2P_BIN/pnpm""#,
         let version = source_version_sidecar(&src).expect("sidecar");
         assert!(version.starts_with("1.2.3.r1.g"), "{version}");
         assert_eq!(
-            project_identity("https://example.invalid/sample-tool.git", &src, true).version,
-            "1.2.3"
+            project_identity("https://example.invalid/sample-tool.git", &src).version,
+            version
         );
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&workspace);
-    }
-
-    #[test]
-    fn clean_release_version_drops_snapshot_and_development_markers() {
-        assert_eq!(clean_release_version("2.2.4"), "2.2.4");
-        assert_eq!(clean_release_version("2.1.5devel"), "2.1.5");
-        assert_eq!(clean_release_version("2.1.5.devel"), "2.1.5");
-        assert_eq!(clean_release_version("1.0.0-dev"), "1.0.0");
-        assert_eq!(clean_release_version("1.0.0.snapshot"), "1.0.0");
-        assert_eq!(clean_release_version("1.0.0.g14e6df0"), "1.0.0");
-        assert_eq!(clean_release_version("1.0.0.r12.gabc1234"), "1.0.0");
-        // A prerelease is a real version and keeps its marker.
-        assert_eq!(clean_release_version("1.0.0-rc.1"), "1.0.0-rc.1");
-        assert_eq!(clean_release_version("0.2.0-beta.9"), "0.2.0-beta.9");
-    }
-
-    #[test]
-    fn the_release_option_drops_the_git_hash_from_the_package_version() {
-        let dir = std::env::temp_dir().join(format!(
-            "git2pkg-clean-version-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("configure.ac"),
-            "AC_INIT([sample-tool],[2.1.5devel])\n",
-        )
-        .unwrap();
-        let git = |args: &[&str]| {
-            host_git()
-                .arg("-C")
-                .arg(&dir)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        };
-        assert!(git(&["init", "-q"]));
-        assert!(git(&["config", "user.email", "test@example.invalid"]));
-        assert!(git(&["config", "user.name", "Test"]));
-        assert!(git(&["add", "configure.ac"]));
-        assert!(git(&["commit", "-qm", "one"]));
-
-        let with_hash = project_identity("https://example.invalid/sample-tool", &dir, false);
-        assert!(
-            with_hash.version.starts_with("2.1.5devel.g"),
-            "{}",
-            with_hash.version
-        );
-        assert!(with_hash.version.contains(".g"), "{}", with_hash.version);
-
-        let clean = project_identity("https://example.invalid/sample-tool", &dir, true);
-        assert_eq!(clean.version, "2.1.5");
-        assert!(!clean.version.contains(".g"), "{}", clean.version);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -13115,7 +13016,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(git(&["add", "after-tag.txt"]));
         assert!(git(&["commit", "-qm", "two"]));
 
-        let identity = project_identity("https://example.invalid/example-app", &dir, false);
+        let identity = project_identity("https://example.invalid/example-app", &dir);
         assert_eq!(identity.version, "1.0.0");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -13181,7 +13082,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         .expect("cargo");
 
         // The placeholder in the recipe must not hide the manifest version.
-        let identity = project_identity("https://example.invalid/sample-tool.git", &dir, false);
+        let identity = project_identity("https://example.invalid/sample-tool.git", &dir);
         assert_eq!(identity.name, "example-app");
         assert_eq!(identity.version, "2.3.4");
 
@@ -13191,7 +13092,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             "Name: example-app\nVersion: 1.9.0\nRelease: 1\n",
         )
         .expect("spec");
-        let identity = project_identity("https://example.invalid/sample-tool.git", &dir, false);
+        let identity = project_identity("https://example.invalid/sample-tool.git", &dir);
         assert_eq!(identity.version, "1.9.0");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -13815,7 +13716,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         )
         .unwrap();
 
-        let identity = project_identity("https://example.com/example", &root, false);
+        let identity = project_identity("https://example.com/example", &root);
         assert_eq!(identity.name, "example");
         assert_eq!(identity.version, "1.2.3");
         assert_eq!(identity.license, "Apache-2.0");
@@ -13840,7 +13741,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             "setup(\n    name=\"Example\",\n    description=\"A sample tool\",\n)\n",
         )
         .unwrap();
-        let identity = project_identity("https://example.com/example", &root, false);
+        let identity = project_identity("https://example.com/example", &root);
         assert_eq!(identity.description, "A sample tool");
         let _ = fs::remove_dir_all(root);
     }
@@ -14489,7 +14390,7 @@ chmod +x "$G2P_BIN/pnpm""#,
     fn include_paths_end_up_in_build_script() {
         let mut config = config(DistroFamily::Arch, TargetFormat::NativePackage);
         config.include_dirs = vec!["/usr/include/example".to_string()];
-        let identity = project_identity("example-app", Path::new(""), false);
+        let identity = project_identity("example-app", Path::new(""));
         let script = build_script_with(
             &config,
             &BuildSystem::CMake,
@@ -14506,7 +14407,7 @@ chmod +x "$G2P_BIN/pnpm""#,
     #[test]
     fn all_build_systems_and_strategies_produce_valid_scripts() {
         let config = config(DistroFamily::Arch, TargetFormat::NativePackage);
-        let identity = project_identity("example-app", Path::new(""), false);
+        let identity = project_identity("example-app", Path::new(""));
         let systems = [
             BuildSystem::Cargo,
             BuildSystem::CMake,
@@ -14613,7 +14514,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             "[package]\nname = \"foo\"\nversion = \"2.3.4\"\n",
         )
         .unwrap();
-        let cargo = project_identity("example-cargo", &root, false);
+        let cargo = project_identity("example-cargo", &root);
         assert_eq!(cargo.name, "example-cargo");
         assert_eq!(cargo.version, "2.3.4");
 
@@ -14623,7 +14524,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             "project(sample VERSION 2.20.0 LANGUAGES C)\n",
         )
         .unwrap();
-        let cmake = project_identity("example-cmake", &root, false);
+        let cmake = project_identity("example-cmake", &root);
         assert_eq!(cmake.name, "example-cmake");
         assert_eq!(cmake.version, "2.20.0");
 
@@ -14633,11 +14534,11 @@ chmod +x "$G2P_BIN/pnpm""#,
             "[project]\nversion = \"1.2.3\"\n",
         )
         .unwrap();
-        let python = project_identity("example-python", &root, false);
+        let python = project_identity("example-python", &root);
         assert_eq!(python.name, "example-python");
         assert_eq!(python.version, "1.2.3");
 
-        let fallback = project_identity("example-app", Path::new(""), false);
+        let fallback = project_identity("example-app", Path::new(""));
         assert_eq!(fallback.name, "example-app");
         assert_eq!(fallback.version, "0.1.0");
         fs::remove_dir_all(root).unwrap();
@@ -14703,7 +14604,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             "[package]\nname = \"repo\"\nversion = \"v1.0.0-13\"\n",
         )
         .unwrap();
-        let identity = project_identity("example-app", &root, false);
+        let identity = project_identity("example-app", &root);
         assert_eq!(identity.version, "1.0.0.13");
         fs::remove_dir_all(root).unwrap();
 
@@ -15593,7 +15494,7 @@ chmod +x "$G2P_BIN/pnpm""#,
     #[test]
     fn in_tree_pkgbuild_builds_as_unprivileged_user() {
         let cfg = config(DistroFamily::Arch, TargetFormat::NativePackage);
-        let identity = project_identity("example-app", Path::new(""), false);
+        let identity = project_identity("example-app", Path::new(""));
         let script = build_script_with(
             &cfg,
             &BuildSystem::Cargo,

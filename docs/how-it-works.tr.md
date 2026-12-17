@@ -69,7 +69,9 @@ olan proje ana ize geri düşer.
 ## Derleme seçenekleri ve ön denetim
 
 URL gönderildikten sonra arayüz proje bildirimlerini okur ve derleme başlamadan
-önce bir derleme seçenekleri penceresi açar:
+önce bir derleme seçenekleri penceresi açar. Algılama seçilecek bir şey
+bulamazsa (bildirilen seçenek yok, Python ön yüz anahtarı yok ve elle
+CMake/Meson alanı yok), pencere atlanır ve derleme doğrudan başlar:
 
 - `Cargo.toml` içindeki `[features]` bölümünden **Cargo özellikleri**.
 - `CMakeLists.txt` içindeki `option(...)` girdilerinden **CMake seçenekleri**.
@@ -187,9 +189,7 @@ Paket dosya adları hedef imajı içerir, örneğin
 
 Meta veriler (ad, sürüm, açıklama, lisans, URL) projenin bildirimlerinden veya
 Git etiketlerinden gelir. `HEAD` tam olarak bir etikette değilse sürüme anlık
-görüntü eki eklenir (`.r<sayı>.g<hash>`). "Git karması olmadan paket sürümü"
-seçeneği (CLI: `--release`, arayüz: onay kutusu, varsayılan açık) bu eki ve
-sondaki geliştirme işaretini kaldırır.
+görüntü eki eklenir (`.r<sayı>.g<hash>`).
 
 Çalışma zamanı bağımlılıkları tahmin edilmez, belirlenir: doğrudan bağlanan
 kütüphaneler, `hicolor` simgeleri için simge teması, Python paketleri için
@@ -254,7 +254,7 @@ silineceğini sorar; boyut gösterilir.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<aile>:<etiket>] [--ref=<tag|branch|commit>]
-        [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--define=KEY=VALUE] [--feature=NAME]
         [--without-frontend] [--require-signature] [--isolated-source]
         [--preflight]
 git2pkg --explain-learning

@@ -320,7 +320,9 @@ the repository structure or the workflow changes.
 ### Build Options & Preflight
 
 - The GUI reads build options after the URL is submitted and shows them in a
-  popup before the build starts. Cargo features come from `[features]` in
+  popup before the build starts; when the detection has nothing to offer (no
+  declared options, no Python frontend switch and no manual CMake/Meson field)
+  the popup is skipped and the build starts directly. Cargo features come from `[features]` in
   `Cargo.toml`; CMake options from `option(...)` in `CMakeLists.txt`; Meson
   options from `meson.options`/`meson_options.txt` (boolean, combo, string).
   Defaults stay preselected and only values that differ from the project
@@ -622,9 +624,7 @@ the repository structure or the workflow changes.
   newest version tag is used (stable releases before alpha/beta/rc). If `HEAD`
   is not exactly at a tag, the version gets a snapshot suffix
   (`.r<commits>.g<hash>`, or `.g<hash>` when the shallow history cannot count),
-  so an untagged `main` is never mistaken for the release. `--release` (CLI) and
-  the GUI checkbox "Package version without Git hash" (on by default) drop the
-  snapshot suffix and a trailing `devel`/`dev`/`snapshot` marker. Untagged
+  so an untagged `main` is never mistaken for the release. Untagged
   checkouts without a manifest fall back to `0.1.0`. Prerelease versions must
   sort *below* the final release in every package format, otherwise the later
   final version counts as a downgrade: Debian and RPM use the tilde

@@ -90,8 +90,9 @@ simple interface graphique.
   fonctionnalités Cargo et les options CMake/Meson dans les manifests du
   projet et les affiche dans une fenêtre. Les valeurs par défaut restent
   sélectionnées ; seules les valeurs que vous modifiez sont transmises à la
-  compilation. Une action Actualiser met à jour le clone en cache et conserve
-  les choix des options qui existent encore.
+  compilation. S'il n'y a rien à choisir, la compilation démarre sans la
+  fenêtre. Une action Actualiser met à jour le clone en cache et conserve les
+  choix des options qui existent encore.
 - **Intégrité de la source (facultatif) :** le clone est actualisé en mode
   strict, vérifié avec `git fsck` et un arbre de travail propre, et l'arbre de
   compilation doit correspondre au commit vérifié. `--require-signature`
@@ -160,11 +161,7 @@ simple interface graphique.
   paquet propriétaire et la commande de suppression.
 - Mode headless optionnel : `git2pkg --cli <url> [options]`. L'interface
   compile toujours la branche par défaut du dépôt ; `--ref` n'est disponible
-  que dans la CLI headless. `--release` supprime le suffixe d'instantané Git de
-  la version du paquet (`2.2.4.g14e6df0` devient `2.2.4`) ; un marqueur de
-  développement final comme `devel` est également retiré (`2.1.5devel` devient
-  `2.1.5`). L'interface propose le même réglage via la case « Version du paquet
-  sans hash Git ».
+  que dans la CLI headless.
 - **Options de la CLI :** `--define=KEY=VALUE` (répétable) pour CMake/Meson,
   `--feature=NAME` (répétable) pour Cargo et `--without-frontend` pour les
   projets Python. `--preflight` (interface : **Vérifier les prérequis**)

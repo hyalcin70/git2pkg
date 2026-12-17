@@ -76,7 +76,10 @@ un proyecto con otras pistas secundarias recurre a la principal.
 ## Opciones de compilación y verificación previa
 
 Después de enviar la URL, la interfaz lee los manifiestos del proyecto y abre
-una ventana de opciones de compilación antes de que empiece la compilación:
+una ventana de opciones de compilación antes de que empiece la compilación. Si
+la detección no encuentra nada que elegir (ninguna opción declarada, ni
+interruptor de frontend Python, ni campo manual de CMake/Meson), se omite la
+ventana y la compilación empieza directamente:
 
 - **Características de Cargo** de `[features]` en `Cargo.toml`.
 - **Opciones de CMake** de `option(...)` en `CMakeLists.txt`.
@@ -210,9 +213,6 @@ artefactos de distintas versiones no se sobrescriben entre sí.
 Los metadatos (nombre, versión, descripción, licencia, URL) provienen de los
 manifiestos del proyecto o de las etiquetas Git. Si `HEAD` no está exactamente en
 una etiqueta, la versión recibe un sufijo de instantánea (`.r<cuenta>.g<hash>`).
-La opción «Versión del paquete sin hash de Git» (CLI: `--release`, interfaz:
-casilla, activada por defecto) elimina ese sufijo y un marcador de desarrollo
-final.
 
 Las dependencias de ejecución se determinan, no se adivinan: bibliotecas
 enlazadas directamente, el tema de iconos para iconos `hicolor`, el intérprete
@@ -260,8 +260,7 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
   un diálogo de información.
 - **Formulario**: URL del repositorio, formato destino, versión destino (texto
   libre con ajustes para Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
-  Leap/Tumbleweed y Arch), carpeta de salida, la opción «Versión del paquete sin
-  hash de Git». La barra superior tiene un menú «Herramientas» con el número
+  Leap/Tumbleweed y Arch) y la carpeta de salida. La barra superior tiene un menú «Herramientas» con el número
   de reglas aprendidas y exportar, importar y restablecer. **Comprobar requisitos** ejecuta la verificación
   previa.
   **Iniciar compilación** abre la ventana de opciones de compilación antes de
@@ -281,7 +280,7 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<familia>:<etiqueta>] [--ref=<tag|branch|
-        commit>] [--release] [--define=CLAVE=VALOR] [--feature=NOMBRE]
+        commit>] [--define=CLAVE=VALOR] [--feature=NOMBRE]
         [--without-frontend] [--require-signature] [--isolated-source]
         [--preflight]
 git2pkg --explain-learning

@@ -113,8 +113,6 @@ fn print_usage() {
     say("  --isolated-source               Build from a git archive of the verified");
     say("                                  commit (no .git, hooks or local config)");
     say("  --preflight                     Check declared versions and exit");
-    say("  --release                       Package version without the Git snapshot");
-    say("                                  suffix and a trailing devel marker");
     say("  --explain-learning              Show learned dependency mappings and exit");
     say("  --reset-learning                Delete learned mappings and exit");
     say("  --export-learning <file.json>   Write the generic learned rules to a file and exit");

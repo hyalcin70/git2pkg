@@ -58,6 +58,23 @@ struct OptionDialog {
     python_frontend: bool,
     /// The manual fallback is hidden until the user asks for it.
     show_extra: bool,
+    /// Start the build directly when the detection found nothing to choose.
+    auto_start: bool,
+}
+
+/// True when the build options popup has anything to offer: declared options,
+/// the Python frontend switch, or the manual KEY=VALUE field for CMake/Meson.
+fn option_dialog_needs_ui(
+    build_system: &BuildSystem,
+    options_empty: bool,
+    python_frontend: bool,
+) -> bool {
+    !options_empty
+        || python_frontend
+        || matches!(
+            build_system,
+            BuildSystem::CMake | BuildSystem::Meson | BuildSystem::Unknown
+        )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,8 +161,6 @@ pub struct Git2PkgApp {
     learned_rule_count: usize,
     /// The reset confirmation is open.
     show_reset_confirm: bool,
-    /// Package version without the Git snapshot suffix.
-    clean_version: bool,
     /// Refuse the build unless Git verifies a signature (opt-in).
     require_signature: bool,
     /// Build from a git archive without `.git` (opt-in).
@@ -596,7 +611,6 @@ impl Git2PkgApp {
             next_strategy: None,
             learned_rule_count: MappingStore::load().learned_rule_count(),
             show_reset_confirm: false,
-            clean_version: settings.clean_version.unwrap_or(true),
             require_signature: settings.require_signature.unwrap_or(false),
             isolated_source: settings.isolated_source.unwrap_or(false),
             build_defines: String::new(),
@@ -747,7 +761,6 @@ impl Git2PkgApp {
             output_dir: Some(self.output_dir.clone()),
             theme: Some(self.theme_mode),
             last_log_dir: self.last_log_dir.clone(),
-            clean_version: Some(self.clean_version),
             require_signature: Some(self.require_signature),
             isolated_source: Some(self.isolated_source),
         }
@@ -821,6 +834,7 @@ impl Git2PkgApp {
             build_system: BuildSystem::Unknown,
             python_frontend: false,
             show_extra: false,
+            auto_start: true,
         });
         let mut config = self.build_config(url, BuildStrategy::Default, false);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -845,6 +859,7 @@ impl Git2PkgApp {
             };
             dialog.loading = true;
             dialog.error = None;
+            dialog.auto_start = false;
             (dialog.url.clone(), dialog.strategy)
         };
         let mut config = self.build_config(url, strategy, false);
@@ -1174,7 +1189,6 @@ impl Git2PkgApp {
         BuildConfig {
             url,
             git_ref: None,
-            clean_version: self.clean_version,
             target: self.target.clone(),
             target_distro: self.target_distro,
             target_image: crate::core::distro::parse_target(self.target_image.trim())
@@ -1362,6 +1376,7 @@ impl Git2PkgApp {
         if let Some(rx) = self.option_rx.take() {
             match rx.try_recv() {
                 Ok(Ok(scan)) => {
+                    let mut auto_start = false;
                     if let Some(dialog) = self.option_dialog.as_mut() {
                         // A refresh keeps the user's choices for options that
                         // still exist; newly declared options start at their
@@ -1392,6 +1407,19 @@ impl Git2PkgApp {
                         dialog.python_frontend = scan.python_frontend;
                         dialog.loading = false;
                         dialog.error = None;
+                        auto_start = dialog.auto_start
+                            && !option_dialog_needs_ui(
+                                &dialog.build_system,
+                                dialog.options.is_empty(),
+                                dialog.python_frontend,
+                            );
+                    }
+                    if auto_start {
+                        if let Some(dialog) = self.option_dialog.take() {
+                            self.apply_option_dialog(&dialog);
+                            self.option_rx = None;
+                            self.start_build_with(dialog.url.clone(), dialog.strategy);
+                        }
                     }
                     changed = true;
                 }
@@ -3307,16 +3335,6 @@ impl eframe::App for Git2PkgApp {
                                 );
                             });
 
-                            // Row 4: package version style.
-                            ui.horizontal_wrapped(|ui| {
-                                let checked = ui
-                                    .checkbox(&mut self.clean_version, texts.clean_version_label())
-                                    .on_hover_text(texts.clean_version_hint());
-                                if checked.changed() {
-                                    self.persist_settings();
-                                }
-                            });
-
                             // Build options are detected when a build starts and
                             // shown in a popup; the form keeps no permanent
                             // option fields.
@@ -4128,6 +4146,20 @@ mod tests {
         ));
         assert!(!runs_in_terminal("pkexec pacman -U --noconfirm x"));
         assert!(!runs_in_terminal("sh -c 'sudo pacman -U --noconfirm x'"));
+    }
+
+    #[test]
+    fn an_empty_option_dialog_is_skipped_only_when_there_is_nothing_to_choose() {
+        // A Cargo/Go/Make project without declared options needs no popup.
+        assert!(!option_dialog_needs_ui(&BuildSystem::Make, true, false));
+        assert!(!option_dialog_needs_ui(&BuildSystem::Cargo, true, false));
+        // Python frontend switch, CMake/Meson/Unknown manual field or real
+        // options keep the popup.
+        assert!(option_dialog_needs_ui(&BuildSystem::Cargo, true, true));
+        assert!(option_dialog_needs_ui(&BuildSystem::CMake, true, false));
+        assert!(option_dialog_needs_ui(&BuildSystem::Meson, true, false));
+        assert!(option_dialog_needs_ui(&BuildSystem::Unknown, true, false));
+        assert!(option_dialog_needs_ui(&BuildSystem::Make, false, false));
     }
 
     #[test]

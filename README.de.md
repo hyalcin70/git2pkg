@@ -83,8 +83,9 @@ per GUI nutzbar.
 - **Build-Optionen vor dem Build:** git2pkg liest Cargo-Features und
   CMake-/Meson-Optionen aus den Projektmanifesten und zeigt sie in einem Popup.
   Die Standardwerte bleiben ausgewählt; nur geänderte Werte werden an den Build
-  übergeben. Eine Aktion „Aktualisieren“ aktualisiert den zwischengespeicherten
-  Clone und behält Auswahlen für Optionen, die weiterhin existieren.
+  übergeben. Gibt es nichts auszuwählen, startet der Build ohne Popup. Eine
+  Aktion „Aktualisieren“ aktualisiert den zwischengespeicherten Clone und
+  behält Auswahlen für Optionen, die weiterhin existieren.
 - **Quellintegrität (optional):** Der Klon wird ausfallsicher aktualisiert, mit
   `git fsck` und sauberem Arbeitsbaum geprüft, und der Build-Baum muss zum
   verifizierten Commit passen. `--require-signature` lehnt unsignierte Tags und
@@ -149,11 +150,7 @@ per GUI nutzbar.
   der Entfern-Befehl genannt.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [Optionen]`. Die GUI baut
   immer den Standardbranch des Repositories; `--ref` gibt es nur im
-  Headless-CLI. `--release` entfernt den Git-Snapshot-Zusatz aus der
-  Paketversion (`2.2.4.g14e6df0` wird zu `2.2.4`); ein abschließender
-  Entwicklungs-Marker wie `devel` fällt ebenfalls weg (`2.1.5devel` wird zu
-  `2.1.5`). Die GUI bietet denselben Schalter als Checkbox „Paketversion ohne
-  Git-Hash“.
+  Headless-CLI.
 - **CLI-Optionen:** `--define=KEY=VALUE` (wiederholbar) für CMake/Meson,
   `--feature=NAME` (wiederholbar) für Cargo und `--without-frontend` für
   Python-Projekte. `--preflight` (GUI: **Anforderungen prüfen**) vergleicht

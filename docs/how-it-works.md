@@ -70,7 +70,9 @@ project with other side tracks falls back to the primary.
 ## Build options and preflight
 
 After the URL is submitted, the GUI reads the project manifests and opens a
-build-options popup before the build starts:
+build-options popup before the build starts. When the detection finds nothing
+to choose (no declared options, no Python frontend switch and no manual
+CMake/Meson field), the popup is skipped and the build starts directly:
 
 - **Cargo features** from `[features]` in `Cargo.toml`.
 - **CMake options** from `option(...)` in `CMakeLists.txt`.
@@ -193,9 +195,7 @@ releases do not overwrite each other.
 
 Metadata (name, version, description, license, URL) comes from the project's
 manifests or Git tags. When `HEAD` is not exactly on a tag, the version gets a
-snapshot suffix (`.r<count>.g<hash>`). The option "Package version without Git
-hash" (CLI: `--release`, GUI: checkbox, on by default) removes that suffix and a
-trailing development marker.
+snapshot suffix (`.r<count>.g<hash>`).
 
 Runtime dependencies are determined, not guessed: directly linked libraries,
 the icon theme for `hicolor` icons, the Python interpreter for Python packages,
@@ -239,8 +239,7 @@ repository should be kept or deleted; the size is shown.
   an info dialog.
 - **Form**: repository URL, target format, target release (free text with
   presets for Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
-  Leap/Tumbleweed and Arch), output folder, the "Package version without Git
-  hash" option. The top bar has a "Tools" menu with the learned-rule count and
+  Leap/Tumbleweed and Arch) and the output folder. The top bar has a "Tools" menu with the learned-rule count and
   export, import and reset.
   **Check requirements** runs the preflight. **Start build** opens the build
   options popup before the build starts.
@@ -257,7 +256,7 @@ repository should be kept or deleted; the size is shown.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<family>:<tag>] [--ref=<tag|branch|commit>]
-        [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--define=KEY=VALUE] [--feature=NAME]
         [--without-frontend] [--require-signature] [--isolated-source]
         [--preflight]
 git2pkg --explain-learning

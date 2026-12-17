@@ -73,7 +73,9 @@ direkt; ein Projekt mit anderer Seitenspur greift auf die Hauptspur zurück.
 ## Build-Optionen und Vorabprüfung
 
 Nach dem Absenden der URL liest die GUI die Projektmanifeste und öffnet vor dem
-Build ein Popup mit den Build-Optionen:
+Build ein Popup mit den Build-Optionen. Findet die Erkennung nichts auszuwählen
+(keine deklarierten Optionen, kein Python-Frontend-Schalter und kein manuelles
+CMake/Meson-Feld), wird das Popup übersprungen und der Build startet direkt:
 
 - **Cargo-Features** aus `[features]` in `Cargo.toml`.
 - **CMake-Optionen** aus `option(...)` in `CMakeLists.txt`.
@@ -199,9 +201,7 @@ verschiedener Releases nicht gegenseitig überschreiben.
 
 Metadaten (Name, Version, Beschreibung, Lizenz, URL) kommen aus den Manifesten
 des Projekts oder aus Git-Tags. Liegt `HEAD` nicht exakt auf einem Tag, erhält
-die Version einen Snapshot-Zusatz (`.r<anzahl>.g<hash>`). Die Option
-„Paketversion ohne Git-Hash“ (CLI: `--release`, GUI: Checkbox, standardmäßig
-aktiv) entfernt diesen Zusatz und einen abschließenden Entwicklungsmarker.
+die Version einen Snapshot-Zusatz (`.r<anzahl>.g<hash>`).
 
 Laufzeitabhängigkeiten werden ermittelt, nicht geraten: direkt verlinkte
 Bibliotheken, das Icon-Theme bei `hicolor`-Icons, der Python-Interpreter bei
@@ -248,8 +248,7 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
   und ein Info-Dialog.
 - **Formular**: Repository-URL, Zielformat, Ziel-Release (freies Textfeld mit
   Vorlagen für Debian, Ubuntu, Fedora, AlmaLinux/Rocky, openSUSE
-  Leap/Tumbleweed und Arch), Ausgabeordner, die Option „Paketversion ohne
-  Git-Hash“. Oben rechts gibt es ein Menü „Extras“ mit der Anzahl gelernter
+  Leap/Tumbleweed und Arch) und den Ausgabeordner. Oben rechts gibt es ein Menü „Extras“ mit der Anzahl gelernter
   Regeln sowie Export, Import und Zurücksetzen. **Anforderungen prüfen** führt die Vorabprüfung aus. **Build
   starten** öffnet
   vor dem Build das Popup mit den Build-Optionen.
@@ -267,7 +266,7 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
 ```text
 git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
         fedora|opensuse] [--target=<familie>:<tag>] [--ref=<tag|branch|commit>]
-        [--release] [--define=KEY=VALUE] [--feature=NAME]
+        [--define=KEY=VALUE] [--feature=NAME]
         [--without-frontend] [--require-signature] [--isolated-source]
         [--preflight]
 git2pkg --explain-learning

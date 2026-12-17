@@ -84,8 +84,9 @@ kullanılabiliyor.
 - **Derlemeden önce derleme seçenekleri:** git2pkg, Cargo özelliklerini ve
   CMake/Meson seçeneklerini proje bildirimlerinden okur ve bir derleme
   seçenekleri penceresinde gösterir. Varsayılanlar seçili kalır; derlemeye
-  yalnızca değiştirdiğiniz değerler aktarılır. **Yenile** işlemi önbellekteki
-  klonu günceller ve hâlâ var olan seçeneklerdeki seçimleri korur.
+  yalnızca değiştirdiğiniz değerler aktarılır. Seçilecek bir şey yoksa derleme
+  pencere açılmadan başlar. **Yenile** işlemi önbellekteki klonu günceller ve
+  hâlâ var olan seçeneklerdeki seçimleri korur.
 - **Kaynak bütünlüğü (isteğe bağlı):** Klon, hata durumunda duran bir güncelleme
   ile yenilenir, `git fsck` ve temiz çalışma ağacıyla denetlenir ve derleme
   ağacı doğrulanmış commit ile eşleşmelidir. `--require-signature` imzasız
@@ -147,7 +148,6 @@ kullanılabiliyor.
   gösterilir.
 - İsteğe bağlı başsız mod: `git2pkg --cli <url> [seçenekler]`. Arayüz her zaman
   deponun varsayılan dalını derler; `--ref` yalnızca başsız CLI'de bulunur.
-  `--release`, paket sürümünden Git anlık görüntü ekini kaldırır (`2.2.4.g14e6df0` -> `2.2.4`); sondaki `devel` gibi bir geliştirme işareti de kaldırılır (`2.1.5devel` -> `2.1.5`). Arayüz aynı anahtarı „Git hash olmadan paket sürümü“ onay kutusu olarak sunar.
 - **CLI seçenekleri:** CMake/Meson için `--define=KEY=VALUE` (yinelenebilir),
   Cargo için `--feature=NAME` (yinelenebilir) ve Python projeleri için
   `--without-frontend`. `--preflight` (GUI: **Gereksinimleri denetle**),
