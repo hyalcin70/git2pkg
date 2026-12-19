@@ -1,3 +1,17 @@
+git2pkg (0.2.0~beta.26) unstable; urgency=medium
+
+  * Skip the build-options popup when the detection has nothing to offer and
+    start the build directly; Enter confirms the popup like the Start button.
+  * Install built packages in one pkexec call (index refresh and install
+    together), so the password is asked once.
+  * Make the failed-build cleanup question the single confirmation for cache
+    deletion.
+  * Remove the "Package version without Git hash" option, its setting and
+    the --release CLI flag; versions keep their Git snapshot suffix.
+  * Update the documentation in all five languages and AGENTS.md.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Sat, 19 Dec 2026 10:00:00 +0100
+
 git2pkg (0.2.0~beta.25) unstable; urgency=medium
 
   * Recognize GNU make's "<tool>: No such file or directory" as a missing
