@@ -651,7 +651,7 @@ fi"#,
 pub fn bootstrap_install_guard() -> &'static str {
     r#"if [ -f x.py ] && [ -d src/bootstrap ]; then
   echo '[pkg] upstream bootstrap detected - installing via x.py' >&2
-  DESTDIR="$pkgdir" ./x.py install --stage "${GIT2PKG_BOOTSTRAP_STAGE:-1}" --set install.prefix=/usr
+  DESTDIR="$pkgdir" ./x.py install --stage "${GIT2PKG_BOOTSTRAP_STAGE:-1}" --set install.prefix=/usr || exit 1
   exit 0
 fi
 "#
@@ -925,7 +925,9 @@ mod tests {
         assert!(build.contains("llvm.download-ci-llvm=true"));
         let guard = bootstrap_install_guard();
         assert!(guard.contains("[ -f x.py ] && [ -d src/bootstrap ]"));
-        assert!(guard.contains("./x.py install"));
+        assert!(guard.contains(
+            "./x.py install --stage \"${GIT2PKG_BOOTSTRAP_STAGE:-1}\" --set install.prefix=/usr || exit 1"
+        ));
         assert!(guard.contains("DESTDIR=\"$pkgdir\""));
         assert!(guard.contains("install.prefix=/usr"));
     }

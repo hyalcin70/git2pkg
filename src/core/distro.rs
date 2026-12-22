@@ -18,6 +18,7 @@ pub enum TargetDistro {
     Auto,
     Arch,
     Debian,
+    Ubuntu,
     Fedora,
     Suse,
 }
@@ -63,10 +64,10 @@ pub fn parse_target(value: &str) -> Option<(TargetDistro, Option<String>)> {
 /// that publish official images.
 fn target_family_for_repo(repo: &str) -> Option<TargetDistro> {
     Some(match repo.to_ascii_lowercase().as_str() {
-        "debian" | "ubuntu" | "mint" | "linuxmint" => TargetDistro::Debian,
-        "fedora" | "almalinux" | "rocky" | "rhel" | "centos" | "oraclelinux" => {
-            TargetDistro::Fedora
-        }
+        "debian" | "mint" | "linuxmint" => TargetDistro::Debian,
+        "ubuntu" => TargetDistro::Ubuntu,
+        "fedora" | "almalinux" | "rocky" | "rockylinux" | "rhel" | "centos" | "oraclelinux"
+        | "ubi" => TargetDistro::Fedora,
         "leap" | "tumbleweed" | "slowroll" | "opensuse" | "suse" => TargetDistro::Suse,
         "arch" | "archlinux" | "manjaro" | "endeavouros" | "cachyos" => TargetDistro::Arch,
         _ => return None,
@@ -158,7 +159,8 @@ impl TargetDistro {
     pub fn from_key(key: &str) -> Self {
         match key.to_ascii_lowercase().as_str() {
             "arch" | "archlinux" | "cachyos" => Self::Arch,
-            "debian" | "ubuntu" | "mint" | "deb" => Self::Debian,
+            "debian" | "deb" => Self::Debian,
+            "ubuntu" | "mint" | "linuxmint" => Self::Ubuntu,
             "fedora" | "rhel" => Self::Fedora,
             "suse" | "opensuse" => Self::Suse,
             _ => Self::Auto,
@@ -171,6 +173,7 @@ impl TargetDistro {
             Self::Auto => "auto",
             Self::Arch => "arch",
             Self::Debian => "debian",
+            Self::Ubuntu => "ubuntu",
             Self::Fedora => "fedora",
             Self::Suse => "opensuse",
         }
@@ -180,7 +183,7 @@ impl TargetDistro {
         match self {
             Self::Auto => host.clone(),
             Self::Arch => DistroFamily::Arch,
-            Self::Debian => DistroFamily::Debian,
+            Self::Debian | Self::Ubuntu => DistroFamily::Debian,
             Self::Fedora => DistroFamily::Fedora,
             Self::Suse => DistroFamily::Suse,
         }
@@ -190,13 +193,34 @@ impl TargetDistro {
     pub fn info(&self, host: &DistroInfo) -> DistroInfo {
         match self {
             Self::Auto => host.clone(),
+            Self::Ubuntu => {
+                let mut info = DistroInfo::for_ubuntu();
+                if matches!(
+                    host.id.to_ascii_lowercase().as_str(),
+                    "ubuntu" | "pop" | "linuxmint" | "lmde"
+                ) && host.family == DistroFamily::Debian
+                    && !host.base_image.is_empty()
+                {
+                    info.base_image = host.base_image.clone();
+                }
+                info
+            }
             other => {
                 let family = other.family(&host.family);
                 let mut info = DistroInfo::for_family(family.clone());
-                // Choosing the host's family without an explicit image must not
-                // lose the host's pinned release (e.g. Fedora 45 stays
-                // fedora:45 instead of falling back to fedora:latest).
-                if family == host.family && !host.base_image.is_empty() {
+                // Keeping the host's pinned image is only correct when the
+                // chosen target names the same concrete distribution, not just
+                // the same family: `--target=debian` on Ubuntu must keep
+                // Debian's image, `--target=fedora` on AlmaLinux is not Fedora.
+                let host_id = host.id.to_ascii_lowercase();
+                let same_distribution = match other {
+                    Self::Arch => host.family == DistroFamily::Arch,
+                    Self::Debian => host_id == "debian",
+                    Self::Fedora => host_id == "fedora",
+                    Self::Suse => host_id.starts_with("opensuse"),
+                    Self::Auto | Self::Ubuntu => false,
+                };
+                if same_distribution && !host.base_image.is_empty() {
                     info.base_image = host.base_image.clone();
                 }
                 info
@@ -228,6 +252,11 @@ impl DistroInfo {
             info.base_image = image;
         }
         info
+    }
+
+    /// Synthetic Ubuntu target for `--target=ubuntu` on non-Ubuntu hosts.
+    pub fn for_ubuntu() -> Self {
+        Self::from_os_release("ID=ubuntu\nNAME=\"Ubuntu\"\nID_LIKE=debian\n")
     }
 
     /// Synthetic distro info for an explicit target (cross build).
@@ -434,7 +463,14 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
         "almalinux" | "rocky" | "rhel" | "centos" | "oraclelinux" => version
             .and_then(|value| value.split('.').next().map(str::to_string))
             .filter(|major| !major.is_empty() && major.chars().all(|ch| ch.is_ascii_digit()))
-            .map(|major| format!("{id}:{major}")),
+            .map(|major| match id.as_str() {
+                "almalinux" => format!("almalinux:{major}"),
+                "oraclelinux" => format!("oraclelinux:{major}"),
+                "rocky" => format!("rockylinux:{major}"),
+                "centos" => format!("quay.io/centos/centos:stream{major}"),
+                "rhel" => format!("registry.access.redhat.com/ubi{major}/ubi"),
+                _ => unreachable!(),
+            }),
         "opensuse-leap" | "opensuse" => version
             .filter(|value| value.chars().next().is_some_and(|c| c.is_ascii_digit()))
             .map(|value| format!("opensuse/leap:{value}")),
@@ -461,6 +497,36 @@ mod target_tests {
             TargetDistro::Debian.info(&host).base_image,
             DistroInfo::for_family(super::DistroFamily::Debian).base_image
         );
+    }
+
+    #[test]
+    fn explicit_family_only_inherits_the_matching_distribution_image() {
+        use super::DistroInfo;
+        let mut ubuntu = DistroInfo::from_os_release("ID=ubuntu\nVERSION_ID=\"24.04\"\n");
+        ubuntu.base_image = "ubuntu:24.04".to_string();
+        assert_eq!(
+            TargetDistro::Debian.info(&ubuntu).base_image,
+            "debian:stable-slim"
+        );
+        assert_eq!(
+            TargetDistro::Ubuntu.info(&ubuntu).base_image,
+            "ubuntu:24.04"
+        );
+
+        // Ubuntu-family derivatives inherit the Ubuntu image.
+        for id in ["pop", "linuxmint", "lmde"] {
+            let mut derivative = ubuntu.clone();
+            derivative.id = id.to_string();
+            assert_eq!(
+                TargetDistro::Ubuntu.info(&derivative).base_image,
+                "ubuntu:24.04"
+            );
+        }
+
+        // A RHEL derivative keeps its own image for --target=fedora.
+        let mut alma = DistroInfo::from_os_release("ID=almalinux\nVERSION_ID=\"9.5\"\n");
+        alma.base_image = "almalinux:9".to_string();
+        assert_eq!(TargetDistro::Fedora.info(&alma).base_image, "fedora:latest");
     }
 
     #[test]
@@ -502,7 +568,7 @@ mod target_tests {
         // Every derivative family resolves to the matching engine family.
         for (image, family) in [
             ("debian:13", TargetDistro::Debian),
-            ("ubuntu:24.04", TargetDistro::Debian),
+            ("ubuntu:24.04", TargetDistro::Ubuntu),
             ("almalinux:9", TargetDistro::Fedora),
             ("rocky:9", TargetDistro::Fedora),
             ("opensuse/leap:16.1", TargetDistro::Suse),
@@ -527,6 +593,15 @@ mod target_tests {
             parse_target("opensuse/slowroll").map(|(distro, _)| distro),
             Some(TargetDistro::Suse)
         );
+        for image in [
+            "almalinux:9",
+            "oraclelinux:9",
+            "rockylinux:9",
+            "quay.io/centos/centos:stream9",
+            "registry.access.redhat.com/ubi9/ubi",
+        ] {
+            assert!(parse_target(image).is_some(), "{image}");
+        }
         // Nonsense still does not fall back to the host silently.
         assert!(parse_target("not-a-target").is_none());
         assert!(parse_target("unknown/image").is_none());
@@ -535,7 +610,7 @@ mod target_tests {
     #[test]
     fn target_with_release_is_detected() {
         let (distro, image) = parse_target("ubuntu:24.04").expect("valid");
-        assert_eq!(distro, TargetDistro::Debian);
+        assert_eq!(distro, TargetDistro::Ubuntu);
         assert_eq!(image.as_deref(), Some("ubuntu:24.04"));
 
         let (distro, image) = parse_target("debian:13").expect("valid");
@@ -555,6 +630,10 @@ mod target_tests {
     fn target_without_tag_stays_family_choice() {
         let (distro, image) = parse_target("debian").expect("valid");
         assert_eq!(distro, TargetDistro::Debian);
+        assert_eq!(image, None);
+
+        let (distro, image) = parse_target("ubuntu").expect("valid");
+        assert_eq!(distro, TargetDistro::Ubuntu);
         assert_eq!(image, None);
 
         let (distro, image) = parse_target("auto").expect("valid");
@@ -587,9 +666,15 @@ mod image_tests {
         );
         for (os_release, expected) in [
             ("ID=almalinux\nVERSION_ID=\"9.5\"\n", "almalinux:9"),
-            ("ID=rocky\nVERSION_ID=\"9.4\"\n", "rocky:9"),
-            ("ID=rhel\nVERSION_ID=\"9.4\"\n", "rhel:9"),
-            ("ID=centos\nVERSION_ID=\"9\"\n", "centos:9"),
+            ("ID=rocky\nVERSION_ID=\"9.4\"\n", "rockylinux:9"),
+            (
+                "ID=rhel\nVERSION_ID=\"9.4\"\n",
+                "registry.access.redhat.com/ubi9/ubi",
+            ),
+            (
+                "ID=centos\nVERSION_ID=\"9\"\n",
+                "quay.io/centos/centos:stream9",
+            ),
             ("ID=oraclelinux\nVERSION_ID=\"9.5\"\n", "oraclelinux:9"),
         ] {
             assert_eq!(pinned_image(os_release, None).as_deref(), Some(expected));
@@ -664,7 +749,7 @@ mod tests {
     fn target_keys_are_parsed() {
         assert_eq!(TargetDistro::from_key("auto"), TargetDistro::Auto);
         assert_eq!(TargetDistro::from_key("arch"), TargetDistro::Arch);
-        assert_eq!(TargetDistro::from_key("ubuntu"), TargetDistro::Debian);
+        assert_eq!(TargetDistro::from_key("ubuntu"), TargetDistro::Ubuntu);
         assert_eq!(TargetDistro::from_key("rhel"), TargetDistro::Fedora);
         assert_eq!(TargetDistro::from_key("opensuse"), TargetDistro::Suse);
     }
@@ -681,6 +766,7 @@ mod tests {
             TargetDistro::Debian.info(&host).base_image,
             "debian:stable-slim"
         );
+        assert_eq!(TargetDistro::Ubuntu.info(&host).base_image, "ubuntu:latest");
         assert_eq!(TargetDistro::Fedora.info(&host).base_image, "fedora:latest");
         assert_eq!(
             TargetDistro::Suse.info(&host).base_image,

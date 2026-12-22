@@ -278,7 +278,7 @@ eliminar la caché de código fuente de ese repositorio; se muestra el tamaño.
 ## Línea de comandos
 
 ```text
-git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
+git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|ubuntu|
         fedora|opensuse] [--target=<familia>:<etiqueta>] [--ref=<tag|branch|
         commit>] [--define=CLAVE=VALOR] [--feature=NOMBRE]
         [--without-frontend] [--require-signature] [--isolated-source]

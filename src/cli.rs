@@ -235,7 +235,7 @@ pub fn run_cli(url: &str) {
             Some(parsed) => parsed,
             None => {
                 say_err(&format!(
-                    "Unknown target '{raw}'. Allowed: auto, arch, debian, fedora, opensuse or an image such as debian:13 / ubuntu:24.04."
+                    "Unknown target '{raw}'. Allowed: auto, arch, debian, ubuntu, fedora, opensuse or an image such as debian:13 / ubuntu:24.04."
                 ));
                 std::process::exit(2);
             }

@@ -3128,6 +3128,7 @@ impl eframe::App for Git2PkgApp {
                                     TargetDistro::Auto => auto_label.clone(),
                                     TargetDistro::Arch => texts.target_arch().to_string(),
                                     TargetDistro::Debian => texts.target_debian().to_string(),
+                                    TargetDistro::Ubuntu => texts.target_debian().to_string(),
                                     TargetDistro::Fedora => texts.target_fedora().to_string(),
                                     TargetDistro::Suse => texts.target_suse().to_string(),
                                 };

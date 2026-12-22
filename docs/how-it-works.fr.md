@@ -272,7 +272,7 @@ dépôt doit être conservé ou supprimé ; la taille est affichée.
 ## Ligne de commande
 
 ```text
-git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
+git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|ubuntu|
         fedora|opensuse] [--target=<famille>:<étiquette>] [--ref=<tag|branch|
         commit>] [--define=KEY=VALUE] [--feature=NAME]
         [--without-frontend] [--require-signature] [--isolated-source]

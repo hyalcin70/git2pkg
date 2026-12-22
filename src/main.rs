@@ -38,7 +38,7 @@ fn print_usage() {
     say("");
     say("CLI options:");
     say("  --format=package|binary         Package type (default: package)");
-    say("  --target=auto|arch|debian|fedora|opensuse");
+    say("  --target=auto|arch|debian|ubuntu|fedora|opensuse");
     say("                                  Target distribution (default: auto)");
     say("  --target=<family>:<tag>         Specific release, e.g. debian:13 or");
     say("                                  ubuntu:24.04 (uses that image)");

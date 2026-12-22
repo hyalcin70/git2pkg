@@ -1,3 +1,15 @@
+git2pkg (0.2.0~beta.28) unstable; urgency=medium
+
+  * Use valid container image names for RHEL derivatives: almalinux,
+    oraclelinux, rockylinux, CentOS Stream and Red Hat UBI.
+  * Only inherit the pinned host image for an explicit family target when the
+    concrete distribution ID matches; add the explicit Ubuntu target so
+    --target=debian on Ubuntu uses Debian's image while --target=ubuntu keeps
+    the Ubuntu image.
+  * Abort when ./x.py install fails.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Tue, 22 Dec 2026 23:59:00 +0100
+
 git2pkg (0.2.0~beta.27) unstable; urgency=medium
 
   * Append include paths as single-quoted shell literals outside double

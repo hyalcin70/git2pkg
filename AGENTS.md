@@ -688,6 +688,12 @@ the repository structure or the workflow changes.
   images are optional - without them everything works as before.
 - Cache and default output folders require a non-empty, absolute `HOME` and
   never fall back to `/tmp` or to a relative path.
+- An explicit family target keeps the host's pinned image only when the
+  concrete host distribution matches (`debian` vs `ubuntu`/Mint/Pop!_OS,
+  `fedora` vs AlmaLinux/Rocky/RHEL). RHEL-family pinned images use
+  `almalinux:N`, `oraclelinux:N`, `rockylinux:N`,
+  `quay.io/centos/centos:streamN` and
+  `registry.access.redhat.com/ubiN/ubi`.
 - Persistent Git clones live in `~/.cache/git2pkg/repos/repo-<repo_hash>/` and
   are refreshed to the remote default branch (`origin/HEAD`) and updated in
   place. The update is fail-closed: a failed `fetch`, `remote set-head`,
@@ -1084,11 +1090,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.27`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.28`)
 
-Current release: `v0.2.0-beta.27`.
+Current release: `v0.2.0-beta.28`.
 
-Completed through `beta.26`: see Git history and the published changelogs; the
+Completed through `beta.27`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

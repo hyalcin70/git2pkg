@@ -264,7 +264,7 @@ Repositories behalten oder gelöscht werden soll; die Größe wird angezeigt.
 ## Kommandozeile
 
 ```text
-git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|
+git2pkg --cli <URL> [--format=package|binary] [--target=auto|arch|debian|ubuntu|
         fedora|opensuse] [--target=<familie>:<tag>] [--ref=<tag|branch|commit>]
         [--define=KEY=VALUE] [--feature=NAME]
         [--without-frontend] [--require-signature] [--isolated-source]
