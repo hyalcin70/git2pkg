@@ -229,15 +229,24 @@ pub fn desktop_entry_command(kind: &str, path: &str) -> String {
     }
 }
 
+/// True for an interpreter, with or without a version suffix (`python3.13`).
+fn is_interpreter(name: &str) -> bool {
+    const INTERPRETERS: &[&str] = &[
+        "python", "perl", "ruby", "java", "node", "nodejs", "electron", "wine", "gjs", "lua",
+        "mono", "dotnet", "wish",
+    ];
+    let base = name
+        .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
+        .trim_end_matches('-');
+    INTERPRETERS.contains(&base)
+}
+
 /// Reads the program names from the `Exec=` lines of desktop files.
 pub fn desktop_exec_names(text: &str) -> Vec<String> {
     // Wrapper programs that do not need to be in the package themselves.
     const WRAPPERS: &[&str] = &["env", "sh", "bash", "dash", "zsh", "exec", "nohup"];
     // An interpreter starts a script from /usr/share; its file name is
     // not a program in the package and must not be checked as one.
-    const INTERPRETERS: &[&str] = &[
-        "python", "python3", "perl", "ruby", "java", "node", "electron", "wine",
-    ];
     let mut names = Vec::new();
     for line in text.lines() {
         let Some(value) = line.trim().strip_prefix("Exec=") else {
@@ -256,7 +265,7 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
                 .and_then(|name| name.to_str())
                 .unwrap_or(token)
                 .to_ascii_lowercase();
-            interpreter = INTERPRETERS.contains(&name.as_str());
+            interpreter = is_interpreter(&name);
             break;
         }
         if interpreter {
@@ -286,7 +295,7 @@ pub fn desktop_exec_names(text: &str) -> Vec<String> {
             if name.is_empty() || WRAPPERS.contains(&name.as_str()) {
                 continue;
             }
-            if INTERPRETERS.contains(&name.as_str()) {
+            if is_interpreter(&name) {
                 interpreted = true;
                 break;
             }
@@ -526,6 +535,26 @@ mod exec_tests {
         assert!(
             desktop_exec_names("Exec=/bin/sh -c \"python3 /usr/share/example/app.py\"\n")
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn versioned_and_further_interpreters_are_recognized() {
+        for interpreter in [
+            "python3.13",
+            "/usr/bin/lua5.4",
+            "gjs",
+            "nodejs",
+            "mono",
+            "dotnet",
+            "wish8.6",
+        ] {
+            let text = format!("Exec={interpreter} /usr/share/example/app\n");
+            assert!(desktop_exec_names(&text).is_empty(), "{interpreter}");
+        }
+        assert_eq!(
+            desktop_exec_names("Exec=example-app2\n"),
+            vec!["example-app2".to_string()]
         );
     }
 

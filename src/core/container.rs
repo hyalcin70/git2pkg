@@ -467,6 +467,10 @@ fn static_archive_was_inspected(output: &str) -> bool {
     archive && tool
 }
 
+/// Upper bound for a CMake package, namespace or variable prefix taken from a
+/// log line; longer tokens are treated as noise.
+const MAX_CMAKE_NAME_LEN: usize = 64;
+
 /// Libraries whose static CMake target the build looked for and did not find.
 ///
 /// Only the `<Lib>::<name>_s` shape counts, and only with `could not find
@@ -485,9 +489,9 @@ fn static_variant_modules(output: &str) -> Vec<String> {
         // The sentence usually continues: "TARGET GLEW::glew_s.  Perhaps ...".
         let token = token.trim_matches(|c: char| c == '.' || c == ',' || c == ';');
         let module = token.split("::").next().unwrap_or_default();
-        // CMake's own namespaces (`IMPORTED`, `Boost`) are not switches.
+        // Only a plain identifier of plausible length can name a switch.
         if module.is_empty()
-            || module.len() > 24
+            || module.len() > MAX_CMAKE_NAME_LEN
             || !module
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -1016,6 +1020,14 @@ const REPO_CACHE_MAX_REPOS: usize = 20;
 const REPO_USED_MARKER: &str = "git2pkg-used";
 /// Compiled objects of earlier runs: entries and total size.
 const MAX_COMPILED_CACHE_ENTRIES: usize = 3;
+/// Fresh containers started after the running one disappeared.
+const MAX_DEAD_CONTAINER_RETRIES: u8 = 2;
+/// Repeats of a step that a signal stopped.
+const MAX_TRANSIENT_RETRIES: u8 = 2;
+/// Unusable project CMake configs removed in one run.
+const MAX_DROPPED_CONFIG_RETRIES: u8 = 2;
+/// Learned structure flags applied in one run.
+const MAX_STRUCTURE_FLAGS: usize = 4;
 const MAX_COMPILED_CACHE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 /// Limits of the automatic cleanup. Tests use smaller values.
@@ -2935,7 +2947,7 @@ pub fn detect_build_options(
             cache
         };
         let build_system = detect_build_system(&src);
-        let python_frontend = ["src-ui", "frontend"]
+        let python_frontend = crate::core::detector::FRONTEND_DIRS
             .iter()
             .any(|dir| src.join(dir).join("package.json").is_file());
         let mut options = Vec::new();
@@ -3033,7 +3045,7 @@ fn project_version_requirements(
         }
     }
     if !skip_frontend && *system == BuildSystem::Python {
-        for ui in ["src-ui", "frontend"] {
+        for ui in crate::core::detector::FRONTEND_DIRS {
             if let Ok(text) = fs::read_to_string(src.join(ui).join("package.json")) {
                 if let Some(version) =
                     first_capture(r#""node"\s*:\s*">=\s*([0-9]+(?:\.[0-9]+)*)""#, &text)
@@ -3205,13 +3217,7 @@ pub fn run_build(mut config: BuildConfig, tx: Sender<BuildEvent>) {
     let forward_tx = tx.clone();
     let header = format!("$ git2pkg build {} ({})", config.url, config.target.key());
     let forwarder = std::thread::spawn(move || {
-        let mut file = log_path.and_then(|path| {
-            fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .ok()
-        });
+        let mut file = log_path.and_then(|path| create_run_log(&path).ok());
         if let Some(file) = file.as_mut() {
             let _ = writeln!(file, "{header}");
             let _ = file.flush();
@@ -3257,6 +3263,33 @@ fn build_log_line(event: &BuildEvent) -> Option<String> {
     }
 }
 
+/// Mirrors the `g2p_jobs` shell function of the build script: one job per CPU,
+/// limited to one job per 2 GiB of memory.
+fn default_job_count(cpus: usize, mem_mib: u64) -> u8 {
+    let mut jobs = u64::try_from(cpus).unwrap_or(u64::MAX);
+    if mem_mib >= 1024 {
+        jobs = jobs.min((mem_mib / 2048).max(1));
+    }
+    u8::try_from(jobs.max(1)).unwrap_or(u8::MAX)
+}
+
+/// Job count the build script picks on this machine when none is set.
+fn host_job_count() -> u8 {
+    let cpus = std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1);
+    let mem_mib = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("MemTotal:"))
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|kib| kib.parse::<u64>().ok())
+        })
+        .map_or(0, |kib| kib / 1024);
+    default_job_count(cpus, mem_mib)
+}
+
 /// Fresh temporary log file for this run. It lives outside the durable cache
 /// and is removed when the owning process ends; a file of a still running
 /// process is never touched.
@@ -3267,6 +3300,17 @@ fn new_run_log_path() -> Option<PathBuf> {
         .unwrap_or_default()
         .as_millis();
     Some(std::env::temp_dir().join(format!("git2pkg-run-{millis}-{}.log", std::process::id())))
+}
+
+/// Creates the run log for the owner only. The path lives in a shared
+/// temporary directory, so an existing file or symlink is never opened.
+fn create_run_log(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .create_new(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
 }
 
 /// Removes temporary run logs left behind by processes that no longer exist.
@@ -3841,7 +3885,7 @@ fn verify_cmake_module(
         let owner = package_owner(container, &manager, &path, tx);
         // Without an owner it cannot be proven that a package ships the module;
         // the hit would otherwise be a false "present".
-        if owner.is_empty() || owner.contains("cmake") {
+        if !is_foreign_module_owner(&owner) {
             return None;
         }
         return Some(path);
@@ -3881,6 +3925,28 @@ fn verify_cmake_module(
     None
 }
 
+/// Packages that carry CMake itself, including its standard find modules.
+const CMAKE_BASE_PACKAGES: &[&str] = &[
+    "cmake",
+    "cmake-data",
+    "cmake-full",
+    "cmake-mini",
+    "cmake-filesystem",
+    "cmake3",
+    "cmake3-data",
+];
+
+/// True when `owner` (package names only, comma separated as `dpkg -S` prints
+/// them) is a package other than CMake itself.
+fn is_foreign_module_owner(owner: &str) -> bool {
+    !owner.is_empty()
+        && owner.split(',').map(str::trim).all(|name| {
+            !name.is_empty()
+                && !name.contains(char::is_whitespace)
+                && !CMAKE_BASE_PACKAGES.contains(&name)
+        })
+}
+
 fn sanitized_cmake_name(module: &str) -> Option<String> {
     let safe: String = module
         .chars()
@@ -3908,16 +3974,23 @@ fn cmake_verification_probe(safe: &str) -> String {
     )
 }
 
-/// Config search roots for a bundled build, local superbuild first.
-const CMAKE_CONFIG_ROOTS_BUNDLED: &str =
-    "/work/deps-build/destdir /work/deps-install /work/prefix /usr /usr/local";
+/// Install prefixes of a local superbuild, the staged dependency build first.
+const SUPERBUILD_PREFIXES: &[&str] = &[
+    "/work/deps-build/destdir",
+    "/work/deps-install",
+    "/work/install",
+];
 const CMAKE_CONFIG_ROOTS_SYSTEM: &str = "/usr /usr/local";
 
-fn cmake_config_roots(use_bundled: bool) -> &'static str {
+/// Config search roots; for a bundled build the local superbuild comes first.
+fn cmake_config_roots(use_bundled: bool) -> String {
     if use_bundled {
-        CMAKE_CONFIG_ROOTS_BUNDLED
+        format!(
+            "{} /work/prefix {CMAKE_CONFIG_ROOTS_SYSTEM}",
+            SUPERBUILD_PREFIXES.join(" ")
+        )
     } else {
-        CMAKE_CONFIG_ROOTS_SYSTEM
+        CMAKE_CONFIG_ROOTS_SYSTEM.to_string()
     }
 }
 
@@ -4230,7 +4303,7 @@ fn target_requirement_gap(output: &str) -> Option<String> {
 /// target explicitly, and repositories are never mixed.
 fn newer_target_examples(family: &DistroFamily) -> &'static str {
     match family {
-        DistroFamily::Debian => "debian:sid or ubuntu:26.10",
+        DistroFamily::Debian => "debian:sid or a newer Ubuntu release",
         DistroFamily::Fedora => "fedora:rawhide",
         DistroFamily::Suse => "opensuse/tumbleweed",
         DistroFamily::Arch => "a newer Arch image",
@@ -4431,10 +4504,11 @@ fn redundant_standard_dir_flag(flag: &str) -> bool {
         return false;
     };
     matches!(prefix, "/usr" | "/usr/local")
-        || prefix == "/work/deps-build/destdir"
-        || prefix.starts_with("/work/deps-build/destdir/")
-        || prefix.starts_with("/work/deps-install")
-        || prefix.starts_with("/work/install")
+        || SUPERBUILD_PREFIXES.iter().any(|root| {
+            prefix
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 fn is_global_prefer_config_flag(flag: &str) -> bool {
@@ -4490,8 +4564,15 @@ fn install_prefix_for_finder(
     container: &BuildContainer,
     tx: &Sender<BuildEvent>,
 ) -> Option<String> {
-    let command = r#"for p in /work/deps-build/destdir/usr/local /work/deps-build/destdir/usr /work/deps-build/destdir /work/deps-install /usr/local /usr; do if [ -d "$p/include" ] && { [ -d "$p/lib" ] || [ -d "$p/lib64" ]; }; then printf '%s\n' "$p"; break; fi; done"#;
-    first_line(container.exec(command, tx).ok()?)
+    let candidates: Vec<String> = SUPERBUILD_PREFIXES
+        .iter()
+        .map(|root| format!("{root}/usr/local {root}/usr {root}"))
+        .collect();
+    let command = format!(
+        r#"for p in {} /usr/local /usr; do if [ -d "$p/include" ] && {{ [ -d "$p/lib" ] || [ -d "$p/lib64" ]; }}; then printf '%s\n' "$p"; break; fi; done"#,
+        candidates.join(" ")
+    );
+    first_line(container.exec(&command, tx).ok()?)
 }
 
 /// Generically redirects a broken version finder to the installed CMake
@@ -4567,7 +4648,7 @@ fn missing_dir_modules(output: &str) -> Vec<String> {
                 continue;
             };
             if name.is_empty()
-                || name.len() > 24
+                || name.len() > MAX_CMAKE_NAME_LEN
                 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             {
                 continue;
@@ -4621,7 +4702,7 @@ fn missing_var_prefixes(output: &str) -> Vec<(String, bool)> {
                 continue;
             };
             if prefix.is_empty()
-                || prefix.len() > 24
+                || prefix.len() > MAX_CMAKE_NAME_LEN
                 || !prefix
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -5349,10 +5430,9 @@ fn package_owner(
     if !path.starts_with('/') || path.contains('\'') {
         return String::new();
     }
-    let command = owner_command(manager, path);
-    if command.is_empty() {
+    let Some(command) = owner_query(manager, path) else {
         return String::new();
-    }
+    };
     container
         .exec(&command, tx)
         .ok()
@@ -5458,16 +5538,6 @@ fn artifact_owner(
         return None;
     }
     first_output_line(&output)
-}
-
-/// Command that names the owner of a file.
-fn owner_command(manager: &str, path: &str) -> String {
-    match manager {
-        "pacman" => format!("pacman -Qoq {} 2>/dev/null", path),
-        "apt" => format!("dpkg -S {} 2>/dev/null | sed -n '1p'", path),
-        "dnf" | "zypper" => format!("rpm -qf {} 2>/dev/null", path),
-        _ => String::new(),
-    }
 }
 
 /// Checks whether a package is installed in the container - regardless of
@@ -6325,7 +6395,9 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
 
         // A dead container (OOM, daemon restart) answers no more commands; every
         // further healing would run into nothing.
-        if last_output.contains("is not running") && dead_container_retries < 2 {
+        if last_output.contains("is not running")
+            && dead_container_retries < MAX_DEAD_CONTAINER_RETRIES
+        {
             dead_container_retries += 1;
             let _ = tx.send(BuildEvent::Log(
                 "[heal] the container is gone - starting a fresh one and retrying".to_string(),
@@ -6342,10 +6414,10 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             continue 'attempt;
         }
 
-        if is_transient_signal_exit(&last_output) && transient_retries < 2 {
+        if is_transient_signal_exit(&last_output) && transient_retries < MAX_TRANSIENT_RETRIES {
             transient_retries += 1;
             let _ = tx.send(BuildEvent::Log(
-                "[heal] the step was stopped by a signal (141/143) - retrying it once".to_string(),
+                "[heal] the step was stopped by a signal (141/143) - retrying".to_string(),
             ));
             continue 'attempt;
         }
@@ -6353,10 +6425,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // A memory abort (SIGKILL/OOM) cannot be healed with packages: the next
         // attempt needs fewer parallel jobs.
         if is_out_of_memory_kill(&last_output) {
-            let cores = std::thread::available_parallelism()
-                .map(|value| value.get())
-                .unwrap_or(4) as u8;
-            let previous = config.jobs.unwrap_or(cores.max(2));
+            let previous = config.jobs.unwrap_or_else(host_job_count);
             let next = (previous / 2).max(1);
             if next < previous {
                 config.jobs = Some(next);
@@ -6839,7 +6908,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
 
         // A verified flag from an earlier run with the same structure is
         // applied when its error pattern (or its fix key) matches again.
-        if heal_round < allowed_rounds && applied_structure_flags.len() < 4 {
+        if heal_round < allowed_rounds && applied_structure_flags.len() < MAX_STRUCTURE_FLAGS {
             let fix_keys: Vec<String> = detect_build_fixes(&last_output)
                 .into_iter()
                 .map(|fix| fix.key)
@@ -6954,7 +7023,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
         // platform (e.g. `.lib` on Linux). CMake then aborts although the library
         // is present. The unusable package is removed once and the attempt
         // repeated.
-        if dropped_config_retries < 2 {
+        if dropped_config_retries < MAX_DROPPED_CONFIG_RETRIES {
             if let Some(dir) = crate::core::resolver::staged_cmake_config_to_drop(&last_output) {
                 let _ = tx.send(BuildEvent::Log(format!(
                     "[heal] project CMake config points at missing files - dropping {} and retrying",
@@ -7991,8 +8060,13 @@ fn frontend_setup_step(family: &DistroFamily, system: &BuildSystem) -> Option<St
     if install.is_empty() {
         return None;
     }
+    let manifests = crate::core::detector::FRONTEND_DIRS
+        .iter()
+        .map(|dir| format!("[ -f {dir}/package.json ]"))
+        .collect::<Vec<_>>()
+        .join(" || ");
     Some(format!(
-        "if [ -f src-ui/package.json ] || [ -f frontend/package.json ]; then command -v npm >/dev/null 2>&1 || {{ {install} || exit 1; }}; fi"
+        "if {manifests}; then command -v npm >/dev/null 2>&1 || {{ {install} || exit 1; }}; fi"
     ))
 }
 
@@ -8016,7 +8090,7 @@ fn base_dependencies(family: &DistroFamily, system: &BuildSystem) -> String {
             // findutils is missing in the minimal image and in the optional
             // builder images; nearly every healing step searches files with
             // `find` and silently found nothing without it.
-            "zypper --non-interactive refresh >/dev/null 2>&1 || true; zypper --non-interactive dup --allow-vendor-change >/dev/null 2>&1 || true; zypper --non-interactive install git pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils",
+            "zypper --non-interactive refresh >/dev/null 2>&1 || true; if grep -qiE '^ID=.*(tumbleweed|slowroll)' /etc/os-release; then zypper --non-interactive dup >/dev/null 2>&1 || true; fi; zypper --non-interactive install git pkg-config python3 python3-pip gcc gcc-c++ make cmake meson ninja rpm-build findutils diffutils",
             "",
         ),
         DistroFamily::Unknown => ("true", ""),
@@ -8051,7 +8125,7 @@ fn rustup_bootstrap_step(family: &DistroFamily) -> Vec<String> {
         "if [ ! -x \"$HOME/.cargo/bin/rustc\" ]; then".to_string(),
         "  unset CARGO_HOME".to_string(),
         "  export RUSTUP_HOME=\"$HOME/.rustup\"".to_string(),
-        "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal".to_string(),
+        "  curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 600 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal".to_string(),
         "fi".to_string(),
         "export PATH=\"$HOME/.cargo/bin:$PATH\"".to_string(),
         "export CARGO_HOME=/work/cargo-home".to_string(),
@@ -8470,22 +8544,62 @@ fn license_from_files(src: &Path) -> Option<String> {
     }
 }
 
+/// True when the licence notice grants "any later version". The body of the
+/// (L)GPL texts contains that phrase itself, so reading stops where it begins.
+fn notice_allows_later_version(text: &str) -> bool {
+    let notice = text
+        .lines()
+        .map(str::trim)
+        .take_while(|line| {
+            *line != "terms and conditions"
+                && !line.starts_with("terms and conditions for copying")
+                && !line.starts_with(
+                    "this version of the gnu lesser general public license incorporates",
+                )
+        })
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
+    notice.contains("any later version") || notice.contains("or later")
+}
+
 fn spdx_from_text(text: &str) -> Option<&'static str> {
     let has = |needle: &str| text.contains(needle);
+    let later = notice_allows_later_version(text);
     if has("gnu affero general public license") && has("version 3") {
-        return Some("AGPL-3.0-or-later");
+        return Some(if later {
+            "AGPL-3.0-or-later"
+        } else {
+            "AGPL-3.0-only"
+        });
     }
     if has("gnu lesser general public license") && has("version 3") {
-        return Some("LGPL-3.0-or-later");
+        return Some(if later {
+            "LGPL-3.0-or-later"
+        } else {
+            "LGPL-3.0-only"
+        });
     }
     if has("gnu lesser general public license") && has("version 2.1") {
-        return Some("LGPL-2.1-or-later");
+        return Some(if later {
+            "LGPL-2.1-or-later"
+        } else {
+            "LGPL-2.1-only"
+        });
     }
     if has("gnu general public license") && has("version 3") {
-        return Some("GPL-3.0-or-later");
+        return Some(if later {
+            "GPL-3.0-or-later"
+        } else {
+            "GPL-3.0-only"
+        });
     }
     if has("gnu general public license") && has("version 2") {
-        return Some("GPL-2.0-or-later");
+        return Some(if later {
+            "GPL-2.0-or-later"
+        } else {
+            "GPL-2.0-only"
+        });
     }
     if has("apache license") && has("version 2.0") {
         return Some("Apache-2.0");
@@ -8932,7 +9046,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
 /// Only the entry in the package directory itself is removed, never a test
 /// tree inside a package. The pattern also covers the bytecode cache.
 fn python_staging_cleanup_step() -> &'static str {
-    r#"for python_dir in "$pkgdir"/usr/lib/python3*/site-packages "$pkgdir"/usr/lib/python3*/dist-packages "$pkgdir"/usr/local/lib/python3*/site-packages "$pkgdir"/usr/local/lib/python3*/dist-packages; do
+    r#"for python_dir in "$pkgdir"/usr/lib/python3*/site-packages "$pkgdir"/usr/lib64/python3*/site-packages "$pkgdir"/usr/lib/python3*/dist-packages "$pkgdir"/usr/local/lib/python3*/site-packages "$pkgdir"/usr/local/lib64/python3*/site-packages "$pkgdir"/usr/local/lib/python3*/dist-packages; do
   [ -d "$python_dir" ] || continue
   rm -f "$python_dir/conftest.py"
   rm -f "$python_dir"/__pycache__/conftest.*.pyc
@@ -8955,7 +9069,7 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
   frontend_app=""
   frontend_score=0
   app_name="__APP_NAME__"
-  for app_dir in "$pkgdir"/usr/lib/python3*/site-packages/* "$pkgdir"/usr/lib/python3*/dist-packages/* "$pkgdir"/usr/lib/python3/dist-packages/*; do
+  for app_dir in "$pkgdir"/usr/lib/python3*/site-packages/* "$pkgdir"/usr/lib64/python3*/site-packages/* "$pkgdir"/usr/lib/python3*/dist-packages/* "$pkgdir"/usr/lib/python3/dist-packages/*; do
     [ -d "$app_dir" ] || continue
     case "$app_dir" in *.dist-info|*.egg-info|*/__pycache__) continue ;; esac
     app_base="$(basename "$app_dir")"
@@ -8992,14 +9106,20 @@ if [ -d "$frontend_src" ] && [ -n "$(ls -A "$frontend_src" 2>/dev/null)" ]; then
       fi
       if [ -f "$ui_index" ]; then
         cp "$ui_index" "$frontend_app/templates/index.html"
-        sed -i "s|<base href=\"[^\"]*\"|<base href=\"$ui_base\"|; s|<base href='[^']*'|<base href='$ui_base'|" "$frontend_app/templates/index.html"
-        echo "[python] templates/index.html created (base $ui_base)" >&2
+        # Only a Django app serves the assets below /static/; other frameworks
+        # keep the base tag their frontend build wrote.
+        if grep -rqsE '^[[:space:]]*(from|import)[[:space:]]+django([.[:space:]]|$)' --include='*.py' "$frontend_app"; then
+          sed -i "s|<base href=\"[^\"]*\"|<base href=\"$ui_base\"|; s|<base href='[^']*'|<base href='$ui_base'|" "$frontend_app/templates/index.html"
+          echo "[python] templates/index.html created (base $ui_base)" >&2
+        else
+          echo "[python] templates/index.html created" >&2
+        fi
       fi
     fi
   else
     # No web-app markers: use the first static directory the package ships,
     # never all of them.
-    static_dir="$(find "$pkgdir"/usr/lib/python3*/site-packages "$pkgdir"/usr/lib/python3*/dist-packages "$pkgdir"/usr/lib/python3/dist-packages -mindepth 2 -maxdepth 2 -type d -name static -print -quit 2>/dev/null || true)"
+    static_dir="$(find "$pkgdir"/usr/lib/python3*/site-packages "$pkgdir"/usr/lib64/python3*/site-packages "$pkgdir"/usr/lib/python3*/dist-packages "$pkgdir"/usr/lib/python3/dist-packages -mindepth 2 -maxdepth 2 -type d -name static -print -quit 2>/dev/null || true)"
     if [ -n "$static_dir" ]; then
       mkdir -p "$static_dir/frontend"
       cp -a "$frontend_src"/. "$static_dir/frontend"/
@@ -9021,6 +9141,7 @@ fi
 /// Package installation step with the real project name.
 fn project_install_step(
     system: &BuildSystem,
+    family: &DistroFamily,
     name: &str,
     repo_script: bool,
     vendored: &[String],
@@ -9083,18 +9204,15 @@ fi
 # Debian/Ubuntu: pip --prefix=/usr installs under usr/local. That is neither
 # on sys.path nor in the package layout; move it to the distribution paths.
 if [ -d "$pkgdir/usr/local" ]; then
-  if command -v dpkg >/dev/null 2>&1; then
-    python_target="$pkgdir/usr/lib/python3/dist-packages"
-  else
-    python_target=""
-  fi
-  for dir in "$pkgdir"/usr/local/lib/python3.*/dist-packages "$pkgdir"/usr/local/lib/python3.*/site-packages; do
+  python_target="__PYTHON_TARGET__"
+  for dir in "$pkgdir"/usr/local/lib/python3.*/dist-packages "$pkgdir"/usr/local/lib/python3.*/site-packages "$pkgdir"/usr/local/lib64/python3.*/site-packages; do
     [ -d "$dir" ] || continue
     if [ -n "$python_target" ]; then
       target="$python_target"
     else
       version=$(basename "$(dirname "$dir")")
-      target="$pkgdir/usr/lib/$version/site-packages"
+      libname=$(basename "$(dirname "$(dirname "$dir")")")
+      target="$pkgdir/usr/$libname/$version/site-packages"
     fi
     mkdir -p "$target"
     cp -a "$dir"/. "$target"/
@@ -9119,6 +9237,14 @@ fi
 find "$pkgdir/usr" -type f -perm -u+x -exec sh -c 'first=$(head -n1 "$1"); case "$first" in '"'"'#!'"'"'*python*) sed -i "1s|.*|#!/usr/bin/env python3|" "$1";; esac' _ {} \;
 touch /work/g2p_python"#
                 .to_string();
+            // Debian uses one unversioned `dist-packages`; the others keep the
+            // versioned directory pip created.
+            let python_target = if *family == DistroFamily::Debian {
+                "$pkgdir/usr/lib/python3/dist-packages"
+            } else {
+                ""
+            };
+            step = step.replace("__PYTHON_TARGET__", python_target);
             step = step.replace("# __GIT2PKG_VENDOR__\n", &vendor_step);
             step = step.replace(
                 "# __GIT2PKG_PYTHON_CLEANUP__\n",
@@ -9210,10 +9336,14 @@ fn dev_artifacts_cleanup_step() -> &'static str {
   return 1
 }
 if [ -n "$(find "$pkgdir/usr/bin" -maxdepth 1 -type f -perm -u+x -print -quit 2>/dev/null)" ]; then
-  rm -rf "$pkgdir/usr/include"
-  find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.a' -type f -delete 2>/dev/null || true
+  # A package with its own shared library in a library directory offers an
+  # interface to other programs: its headers and link files stay.
+  if [ -z "$(find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" "$pkgdir"/usr/lib/*-linux-gnu* -maxdepth 1 -type f -name 'lib*.so*' -print -quit 2>/dev/null)" ]; then
+    rm -rf "$pkgdir/usr/include"
+    find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.a' -type f -delete 2>/dev/null || true
+    find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.pc' -type f -delete 2>/dev/null || true
+  fi
   find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.la' -type f -delete 2>/dev/null || true
-  find "$pkgdir/usr/lib" "$pkgdir/usr/lib64" -name '*.pc' -type f -delete 2>/dev/null || true
   # An unversioned `libfoo.so` is the link a compiler uses. Drop it only when
   # the package keeps a versioned `libfoo.so.*` and none of its own ELF files
   # asks for the bare name - a program that loads the library at runtime keeps
@@ -9233,21 +9363,18 @@ fi"#
 fn binary_build_step(system: &BuildSystem) -> String {
     match system {
         BuildSystem::Cargo => crate::core::packaging::cargo_build_step(),
-        BuildSystem::CMake => {
-            r#"cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SUPPRESS_DEVELOPER_ERRORS=ON $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
-                .to_string()
-        }
+        BuildSystem::CMake => binary_build_step_with_flags(system, &[]),
         BuildSystem::Meson => {
             r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; setup_args="--prefix=/usr --libdir=${libdir##*/} --buildtype=release --wrap-mode=nodownload $G2P_DEFINES"; if [ -d build ]; then meson setup --wipe build $setup_args; else meson setup build $setup_args; fi && ninja -C build && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {} \;"#
                 .to_string()
         }
         BuildSystem::Go => {
-            r#"export GOCACHE=/work/go-cache; mkdir -p /work/dist /work/go-cache; found=0; for pkg in $(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... 2>/dev/null); do name=$(basename "$pkg"); go build -o "/work/dist/$name" "$pkg" && found=1; done; if [ "$found" = 0 ]; then go build -o /work/dist/app .; fi"#
+            r#"export GOCACHE=/work/go-cache; mkdir -p /work/dist /work/go-cache; found=0; for pkg in $(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... 2>/dev/null); do name=$(basename "$pkg"); case "$name" in v[2-9]|v[1-9][0-9]) parent=$(dirname "$pkg"); [ "$parent" = . ] || name=$(basename "$parent") ;; esac; go build -o "/work/dist/$name" "$pkg" && found=1; done; if [ "$found" = 0 ]; then go build -o /work/dist/app .; fi"#
                 .to_string()
         }
         BuildSystem::Python => r#"ui_dir=""
 if [ "${G2P_SKIP_FRONTEND:-0}" != "1" ]; then
-  for candidate in src-ui frontend; do
+  for candidate in __FRONTEND_DIRS__; do
     if [ -f "$candidate/package.json" ]; then ui_dir="$candidate"; break; fi
   done
 fi
@@ -9330,16 +9457,35 @@ if [ -n "$ui_dir" ]; then
     esac
     rm -rf /work/node
     mkdir -p /work/node
-    python3 - "$node_req" "$node_arch" /work/node <<'G2P_NODE_EOF'
+    python3 - "$node_req" "$node_arch" /work/node <<'G2P_NODE_EOF' || exit 1
+import hashlib
 import os
 import sys
 import tarfile
 import urllib.request
 
 version, arch, dest = sys.argv[1], sys.argv[2], sys.argv[3]
-url = f"https://nodejs.org/dist/v{version}/node-v{version}-linux-{arch}.tar.gz"
+base = f"https://nodejs.org/dist/v{version}"
+filename = f"node-v{version}-linux-{arch}.tar.gz"
 archive = os.path.join(dest, "node.tar.gz")
-urllib.request.urlretrieve(url, archive)
+with urllib.request.urlopen(f"{base}/SHASUMS256.txt", timeout=60) as response:
+    sums = response.read().decode("ascii", "replace")
+expected = None
+for line in sums.splitlines():
+    fields = line.split()
+    if len(fields) == 2 and fields[1] == filename:
+        expected = fields[0]
+digest = hashlib.sha256()
+with urllib.request.urlopen(f"{base}/{filename}", timeout=60) as response:
+    with open(archive, "wb") as out:
+        while True:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                break
+            digest.update(chunk)
+            out.write(chunk)
+if expected != digest.hexdigest():
+    sys.exit(f"[python] checksum verification failed for {filename}")
 with tarfile.open(archive, "r:gz") as tar:
     try:
         tar.extractall(dest, filter="data")
@@ -9372,7 +9518,7 @@ G2P_NODE_EOF
       # structure, so its parent is staged instead of the folder itself.
       ui_hit_dir="$(dirname "$ui_hit")"
       case "$(basename "$ui_hit_dir")" in
-        [a-z][a-z]|[a-z][a-z]-*)
+        [a-z][a-z]|[a-z][a-z]-[A-Z][A-Z])
           ui_out="$(dirname "$ui_hit_dir")"
           ui_locale="$(basename "$ui_hit_dir")";;
         *)
@@ -9412,7 +9558,7 @@ G2P_NODE_EOF
       done
       [ -f "$ui_probe/index.html" ] && ui_hit_dir="$ui_probe"
       case "$(basename "$ui_hit_dir")" in
-        [a-z][a-z]|[a-z][a-z]-*)
+        [a-z][a-z]|[a-z][a-z]-[A-Z][A-Z])
           ui_out="$(dirname "$ui_hit_dir")"
           ui_locale="$(basename "$ui_hit_dir")";;
         *)
@@ -9442,7 +9588,10 @@ G2P_NODE_EOF
   fi
 fi
 python3 -m pip wheel --no-deps -w /work/dist ."#
-            .to_string(),
+            .replace(
+                "__FRONTEND_DIRS__",
+                &crate::core::detector::FRONTEND_DIRS.join(" "),
+            ),
         BuildSystem::Autotools => {
             r#"libdir="${GIT2PKG_LIBDIR:-/usr/lib}"; if [ ! -x ./configure ]; then if [ -x ./bootstrap ]; then ./bootstrap || exit 1; elif [ -x ./autogen.sh ]; then ./autogen.sh || exit 1; fi; fi; if [ -x ./configure ]; then ./configure --prefix=/usr --libdir="$libdir"; else autoreconf -fi && ./configure --prefix=/usr --libdir="$libdir"; fi && make -j"$(g2p_jobs)" && find . -maxdepth 3 -type f -perm -u+x -exec sh -c 'if command -v file >/dev/null 2>&1; then file -b "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/; else cp "$1" /work/dist/; fi' _ {} \;"#
                 .to_string()
@@ -9532,7 +9681,6 @@ find_repo_assets() {
     ! -path './node_modules/*' ! -path '*/node_modules/*' \
     ! -path './tests/*' ! -path '*/tests/*' \
     ! -path './docs/*' ! -path '*/docs/*' \
-    ! -path './ui/*' ! -path '*/ui/*' \
     -print0 2>/dev/null
 }
 png_dimensions() {
@@ -9592,11 +9740,18 @@ install_icons() {
       base=$(basename "$candidate")
       base_lc=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
       case "$base_lc" in
+        # The exact application name wins over the exclusion patterns below.
+        "$expected_lc".*) ;;
         screenshot*|*screenshot*|banner*|*banner*|preview*|*preview*|bg*|background*|*background*|wallpaper*) continue ;;
         *badge*|badge*|*social*|*creator*|*made_for*|*third-party*|*logo_creator*) continue ;;
       esac
-      case "$(dirname "$candidate" | tr '[:upper:]' '[:lower:]')" in
-        *badge*|*badges*|*third-party*|*contrib*) continue ;;
+      case "$base_lc" in
+        "$expected_lc".*) ;;
+        *)
+          case "$(dirname "$candidate" | tr '[:upper:]' '[:lower:]')" in
+            *badge*|*badges*|*third-party*|*contrib*) continue ;;
+          esac
+          ;;
       esac
       if [ "$ext" = "png" ]; then
         dims=$(png_dimensions "$candidate")
@@ -9622,6 +9777,14 @@ install_icons() {
               */$special|*/$special/*|./$special|./$special/*) score=5 ;;
             esac
           done
+          ;;
+      esac
+      # ui/ mostly holds interface graphics: only a name that clearly means the
+      # application counts there, and any candidate elsewhere wins.
+      case "$candidate" in
+        ./ui/*|*/ui/*)
+          [ "$score" -le 3 ] || continue
+          score=$((score + 10))
           ;;
       esac
       if [ "$score" -lt "$best_score" ]; then
@@ -9721,19 +9884,11 @@ fn shell_quote(value: &str) -> String {
 /// conservative: no guessed helpers, no maintainer scripts. udev, sysusers
 /// and modules-load take effect on the next boot.
 fn system_files_step(family: &DistroFamily) -> String {
-    let (udev, systemd, modprobe, modules_load) = match family {
-        DistroFamily::Debian => (
-            "/lib/udev/rules.d",
-            "/lib/systemd/system",
-            "/etc/modprobe.d",
-            "/etc/modules-load.d",
-        ),
-        _ => (
-            "/usr/lib/udev/rules.d",
-            "/usr/lib/systemd/system",
-            "/usr/lib/modprobe.d",
-            "/usr/lib/modules-load.d",
-        ),
+    let udev = "/usr/lib/udev/rules.d";
+    let systemd = "/usr/lib/systemd/system";
+    let (modprobe, modules_load) = match family {
+        DistroFamily::Debian => ("/etc/modprobe.d", "/etc/modules-load.d"),
+        _ => ("/usr/lib/modprobe.d", "/usr/lib/modules-load.d"),
     };
     format!(
         r#"# Manpages and standardized packaging/ directories.
@@ -10197,8 +10352,16 @@ fn build_script_full(
             &format!("cargo build --release {}", config.cargo_features),
         );
     }
+    if *system == BuildSystem::Go {
+        // The root package fallback is named after the project.
+        build_step = build_step.replace(
+            "go build -o /work/dist/app .",
+            &format!("go build -o /work/dist/{} .", shell_quote(&identity.name)),
+        );
+    }
     let install_step = project_install_step(
         system,
+        &target.family,
         &identity.name,
         strategy == BuildStrategy::RepoScript,
         &python_deps.vendor,
@@ -10262,22 +10425,23 @@ fn build_script_full(
     );
     // A merely present package is no success: after a CMake/compiler error no
     // empty artifact may trigger the OK marker.
+    lines.push(PAYLOAD_FILTER_FUNCTION.to_string());
     lines.push(
         r#"case "$artifact" in
   *.pkg.tar.zst|*.tar.zst)
-    if ! (tar -tf "$artifact" 2>/dev/null || tar --zstd -tf "$artifact" 2>/dev/null) | grep -E '(^|/)usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null; then
+    if ! (tar -tf "$artifact" 2>/dev/null || tar --zstd -tf "$artifact" 2>/dev/null) | grep -v '/$' | sed 's|^|/|' | g2p_has_payload; then
       echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
       exit 1
     fi
     ;;
   *.deb)
-    if ! dpkg-deb -c "$artifact" 2>/dev/null | grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null; then
+    if ! dpkg-deb -c "$artifact" 2>/dev/null | grep -v '^d' | sed -E 's#^.* \./#/#' | g2p_has_payload; then
       echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
       exit 1
     fi
     ;;
   *.rpm)
-    if ! rpm -qlp "$artifact" 2>/dev/null | grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null; then
+    if ! rpm -qlvp "$artifact" 2>/dev/null | grep -v '^d' | sed -E 's#^[^/]*/#/#' | g2p_has_payload; then
       echo '__GIT2PKG_EMPTY_PACKAGE__' >&2
       exit 1
     fi
@@ -10294,6 +10458,13 @@ esac"#
     lines.push(format!("echo '{}'", OK_MARKER));
     lines.join("\n")
 }
+
+/// Succeeds when the absolute file paths on stdin contain a real payload file:
+/// anything inside a top-level directory except documentation, licences and
+/// desktop metadata. Package metadata files sit in the root and do not count.
+const PAYLOAD_FILTER_FUNCTION: &str = r#"g2p_has_payload() {
+  sed 's/ -> .*//' | grep -E '^/[^./][^/]*/' | grep -vE '^/usr/share/(doc|licenses|man|info|gtk-doc|applications|metainfo|appdata|pixmaps)/|^/usr/share/icons/hicolor/[^/]+/apps/|^/usr/lib/\.build-id/' | grep . >/dev/null
+}"#;
 
 /// Stable cache key from the repository URL (FNV-1a) so that a repeated
 /// build of the same repo finds the existing source code again.
@@ -10787,7 +10958,7 @@ fn install_command(config: &BuildConfig, artifacts: &[PathBuf]) -> String {
     // quoted like any other path.
     let file = shell_quote(&file);
     match (&config.target, &target.family) {
-        (TargetFormat::StandaloneBinary, _) => format!("install -m755 {file} ~/.local/bin/"),
+        (TargetFormat::StandaloneBinary, _) => format!("install -Dm755 -t ~/.local/bin/ {file}"),
         // Non-interactive: the command also runs under pkexec, where there is no
         // terminal that could answer a prompt.
         (_, DistroFamily::Arch) | (_, DistroFamily::Unknown) => {
@@ -10803,6 +10974,25 @@ fn install_command(config: &BuildConfig, artifacts: &[PathBuf]) -> String {
 pub use crate::core::packaging::verify::{
     archive_listing_command, listing_payload, verify_built_packages, VerifyOutcome,
 };
+
+/// True for a split debug-symbol package (`<name>-debug`, `<name>-dbgsym`),
+/// judged by the package name part of the file name. The project's own package
+/// is never one, and `<name>-debug-tools` is an ordinary package.
+fn is_debug_package(file_name: &str, project: &str) -> bool {
+    let name = if let Some(stem) = file_name.strip_suffix(".pkg.tar.zst") {
+        // <name>-<version>-<release>-<arch>
+        stem.rsplitn(4, '-').nth(3)
+    } else if let Some(stem) = file_name.strip_suffix(".rpm") {
+        // <name>-<version>-<release>.<arch>
+        stem.rsplitn(3, '-').nth(2)
+    } else {
+        // <name>_<version>_<arch>.deb
+        file_name.split('_').next()
+    };
+    name.is_some_and(|name| {
+        name != project && (name.ends_with("-debug") || name.ends_with("-dbgsym"))
+    })
+}
 
 fn package_result(
     config: &BuildConfig,
@@ -10820,7 +11010,8 @@ fn package_result(
             if path.is_file() {
                 if let Some(name) = path.file_name() {
                     let file_name = name.to_string_lossy();
-                    let is_debug = file_name.contains("-debug-") || file_name.contains("-dbgsym");
+                    let is_debug = config.target == TargetFormat::NativePackage
+                        && is_debug_package(&file_name, &identity.name);
                     let is_artifact = match &config.target {
                         TargetFormat::NativePackage => {
                             file_name.ends_with(".pkg.tar.zst")
@@ -11037,12 +11228,35 @@ mod tests {
     }
 
     /// A runtime package keeps no compiler inputs: headers, static and libtool
-    /// archives, pkg-config files and the unversioned `.so` linker link go.
+    /// archives and pkg-config files go when no own shared library ships.
     #[cfg(unix)]
     #[test]
     fn dev_artifacts_cleanup_removes_compiler_inputs() {
         let dir =
             std::env::temp_dir().join(format!("git2pkg-dev-artifacts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dev_tree(&dir);
+        fs::remove_file(dir.join("usr/lib/libexample.so")).unwrap();
+        fs::remove_file(dir.join("usr/lib/libexample.so.1.0")).unwrap();
+
+        let out = run_dev_cleanup(&dir, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        assert!(!dir.join("usr/include").exists());
+        for name in ["libexample.a", "libexample.la", "libexample.pc"] {
+            assert!(!dir.join("usr/lib").join(name).exists(), "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dev_artifacts_cleanup_keeps_the_interface_of_an_own_shared_library() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-dev-shared-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dev_tree(&dir);
 
@@ -11053,16 +11267,12 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
 
-        assert!(!dir.join("usr/include").exists());
-        for name in [
-            "libexample.a",
-            "libexample.la",
-            "libexample.pc",
-            "libexample.so",
-        ] {
-            assert!(!dir.join("usr/lib").join(name).exists(), "{name}");
-        }
+        assert!(dir.join("usr/include/example.h").exists());
+        assert!(dir.join("usr/lib/libexample.a").exists());
+        assert!(dir.join("usr/lib/libexample.pc").exists());
         assert!(dir.join("usr/lib/libexample.so.1.0").exists());
+        assert!(!dir.join("usr/lib/libexample.la").exists());
+        assert!(!dir.join("usr/lib/libexample.so").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -11240,7 +11450,13 @@ mod tests {
 
     #[test]
     fn install_step_omitted_after_project_script_but_strip_remains() {
-        let step = project_install_step(&BuildSystem::CMake, "example-app", true, &[]);
+        let step = project_install_step(
+            &BuildSystem::CMake,
+            &DistroFamily::Arch,
+            "example-app",
+            true,
+            &[],
+        );
         assert!(step.contains("/work/.g2p_repo_staged"), "{step}");
         assert!(step.contains("install step skipped"), "{step}");
         // Cleanup and stripping continue.
@@ -11584,8 +11800,9 @@ mod tests {
         assert!(arch.contains("/usr/lib/modules-load.d"), "{arch}");
         assert!(arch.contains("man[1-9]"), "{arch}");
         let debian = system_files_step(&DistroFamily::Debian);
-        assert!(debian.contains("/lib/udev/rules.d"), "{debian}");
-        assert!(debian.contains("/lib/systemd/system"), "{debian}");
+        assert!(debian.contains("$pkgdir/usr/lib/udev/rules.d"), "{debian}");
+        assert!(debian.contains("/usr/lib/systemd/system"), "{debian}");
+        assert!(!debian.contains("$pkgdir/lib/"), "{debian}");
         assert!(debian.contains("/etc/modprobe.d"), "{debian}");
         assert!(debian.contains("/etc/modules-load.d"), "{debian}");
     }
@@ -11720,6 +11937,7 @@ mod tests {
         }
         let step = project_install_step(
             &BuildSystem::Python,
+            &DistroFamily::Debian,
             "example",
             false,
             &["sounddevice>=0.4.6".to_string()],
@@ -11766,7 +11984,13 @@ mod tests {
 
     #[test]
     fn python_install_reuses_the_wheel_from_the_build_step() {
-        let step = project_install_step(&BuildSystem::Python, "example", false, &[]);
+        let step = project_install_step(
+            &BuildSystem::Python,
+            &DistroFamily::Arch,
+            "example",
+            false,
+            &[],
+        );
         assert!(
             step.contains("find /work/dist -maxdepth 1 -name '*.whl' -print -quit"),
             "{step}"
@@ -12459,6 +12683,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
         fs::create_dir_all(app.join("templates")).unwrap();
         fs::write(app.join("templates/other.html"), "<html></html>").unwrap();
+        fs::write(app.join("apps.py"), "from django.apps import AppConfig\n").unwrap();
         let html_dir = root.join("staged-index");
         fs::create_dir_all(&html_dir).unwrap();
         fs::write(
@@ -12478,7 +12703,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         let pkgdir = root.join("pkg-django-locale");
         let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
         fs::create_dir_all(app.join("templates")).unwrap();
-        fs::write(app.join("urls.py"), "").unwrap();
+        fs::write(app.join("urls.py"), "from django.urls import path\n").unwrap();
         let html_dir = root.join("staged-locale");
         fs::create_dir_all(html_dir.join("en-US")).unwrap();
         fs::write(
@@ -12498,7 +12723,11 @@ chmod +x "$G2P_BIN/pnpm""#,
         let pkgdir = root.join("pkg-django-urls");
         let app = pkgdir.join("usr/lib/python3.12/site-packages/sample_app");
         fs::create_dir_all(&app).unwrap();
-        fs::write(app.join("urls.py"), "urlpatterns = []\n").unwrap();
+        fs::write(
+            app.join("urls.py"),
+            "from django.urls import path\nurlpatterns = []\n",
+        )
+        .unwrap();
         fs::write(app.join("views.py"), "").unwrap();
         assert!(run_with(&pkgdir, &root.join("staged-index")));
         let index = fs::read_to_string(app.join("templates/index.html")).unwrap();
@@ -13195,7 +13424,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(script.contains("! -path '*/.git/*'"));
         assert!(script.contains("! -path '*/node_modules/*'"));
         assert!(script.contains("! -path '*/tests/*'"));
-        assert!(script.contains("! -path '*/ui/*'"));
+        assert!(!script.contains("! -path '*/ui/*'"));
         assert!(script.contains("! -path '*/docs/*'"));
         assert!(script.contains("app_icon.*|icon.*"));
         assert!(script.contains("*icon*|*logo*"));
@@ -13337,11 +13566,11 @@ chmod +x "$G2P_BIN/pnpm""#,
     fn spdx_recognizes_common_licenses() {
         assert_eq!(
             spdx_from_text("gnu general public license version 3"),
-            Some("GPL-3.0-or-later")
+            Some("GPL-3.0-only")
         );
         assert_eq!(
             spdx_from_text("gnu lesser general public license version 3"),
-            Some("LGPL-3.0-or-later")
+            Some("LGPL-3.0-only")
         );
         assert_eq!(
             spdx_from_text("apache license version 2.0"),
@@ -13446,15 +13675,6 @@ chmod +x "$G2P_BIN/pnpm""#,
     }
 
     #[test]
-    fn owner_query_knows_all_package_managers() {
-        assert!(owner_command("pacman", "/usr/share/x").starts_with("pacman -Qoq"));
-        assert!(owner_command("apt", "/usr/share/x").starts_with("dpkg -S"));
-        assert!(owner_command("dnf", "/usr/share/x").starts_with("rpm -qf"));
-        assert!(owner_command("zypper", "/usr/share/x").starts_with("rpm -qf"));
-        assert!(owner_command("unknown", "/usr/share/x").is_empty());
-    }
-
-    #[test]
     fn install_check_queries_package_database() {
         // Pure command generation: the function itself needs a container.
         for (manager, expected) in [
@@ -13481,7 +13701,13 @@ chmod +x "$G2P_BIN/pnpm""#,
 
     #[test]
     fn application_packages_lose_development_files() {
-        let step = project_install_step(&BuildSystem::CMake, "example-app", false, &[]);
+        let step = project_install_step(
+            &BuildSystem::CMake,
+            &DistroFamily::Arch,
+            "example-app",
+            false,
+            &[],
+        );
         assert!(step.contains("rm -rf \"$pkgdir/usr/include\""));
         assert!(step.contains("-name '*.a' -type f -delete"));
         assert!(step.contains("-name '*.pc' -type f -delete"));
@@ -13585,7 +13811,7 @@ chmod +x "$G2P_BIN/pnpm""#,
                 false,
             );
             assert!(script.contains(
-                "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal"
+                "curl --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 600 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal"
             ));
             assert!(script.contains("export PATH=\"$HOME/.cargo/bin:$PATH\""));
             assert!(script.contains("\"$HOME/.cargo/bin/cargo\" --version"));
@@ -13626,7 +13852,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         fs::write(repo.join("assets/app_icon.png"), png_bytes(16, 16)).unwrap();
         // A non-square candidate with an exactly expected name must be ignored.
         fs::write(repo.join("assets/sample-tool.png"), png_bytes(300, 150)).unwrap();
-        // UI graphics under ui/ must never be program icon candidates.
+        // An icon below ui/ loses against a candidate elsewhere.
         fs::create_dir_all(repo.join("assets/ui")).unwrap();
         fs::write(repo.join("assets/ui/icon.png"), png_bytes(64, 64)).unwrap();
 
@@ -13962,14 +14188,21 @@ chmod +x "$G2P_BIN/pnpm""#,
         let step = binary_build_step(&BuildSystem::Go);
         assert!(step.contains("go list -f"), "{step}");
         assert!(step.contains("/work/dist/$name"), "{step}");
-        let install = project_install_step(&BuildSystem::Go, "example-app", false, &[]);
+        let install = project_install_step(
+            &BuildSystem::Go,
+            &DistroFamily::Arch,
+            "example-app",
+            false,
+            &[],
+        );
         assert!(install.contains("for binary in /work/dist/*"), "{install}");
     }
 
     #[test]
     fn make_and_autotools_have_binary_fallback() {
         for system in [BuildSystem::Make, BuildSystem::Autotools] {
-            let install = project_install_step(&system, "example-app", false, &[]);
+            let install =
+                project_install_step(&system, &DistroFamily::Arch, "example-app", false, &[]);
             assert!(install.contains("staging built binaries"), "{install}");
         }
     }
@@ -13977,7 +14210,8 @@ chmod +x "$G2P_BIN/pnpm""#,
     #[test]
     fn cmake_and_meson_stage_binaries_without_install_rules() {
         for system in [BuildSystem::CMake, BuildSystem::Meson] {
-            let install = project_install_step(&system, "example-app", false, &[]);
+            let install =
+                project_install_step(&system, &DistroFamily::Arch, "example-app", false, &[]);
             assert!(install.contains("no install rules"), "{install}");
             assert!(install.contains("pkgdir/usr/bin"), "{install}");
             // A library without a program must not count as "no install rules";
@@ -14465,7 +14699,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             !script.contains("grep -Eq"),
             "grep -q aborts under pipefail"
         );
-        assert!(script.contains("grep -E 'usr/(bin|sbin|games|lib|lib64|libexec)/[^/]' >/dev/null"));
+        assert!(script.contains("| g2p_has_payload; then"), "{script}");
     }
 
     #[test]
@@ -14695,7 +14929,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         fs::create_dir_all(work.join("dist")).unwrap();
         fs::write(work.join("dist/repo-0.1.0-1-x86_64.pkg.tar.zst"), "inhalt").unwrap();
         fs::write(
-            work.join("dist/repo-0.1.0-1-x86_64-debug-1-x86_64.pkg.tar.zst"),
+            work.join("dist/repo-debug-0.1.0-1-x86_64.pkg.tar.zst"),
             "debug",
         )
         .unwrap();
@@ -15004,7 +15238,7 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(target_requirement_gap("error: undefined reference to `foo'").is_none());
         assert_eq!(
             newer_target_examples(&DistroFamily::Debian),
-            "debian:sid or ubuntu:26.10"
+            "debian:sid or a newer Ubuntu release"
         );
         assert_eq!(
             newer_target_examples(&DistroFamily::Suse),
@@ -15826,7 +16060,7 @@ chmod +x "$G2P_BIN/pnpm""#,
             BuildSystem::Make,
             BuildSystem::Qmake,
         ] {
-            let step = project_install_step(&system, "app", false, &[]);
+            let step = project_install_step(&system, &DistroFamily::Arch, "app", false, &[]);
             assert!(
                 step.contains("mkdir -p \"$pkgdir/usr/bin\""),
                 "install step for {system:?} does not create usr/bin"
@@ -16273,9 +16507,9 @@ chmod +x "$G2P_BIN/pnpm""#,
         );
         assert_eq!(
             command,
-            "install -m755 '/tmp/dist/x;touch /tmp/pwned' ~/.local/bin/"
+            "install -Dm755 -t ~/.local/bin/ '/tmp/dist/x;touch /tmp/pwned'"
         );
-        assert!(!command.contains(";touch /tmp/pwned ~/.local/bin/"));
+        assert!(!command.contains("~/.local/bin/ /tmp/dist/x;"));
     }
 
     #[test]
@@ -16893,5 +17127,108 @@ chmod +x "$G2P_BIN/pnpm""#,
 
         let _ = fs::remove_dir_all(&source);
         let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn only_packages_other_than_cmake_prove_a_find_module() {
+        assert!(is_foreign_module_owner("libexample-dev"));
+        assert!(is_foreign_module_owner("example-cmake-modules"));
+        for owner in [
+            "",
+            "cmake",
+            "cmake-data",
+            "file /usr/share/cmake/modules/findexample.cmake is not owned by any package",
+        ] {
+            assert!(!is_foreign_module_owner(owner), "{owner}");
+        }
+    }
+
+    #[test]
+    fn default_job_count_is_limited_by_memory_and_saturates() {
+        assert_eq!(default_job_count(16, 8192), 4);
+        assert_eq!(default_job_count(4, 0), 4);
+        assert_eq!(default_job_count(8, 1024), 1);
+        assert_eq!(default_job_count(1000, 0), u8::MAX);
+    }
+
+    #[test]
+    fn long_cmake_variable_prefixes_are_kept() {
+        let output = "Could NOT find Example (missing: EXAMPLE_LONG_COMPONENT_NAME_INCLUDE_DIRS)";
+        assert_eq!(
+            missing_var_prefixes(output),
+            vec![("EXAMPLE_LONG_COMPONENT_NAME".to_string(), true)]
+        );
+    }
+
+    #[test]
+    fn licence_is_or_later_only_when_the_notice_says_so() {
+        assert_eq!(
+            spdx_from_text(
+                "gnu general public license version 3, or (at your option) any\nlater version."
+            ),
+            Some("GPL-3.0-or-later")
+        );
+        let full_text = "gnu general public license\nversion 3\n  terms and conditions\n\
+                         either version 3 of the license, or any later version";
+        assert_eq!(spdx_from_text(full_text), Some("GPL-3.0-only"));
+    }
+
+    #[test]
+    fn debug_packages_are_recognized_by_their_name() {
+        for file in [
+            "example-app-debug-1.0-1-x86_64.pkg.tar.zst",
+            "example-app-dbgsym_1.0_amd64.deb",
+        ] {
+            assert!(is_debug_package(file, "example-app"), "{file}");
+        }
+        for file in [
+            "example-debug-tools-1.0-1-x86_64.pkg.tar.zst",
+            "example-debug_1.0_amd64.deb",
+        ] {
+            assert!(!is_debug_package(file, "example-debug"), "{file}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn payload_filter_accepts_data_and_opt_packages() {
+        let has_payload = |listing: &str| {
+            std::process::Command::new("bash")
+                .arg("-eo")
+                .arg("pipefail")
+                .arg("-c")
+                .arg(format!(
+                    "{PAYLOAD_FILTER_FUNCTION}\nprintf '%s\\n' \"$1\" | g2p_has_payload"
+                ))
+                .arg("payload")
+                .arg(listing)
+                .status()
+                .expect("bash")
+                .success()
+        };
+        assert!(has_payload("/usr/share/example-app/data.bin"));
+        assert!(has_payload("/opt/example-app/bin/example-app"));
+        assert!(!has_payload(
+            "/.PKGINFO\n/usr/share/doc/example-app/README\n/usr/share/licenses/example-app/LICENSE"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_log_is_private_and_never_reuses_a_file() {
+        let path = std::env::temp_dir().join(format!("g2p-run-log-mode-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        drop(create_run_log(&path).expect("new log"));
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        assert!(create_run_log(&path).is_err());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn suse_distribution_upgrade_is_limited_to_rolling_images() {
+        let setup = base_dependencies(&DistroFamily::Suse, &BuildSystem::CMake);
+        assert!(setup.contains("(tumbleweed|slowroll)"), "{setup}");
+        assert!(!setup.contains("--allow-vendor-change"), "{setup}");
     }
 }

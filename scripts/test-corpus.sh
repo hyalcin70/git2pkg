@@ -15,7 +15,7 @@ set -uo pipefail
 
 TARGET="${1:-auto}"
 shift || true
-BIN="./target/release/git2pkg"
+BIN="${CARGO_TARGET_DIR:-./target}/release/git2pkg"
 
 if [[ $# -gt 0 ]]; then
   REPOS=("$@")

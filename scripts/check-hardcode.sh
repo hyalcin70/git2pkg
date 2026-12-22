@@ -1,7 +1,10 @@
 #!/bin/sh
-# Enforces AGENTS.md rule 2: no concrete repository URLs, owner/repo slugs or
-# vendor hostnames in Rust sources. Deterministic, no network.
+# Enforces the mechanical part of AGENTS.md rule 2: no concrete repository URLs
+# or scp-style remotes on known hosting services in src/ and tests/. Bare
+# owner/repo slugs and product names are not detected. Deterministic, no network.
 set -eu
+
+cd "$(dirname "$0")/.."
 
 scan_dirs="src tests"
 if [ ! -d tests ]; then
@@ -17,7 +20,13 @@ allow_re='example\.(invalid|com|org|net)|localhost|127\.0\.0\.1|0\.0\.0\.0'
 
 # One output line per match: a real URL on a line that also mentions an
 # allowed placeholder must still be reported.
-hits=$(grep -rnoE "$url_re|$scp_re" $scan_dirs 2>/dev/null || true)
+# Status 1 means "no match"; 2 and above mean the scan itself failed.
+status=0
+hits=$(grep -rnoE "$url_re|$scp_re" $scan_dirs) || status=$?
+if [ "$status" -ge 2 ]; then
+    printf '%s\n' "error: hardcode guard could not scan $scan_dirs" >&2
+    exit "$status"
+fi
 if [ -n "$hits" ]; then
     hits=$(printf '%s\n' "$hits" | grep -vE "$allow_re" || true)
 fi

@@ -3116,7 +3116,15 @@ pub fn is_compiler_too_old(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     lower.contains("compiler doesn't support std::")
         || lower.contains("compiler does not support std::")
-        || lower.contains("__cpp_lib_ranges_to_container - not found")
+        || lower.lines().any(is_missing_feature_probe)
+}
+
+/// A CMake probe line such as `Looking for __cpp_lib_format - not found`.
+fn is_missing_feature_probe(line: &str) -> bool {
+    line.split_once("__cpp_").is_some_and(|(_, rest)| {
+        rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            .starts_with(" - not found")
+    })
 }
 
 pub fn detect_outdated_rustc(output: &str) -> bool {
@@ -3325,11 +3333,12 @@ pub fn detect_build_fixes(output: &str) -> Vec<BuildFix> {
         });
     }
 
-    if lower.contains("no such file or directory")
-        && ["third_party/", "extern/", "libs/"]
-            .iter()
-            .any(|dir| lower.contains(dir))
-    {
+    if lower.lines().any(|line| {
+        line.contains("no such file or directory")
+            && ["third_party/", "extern/", "libs/"]
+                .iter()
+                .any(|dir| line.contains(dir))
+    }) {
         fixes.push(BuildFix {
             key: "submodules".to_string(),
             description: "Missing Git submodules in the source tree".to_string(),
@@ -3394,8 +3403,22 @@ pub fn detect_source_group_error(output: &str) -> Option<SourceGroupError> {
 pub fn is_cmake_policy_error(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     (lower.contains("source_group") && lower.contains("is not a prefix of file"))
-        || (lower.contains("compatibility with cmake <")
-            && (lower.contains("3.5") || lower.contains("3.10")))
+        || has_removed_compatibility(&lower)
+}
+
+/// The CMake error `Compatibility with CMake < 3.5 has been removed`. The
+/// deprecation warning ("will be removed") does not count.
+fn has_removed_compatibility(lower: &str) -> bool {
+    // CMake wraps long messages.
+    let normalized = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    normalized
+        .split("compatibility with cmake < ")
+        .skip(1)
+        .any(|rest| {
+            rest.split_once(' ').is_some_and(|(version, tail)| {
+                (version == "3.5" || version == "3.10") && tail.starts_with("has been removed")
+            })
+        })
 }
 
 /// Reads `option(<NAME> "<doc>" <DEFAULT>)` from CMake files and returns
@@ -3766,6 +3789,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let required_library_re = compiled_regex(
         r"(?i)cannot find (?:the )?required\s+([A-Za-z0-9_+.\-]+(?:/[A-Za-z0-9_+.\-]+)*)\s+library",
     );
+    let curses_missing_re = compiled_regex(
+        r"(?i)\bno n?cursesw? (?:lib|library) (?:was )?found|please install (?:the )?n?cursesw? (?:development )?(?:header files|headers|library)",
+    );
     // CMake error blocks often name the module only in the finder's file name
     // or in the message "Unable to find requested <Name> installation".
     let find_module_re = compiled_regex(r"(?i)Find([A-Za-z0-9_+\-]+)\.cmake");
@@ -4075,11 +4101,9 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
             }
             push_unique(&mut deps, MissingDep::Library(name.to_string()));
         }
-        // Autoconf projects (nano, and others) abort with a multi-line message
-        // that the generic `cannot find required ... library` pattern misses.
-        if lower.contains("no curses lib was found")
-            || lower.contains("please install the curses header files")
-        {
+        // Some configure scripts abort with a multi-line curses message that
+        // the generic `cannot find required ... library` pattern misses.
+        if curses_missing_re.is_match(trimmed) {
             push_unique(&mut deps, MissingDep::Library("ncurses".to_string()));
         }
         if !lower.contains("-- found ") {
@@ -5342,6 +5366,19 @@ mod tests {
     }
 
     #[test]
+    fn other_curses_phrasings_map_to_ncurses() {
+        for output in [
+            "configure: error: No ncursesw library found\n",
+            "Please install the ncurses development headers\n",
+        ] {
+            assert!(
+                analyze_output(output).contains(&MissingDep::Library("ncurses".into())),
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
     fn a_required_meson_dependency_found_no_is_installed() {
         let output = "Run-time dependency gobject-introspection-1.0 found: NO (tried pkg-config and cmake)\nsample-app/meson.build:103:6: ERROR: Problem encountered: You need to have gobject-introspection installed to generate Gir data. Disable it with -Dintrospection=false if you don't want to.\n";
         let deps = analyze_output(output);
@@ -6047,6 +6084,27 @@ but this file does not exist"
     }
 
     #[test]
+    fn build_fix_detection_ignores_unrelated_lines() {
+        assert!(!is_cmake_policy_error(
+            "CMake Deprecation Warning at CMakeLists.txt:1 (cmake_minimum_required):\n  Compatibility with CMake < 3.10 will be removed from a future version of\n  CMake.\n"
+        ));
+        assert!(is_cmake_policy_error(
+            "CMake Error at CMakeLists.txt:1 (cmake_minimum_required):\n  Compatibility with CMake < 3.5 has been removed from\n  CMake.\n"
+        ));
+        assert!(!detect_build_fixes(
+            "-- Found: /usr/libs/libexample.so\nfoo.h: No such file or directory\n"
+        )
+        .iter()
+        .any(|fix| fix.key == "submodules"));
+        assert!(is_compiler_too_old(
+            "-- Looking for __cpp_lib_format - not found\n"
+        ));
+        assert!(!is_compiler_too_old(
+            "-- Looking for __cpp_lib_format - found\nLooking for x - not found\n"
+        ));
+    }
+
+    #[test]
     fn detects_outdated_rustc_toolchain() {
         let unsupported = concat!(
             "error: rustc 1.85.1 is not supported by the following packages:\n",
@@ -6167,6 +6225,9 @@ but this file does not exist"
             "CMake Error at libs/locale/CMakeLists.txt:231 (source_group): source_group \"x\" is not a prefix of file \"y\""
         ));
         assert!(is_cmake_policy_error(
+            "Compatibility with CMake < 3.5 has been removed from CMake."
+        ));
+        assert!(!is_cmake_policy_error(
             "Compatibility with CMake < 3.10 will be removed"
         ));
         assert!(!is_cmake_policy_error("Could NOT find PNG"));

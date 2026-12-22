@@ -2,6 +2,7 @@
 
 use crate::gui::i18n::ThemeMode;
 use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -25,11 +26,20 @@ pub struct GuiSettings {
 }
 
 impl GuiSettings {
-    pub fn config_path() -> PathBuf {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        home.join(".config/git2pkg/settings.json")
+    /// `None` without a usable base directory: nothing is read or written then.
+    pub fn config_path() -> Option<PathBuf> {
+        Self::config_path_in(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )
+    }
+
+    /// Relative values are ignored, never resolved against the working directory.
+    fn config_path_in(xdg: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+        let absolute = |value: Option<&OsStr>| value.map(PathBuf::from).filter(|p| p.is_absolute());
+        absolute(xdg)
+            .or_else(|| absolute(home).map(|home| home.join(".config")))
+            .map(|base| base.join("git2pkg/settings.json"))
     }
 
     pub fn load_from(path: &Path) -> Self {
@@ -65,11 +75,23 @@ impl GuiSettings {
     }
 
     pub fn load() -> Self {
-        Self::load_from(&Self::config_path())
+        let Some(mut path) = Self::config_path() else {
+            return Self::default();
+        };
+        // Earlier versions ignored XDG_CONFIG_HOME: keep reading that file
+        // until the first save, so no opt-in is lost.
+        if !path.exists() {
+            if let Some(old) = Self::config_path_in(None, std::env::var_os("HOME").as_deref()) {
+                path = old;
+            }
+        }
+        Self::load_from(&path)
     }
 
     pub fn save(&self) {
-        let _ = self.save_to(&Self::config_path());
+        if let Some(path) = Self::config_path() {
+            let _ = self.save_to(&path);
+        }
     }
 }
 
@@ -83,6 +105,24 @@ mod tests {
             name,
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn config_path_needs_an_absolute_base() {
+        let os = |value: &'static str| Some(OsStr::new(value));
+        assert_eq!(
+            GuiSettings::config_path_in(os("/srv/cfg"), os("/home/example")),
+            Some(PathBuf::from("/srv/cfg/git2pkg/settings.json"))
+        );
+        for xdg in [None, os(""), os("relative")] {
+            assert_eq!(
+                GuiSettings::config_path_in(xdg, os("/home/example")),
+                Some(PathBuf::from("/home/example/.config/git2pkg/settings.json"))
+            );
+        }
+        for home in [None, os(""), os("."), os("relative")] {
+            assert_eq!(GuiSettings::config_path_in(None, home), None);
+        }
     }
 
     #[test]

@@ -46,26 +46,31 @@ pub fn runtime_dependencies(src: &Path, family: &DistroFamily) -> PythonDependen
         Ok(text) => runtime_dependencies_from_pyproject(&text, family),
         Err(_) => PythonDependencies::default(),
     };
-    for package in gi_typelib_packages(src, family) {
+    let (packages, unknown) = gi_typelib_packages(src, family);
+    for package in packages {
         push_unique(&mut result.required, package);
+    }
+    for namespace in unknown {
+        push_unique(&mut result.skipped, namespace);
     }
     result
 }
 
 /// Distribution packages for the GI namespaces a project requires and for
-/// PyCairo when a source imports it.
-fn gi_typelib_packages(src: &Path, family: &DistroFamily) -> Vec<String> {
+/// PyCairo when a source imports it. The second list names the namespaces
+/// without a known package (`gi:<name>-<version>`).
+fn gi_typelib_packages(src: &Path, family: &DistroFamily) -> (Vec<String>, Vec<String>) {
     let family_key = match family {
         DistroFamily::Arch => "arch",
         DistroFamily::Debian => "debian",
         DistroFamily::Fedora => "fedora",
         DistroFamily::Suse => "suse",
-        DistroFamily::Unknown => return Vec::new(),
+        DistroFamily::Unknown => return Default::default(),
     };
     let Ok(require) =
         regex::Regex::new(r#"require_version\(\s*["']([A-Za-z0-9]+)["']\s*,\s*["']([0-9.]+)["']"#)
     else {
-        return Vec::new();
+        return Default::default();
     };
     let mut found: Vec<(String, String)> = Vec::new();
     let mut cairo = false;
@@ -98,23 +103,31 @@ fn gi_typelib_packages(src: &Path, family: &DistroFamily) -> Vec<String> {
         }
     }
     let mut packages = Vec::new();
+    let mut unknown = Vec::new();
     for (namespace, (_, version)) in best {
         if let Some(list) = typelib_for(&namespace, &version, family_key) {
             for package in list {
                 push_unique(&mut packages, (*package).to_string());
             }
+        } else if !IMPLICIT_NAMESPACES.contains(&namespace.as_str()) {
+            unknown.push(format!("gi:{namespace}-{version}"));
         }
     }
     if cairo {
-        let package = match family_key {
-            "arch" => "python-pycairo",
-            "debian" | "fedora" => "python3-cairo",
-            _ => "python3-pycairo",
-        };
-        push_unique(&mut packages, package.to_string());
+        // Same table as the `pycairo` requirement, so both give one name.
+        let table: Table = serde_json::from_str(PYTHON_PACKAGES).unwrap_or_default();
+        if let Some(list) = table
+            .families
+            .get(family_key)
+            .and_then(|entry| entry.get("pycairo"))
+        {
+            for package in list {
+                push_unique(&mut packages, package.clone());
+            }
+        }
     }
     packages.retain(|package| valid_package_name(package));
-    packages
+    (packages, unknown)
 }
 
 fn version_numbers(version: &str) -> Vec<u32> {
@@ -123,6 +136,24 @@ fn version_numbers(version: &str) -> Vec<u32> {
         .filter_map(|part| part.parse::<u32>().ok())
         .collect()
 }
+
+/// Namespaces that come with PyGObject or the GTK typelib packages.
+const IMPLICIT_NAMESPACES: &[&str] = &[
+    "GLib",
+    "GObject",
+    "Gio",
+    "GModule",
+    "Gdk",
+    "GdkX11",
+    "GdkWayland",
+    "GdkPixbuf",
+    "Gsk",
+    "Graphene",
+    "Atk",
+    "Pango",
+    "PangoCairo",
+    "cairo",
+];
 
 /// GI namespace and version to distribution packages. Only namespaces whose
 /// typelib is not pulled in by PyGObject itself are listed.
@@ -161,6 +192,24 @@ fn typelib_for(namespace: &str, version: &str, family: &str) -> Option<&'static 
             "debian" => &["gir1.2-notify-0.7"],
             "fedora" => &["libnotify"],
             _ => &["typelib-1_0-Notify-0_7"],
+        }),
+        ("Adw", "1") => Some(match family {
+            "arch" => &["libadwaita"],
+            "debian" => &["gir1.2-adw-1"],
+            "fedora" => &["libadwaita"],
+            _ => &["typelib-1_0-Adw-1"],
+        }),
+        ("WebKit", "6") => Some(match family {
+            "arch" => &["webkitgtk-6.0"],
+            "debian" => &["gir1.2-webkit-6.0"],
+            "fedora" => &["webkitgtk6.0"],
+            _ => &["typelib-1_0-WebKit-6_0"],
+        }),
+        ("AyatanaAppIndicator3", "0") => Some(match family {
+            "arch" => &["libayatana-appindicator"],
+            "debian" => &["gir1.2-ayatanaappindicator3-0.1"],
+            "fedora" => &["libayatana-appindicator-gtk3"],
+            _ => &["typelib-1_0-AyatanaAppIndicator3-0_1"],
         }),
         _ => None,
     }
@@ -508,6 +557,51 @@ mod tests {
             "{:?}",
             arch.required
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newer_namespaces_are_mapped_and_unknown_ones_reported() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-gi-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("app.py"),
+            "gi.require_version('Adw', '1')\ngi.require_version('WebKit', '6.0')\ngi.require_version('AyatanaAppIndicator3', '0.1')\ngi.require_version('Example', '2.0')\ngi.require_version('Gdk', '4.0')\n",
+        )
+        .unwrap();
+        let found = runtime_dependencies(&dir, &DistroFamily::Debian);
+        assert_eq!(
+            found.required,
+            [
+                "gir1.2-adw-1",
+                "gir1.2-ayatanaappindicator3-0.1",
+                "gir1.2-webkit-6.0"
+            ]
+        );
+        assert_eq!(found.skipped, ["gi:Example-2.0"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pycairo_has_one_name_per_family() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-cairo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.py"), "import cairo\n").unwrap();
+        std::fs::write(
+            dir.join("pyproject.toml"),
+            "[project]\ndependencies = [\"pycairo\"]\n",
+        )
+        .unwrap();
+        for (family, name) in [
+            (DistroFamily::Arch, "python-cairo"),
+            (DistroFamily::Debian, "python3-cairo"),
+            (DistroFamily::Fedora, "python3-cairo"),
+            (DistroFamily::Suse, "python3-pycairo"),
+        ] {
+            assert_eq!(runtime_dependencies(&dir, &family).required, [name]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

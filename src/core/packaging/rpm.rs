@@ -20,7 +20,7 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
   got=0
   for rpm_file in $(find "$topdir/RPMS" -type f -name '*.rpm' 2>/dev/null | sort); do
     case "$rpm_file" in *-debuginfo-*|*-debugsource-*|*-dbgsym-*) continue;; esac
-    if rpm -qlp "$rpm_file" 2>/dev/null | grep -E '^/usr/(bin|sbin|lib|lib64|share)/' >/dev/null; then
+    if rpm -qlp "$rpm_file" 2>/dev/null | grep -E '^/(opt|usr/(bin|sbin|lib|lib64|libexec|games|share))/' >/dev/null; then
       cp "$rpm_file" "/work/dist/$(basename "$rpm_file" .rpm)-{target}.rpm"
       echo "[pkg] native package: $(basename "$rpm_file")" >&2
       got=1

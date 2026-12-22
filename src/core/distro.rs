@@ -195,12 +195,8 @@ impl TargetDistro {
             Self::Auto => host.clone(),
             Self::Ubuntu => {
                 let mut info = DistroInfo::for_ubuntu();
-                if matches!(
-                    host.id.to_ascii_lowercase().as_str(),
-                    "ubuntu" | "pop" | "linuxmint" | "lmde"
-                ) && host.family == DistroFamily::Debian
-                    && !host.base_image.is_empty()
-                {
+                // Ubuntu and every derivative pinned to an Ubuntu release.
+                if host.base_image.starts_with("ubuntu:") {
                     info.base_image = host.base_image.clone();
                 }
                 info
@@ -477,7 +473,18 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
         // Rolling release with its own image: the family default (Leap) would
         // build against older libraries than the host runs.
         "opensuse-tumbleweed" => Some("opensuse/tumbleweed:latest".to_string()),
-        // Rolling: arch, cachyos, endeavouros, ...
+        // Other Ubuntu derivatives name their base release by codename.
+        // Everything else is rolling: arch, cachyos, endeavouros, ...
+        _ if release_value(os_release, "ID_LIKE").is_some_and(|likes| {
+            likes
+                .split_whitespace()
+                .any(|like| like.eq_ignore_ascii_case("ubuntu"))
+        }) =>
+        {
+            release_value(os_release, "UBUNTU_CODENAME")
+                .and_then(|codename| ubuntu_codename_version(&codename))
+                .map(|value| format!("ubuntu:{value}"))
+        }
         _ => None,
     }
 }
@@ -679,6 +686,20 @@ mod image_tests {
         ] {
             assert_eq!(pinned_image(os_release, None).as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn other_ubuntu_derivatives_pin_the_codename_release() {
+        use super::{DistroInfo, TargetDistro};
+        let os_release =
+            "ID=example\nID_LIKE=\"ubuntu debian\"\nVERSION_ID=\"17\"\nUBUNTU_CODENAME=noble\n";
+        assert_eq!(
+            pinned_image(os_release, None).as_deref(),
+            Some("ubuntu:24.04")
+        );
+        let mut host = DistroInfo::from_os_release(os_release);
+        host.base_image = "ubuntu:24.04".to_string();
+        assert_eq!(TargetDistro::Ubuntu.info(&host).base_image, "ubuntu:24.04");
     }
 
     #[test]

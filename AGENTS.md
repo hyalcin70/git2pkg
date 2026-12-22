@@ -229,7 +229,7 @@ the repository structure or the workflow changes.
   (`templates/`, `apps.py`, `urls.py` or `views.py`, no `static/`) gets
   `<app>/static/frontend/` created as well. When no `templates/index.html`
   exists yet - the directory is created when missing - the primary entry page is
-  copied there and an existing `<base href="...">` is pointed at
+  copied there and, only for a Django project, an existing `<base href="...">` is pointed at
   `/static/frontend/<locale>/` (or `/static/frontend/` without a locale), so the
   SPA finds its bundles. With several Python packages the assets go to one
   primary web app only: the project package (`settings.py`/`wsgi.py`/`asgi.py`),
@@ -571,9 +571,9 @@ the repository structure or the workflow changes.
   from the package; shipping it makes every install fail with a file conflict.
 - **System files:** man pages under `man/man[1-9]/` and the standardized
   `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts are staged into
-  the package. Debian uses `/lib/udev/rules.d`, `/lib/systemd/system`,
-  `/etc/modprobe.d` and `/etc/modules-load.d`; the other families use
-  `/usr/lib/...`. PolicyKit actions are found generically: every `*.policy`
+  the package. Every family uses `/usr/lib/udev/rules.d` and
+  `/usr/lib/systemd/system`; Debian keeps `/etc/modprobe.d` and
+  `/etc/modules-load.d`, the others use `/usr/lib/...` for those too. PolicyKit actions are found generically: every `*.policy`
   below the source tree is staged to `/usr/share/polkit-1/actions/` when its
   content contains `<policyconfig` and `<action `, excluding test, vendor and
   build directories; an action the package already installed under the same
@@ -603,7 +603,7 @@ the repository structure or the workflow changes.
   Fedora/openSUSE) so installed files land where packages expect them and
   binaries can find their libraries. Packages that contain executables under
   `usr/bin` drop development-only artifacts afterwards (`usr/include`, `*.a`,
-  `*.la`, `*.pc`); such files almost always come from vendored libraries (for
+  `*.la`, `*.pc`) unless they ship their own shared library; such files almost always come from vendored libraries (for
   example an embedded test framework) and belong in a separate -dev package. An
   unversioned `libfoo.so` linker symlink is removed only when the package keeps
   a versioned `libfoo.so.*` and none of its own ELF files lists the bare name as

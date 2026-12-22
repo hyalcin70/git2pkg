@@ -122,6 +122,8 @@ pub struct Git2PkgApp {
     engine: ContainerEngine,
     engine_available: bool,
     distro: DistroInfo,
+    /// Host is Ubuntu or derived from it.
+    ubuntu_host: bool,
     log: String,
     log_snapshot: String,
     /// Complete run log on the host, written from the first line on.
@@ -454,6 +456,32 @@ fn effective_target_family(
     target.family(host)
 }
 
+/// Whether the host is Ubuntu or derived from it (`ID` or `ID_LIKE`).
+fn is_ubuntu_family(host_id: &str, os_release: &str) -> bool {
+    matches!(
+        host_id.to_ascii_lowercase().as_str(),
+        "ubuntu" | "pop" | "linuxmint" | "lmde"
+    ) || os_release
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("ID_LIKE="))
+        .any(|value| {
+            value
+                .trim_matches(|c| c == '"' || c == '\'')
+                .split_whitespace()
+                .any(|like| like.eq_ignore_ascii_case("ubuntu"))
+        })
+}
+
+/// Target behind the combined "Debian / Ubuntu" dropdown entry. A release
+/// that names one of the two wins; otherwise the host decides.
+fn debian_entry_target(ubuntu_host: bool, release: &str) -> TargetDistro {
+    match crate::core::distro::parse_target(release.trim()) {
+        Some((distro @ (TargetDistro::Debian | TargetDistro::Ubuntu), _)) => distro,
+        _ if ubuntu_host => TargetDistro::Ubuntu,
+        _ => TargetDistro::Debian,
+    }
+}
+
 fn is_foreign_target(target: TargetDistro, host: &DistroFamily) -> bool {
     target != TargetDistro::Auto && target.family(host) != *host
 }
@@ -565,6 +593,11 @@ impl Git2PkgApp {
         // behind must not decide what this machine builds.
         let target_image = String::new();
         let target_distro = TargetDistro::Auto;
+        let distro = detect_distro();
+        let os_release = fs::read_to_string("/etc/os-release")
+            .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
+            .unwrap_or_default();
+        let ubuntu_host = is_ubuntu_family(&distro.id, &os_release);
         let mut app = Self {
             url: String::new(),
             target: TargetFormat::NativePackage,
@@ -581,7 +614,8 @@ impl Git2PkgApp {
             // disabled start button guard every build.
             engine: detect_engine().unwrap_or(ContainerEngine::Docker),
             engine_available: container_engine_available(),
-            distro: detect_distro(),
+            distro,
+            ubuntu_host,
             log: String::new(),
             log_snapshot: String::new(),
             current_log_file: None,
@@ -3156,11 +3190,22 @@ impl eframe::App for Git2PkgApp {
                                                     TargetDistro::Arch,
                                                     texts.target_arch(),
                                                 );
-                                                ui.selectable_value(
-                                                    &mut self.target_distro,
-                                                    TargetDistro::Debian,
-                                                    texts.target_debian(),
+                                                let debian_selected = matches!(
+                                                    self.target_distro,
+                                                    TargetDistro::Debian | TargetDistro::Ubuntu
                                                 );
+                                                if ui
+                                                    .selectable_label(
+                                                        debian_selected,
+                                                        texts.target_debian(),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.target_distro = debian_entry_target(
+                                                        self.ubuntu_host,
+                                                        &self.target_image,
+                                                    );
+                                                }
                                                 ui.selectable_value(
                                                     &mut self.target_distro,
                                                     TargetDistro::Fedora,
@@ -3953,6 +3998,30 @@ mod tests {
         assert!(!looks_like_mirror_error(
             "error: failed to commit transaction (conflicting files)"
         ));
+    }
+
+    #[test]
+    fn the_debian_entry_builds_for_ubuntu_on_ubuntu_based_hosts() {
+        for id in ["ubuntu", "pop", "linuxmint", "lmde"] {
+            assert!(is_ubuntu_family(id, ""), "{id}");
+        }
+        assert!(is_ubuntu_family(
+            "example",
+            "ID=example\nID_LIKE=\"ubuntu debian\"\n"
+        ));
+        assert!(!is_ubuntu_family("debian", "ID=debian\n"));
+        assert!(!is_ubuntu_family("example", "ID_LIKE=debian\n"));
+
+        assert_eq!(debian_entry_target(true, ""), TargetDistro::Ubuntu);
+        assert_eq!(debian_entry_target(false, ""), TargetDistro::Debian);
+        // An explicit release wins over the host.
+        assert_eq!(debian_entry_target(true, "debian:13"), TargetDistro::Debian);
+        assert_eq!(
+            debian_entry_target(false, "ubuntu:24.04"),
+            TargetDistro::Ubuntu
+        );
+        // A release of another family is discarded by the dropdown.
+        assert_eq!(debian_entry_target(true, "fedora:45"), TargetDistro::Ubuntu);
     }
 
     #[test]

@@ -5,7 +5,7 @@ set -euo pipefail
 
 BOLD=$'\033[1m'
 RESET=$'\033[0m'
-SOURCE="target/release/git2pkg"
+SOURCE="${CARGO_TARGET_DIR:-target}/release/git2pkg"
 DESKTOP_DIR="$HOME/.local/share/applications"
 # A distinct file name: a user entry called `git2pkg.desktop` would permanently
 # shadow the entry of an installed package (XDG prefers ~/.local/share/
@@ -41,11 +41,20 @@ if [[ ! -f "$SOURCE" ]]; then
   exit 1
 fi
 
+# The desktop folder is localized; `xdg-user-dir` answers $HOME when unset.
+USER_DESKTOP=""
+if command -v xdg-user-dir >/dev/null 2>&1; then
+  USER_DESKTOP=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+fi
+if [[ -z "$USER_DESKTOP" || "${USER_DESKTOP%/}" == "${HOME%/}" ]]; then
+  USER_DESKTOP="$HOME/Desktop"
+fi
+
 say ""
 say "Where should the finished git2pkg binary be copied?"
 say "  1) Right here in the project folder     -> ./git2pkg               (default)"
 say "  2) Visible in your home folder          -> ~/Applications/git2pkg"
-say "  3) Directly on the Desktop              -> ~/Desktop/git2pkg"
+say "  3) Directly on the Desktop              -> $USER_DESKTOP/git2pkg"
 say "  4) Custom path"
 printf "Selection [1-4, default 1]: "
 read -r choice
@@ -54,7 +63,7 @@ choice=${choice:-1}
 case "$choice" in
   1) TARGET="$PWD/git2pkg" ;;
   2) TARGET="$HOME/Applications/git2pkg" ;;
-  3) TARGET="$HOME/Desktop/git2pkg" ;;
+  3) TARGET="$USER_DESKTOP/git2pkg" ;;
   4)
     printf "Please enter the destination path (a leading ~/ is allowed): "
     read -r custom
@@ -199,7 +208,7 @@ else
       elif [[ " $distro_like " == *" fedora "* ]]; then
         engine_cmd="sudo dnf install podman"
       else
-        engine_cmd="sudo pacman -S podman"
+        engine_cmd="(use your distribution's package manager to install podman)"
       fi
       ;;
   esac

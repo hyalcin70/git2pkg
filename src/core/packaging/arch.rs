@@ -2,6 +2,19 @@
 
 use super::{line_echo, metadata_line, PackageContext};
 
+/// Removes the debug packages `makepkg` produced. They are recognized by their
+/// metadata, not by the file name: a real package may contain `-debug-`.
+fn remove_debug_packages_step(dir: &str) -> String {
+    format!(
+        r#"for pkgfile in {dir}/*-debug-*.pkg.tar.zst; do
+  [ -f "$pkgfile" ] || continue
+  if bsdtar -xOqf "$pkgfile" .PKGINFO 2>/dev/null | grep -x 'xdata = pkgtype=debug' >/dev/null; then
+    rm -f -- "$pkgfile"
+  fi
+done"#
+    )
+}
+
 pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
     let target = ctx.target;
     let mut lines = vec![
@@ -19,7 +32,7 @@ pub fn script(ctx: &PackageContext<'_>) -> Vec<String> {
             "mkdir -p /work/cargo-target /work/cargo-home /work/ccache".to_string(),
             "chown -R builder:builder /work/src /work/dist /work/cargo-target /work/cargo-home /work/ccache".to_string(),
             "su builder -c 'export CARGO_TARGET_DIR=/work/cargo-target; export CARGO_HOME=/work/cargo-home; export CCACHE_DIR=/work/ccache; cd /work/src && makepkg -s --noconfirm'".to_string(),
-            "rm -f /work/src/*-debug-*.pkg.tar.zst".to_string(),
+            remove_debug_packages_step("/work/src"),
             format!(
                 r#"for pkgfile in /work/src/*.pkg.tar.zst; do
   [ -f "$pkgfile" ] || continue
@@ -188,6 +201,39 @@ mod tests {
     use crate::core::container::BuildStrategy;
     use crate::core::distro::DistroFamily;
     use crate::core::packaging::PackageArch;
+
+    #[test]
+    fn only_makepkg_debug_packages_are_removed() {
+        let dir = std::env::temp_dir().join(format!("git2pkg-debugpkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, kind) in [
+            ("example-debug-1.0-1-any.pkg.tar.zst", "debug"),
+            ("example-debug-tool-1.0-1-any.pkg.tar.zst", "pkg"),
+        ] {
+            std::fs::write(dir.join(".PKGINFO"), format!("xdata = pkgtype={kind}\n")).unwrap();
+            let packed = std::process::Command::new("bsdtar")
+                .args(["--zstd", "-cf", file, ".PKGINFO"])
+                .current_dir(&dir)
+                .status();
+            // Without bsdtar there is nothing to check.
+            if !packed.map(|status| status.success()).unwrap_or(false) {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+        }
+        let status = std::process::Command::new("bash")
+            .args(["-eo", "pipefail", "-c"])
+            .arg(remove_debug_packages_step(&dir.display().to_string()))
+            .status()
+            .expect("bash");
+        assert!(status.success());
+        assert!(!dir.join("example-debug-1.0-1-any.pkg.tar.zst").exists());
+        assert!(dir
+            .join("example-debug-tool-1.0-1-any.pkg.tar.zst")
+            .exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn in_tree_pkgbuild_sets_cargo_target_dir() {

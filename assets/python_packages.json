@@ -12,6 +12,9 @@
     }
   },
   "arch": {
+    "pycairo": [
+      "python-cairo"
+    ],
     "pyside6": [
       "pyside6"
     ],
@@ -42,6 +45,9 @@
     ]
   },
   "debian": {
+    "pycairo": [
+      "python3-cairo"
+    ],
     "pyside6": [
       "python3-pyside6.qtcore",
       "python3-pyside6.qtgui",
@@ -81,6 +87,9 @@
     ]
   },
   "fedora": {
+    "pycairo": [
+      "python3-cairo"
+    ],
     "nvidia-ml-py": [],
     "sounddevice": [
       "python3-sounddevice"
@@ -102,6 +111,9 @@
     ]
   },
   "suse": {
+    "pycairo": [
+      "python3-pycairo"
+    ],
     "hidapi": [
       "python3-hidapi"
     ]

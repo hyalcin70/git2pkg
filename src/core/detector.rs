@@ -175,9 +175,12 @@ impl RepoProfile {
     }
 }
 
+/// Directories of a repository that may hold a web frontend.
+pub const FRONTEND_DIRS: &[&str] = &["src-ui", "frontend"];
+
 /// Directory that holds a web frontend and its package manager.
 fn web_frontend_manager(root: &Path) -> Option<String> {
-    let ui = ["src-ui", "frontend"]
+    let ui = FRONTEND_DIRS
         .iter()
         .map(|dir| root.join(dir))
         .find(|dir| dir.join("package.json").is_file())?;
@@ -364,6 +367,79 @@ fn script_stem_tokens(stem: &str) -> Vec<String> {
     tokens
 }
 
+/// Words that name a distribution family in a script file name.
+const FAMILY_TOKENS: &[(&str, &[&str])] = &[
+    (
+        "arch",
+        &["arch", "archlinux", "cachyos", "manjaro", "pacman"],
+    ),
+    ("debian", &["debian", "ubuntu", "mint", "apt"]),
+    ("fedora", &["fedora", "rhel", "centos", "dnf"]),
+    ("suse", &["suse", "opensuse", "sles", "zypper"]),
+];
+
+/// Words that name a foreign operating system.
+const FOREIGN_OS_TOKENS: &[&str] = &[
+    "mac", "macos", "macosx", "osx", "darwin", "windows", "win", "mingw", "msvc", "android", "ios",
+    "freebsd", "openbsd", "netbsd",
+];
+
+/// Verbs that mark a build script, in order of preference.
+const BUILD_WORDS: &[&str] = &["build", "compile", "make", "bootstrap", "configure"];
+
+/// The words of a script name plus every adjacent pair, so that CamelCase
+/// names such as `MacOS`, `MinGW` or `CentOS` are recognized as one word.
+fn words_with_pairs(tokens: &[String]) -> Vec<String> {
+    let mut words = tokens.to_vec();
+    words.extend(tokens.windows(2).map(|pair| pair.concat()));
+    words
+}
+
+/// Whole-word match, ignoring a trailing version (`win32`, `ubuntu24`) and
+/// allowing a glued build verb (`buildfedora`). Never a substring match.
+fn word_matches(word: &str, wanted: &[&str]) -> bool {
+    let is_wanted = |candidate: &str| {
+        wanted.contains(&candidate)
+            || wanted.contains(&candidate.trim_end_matches(|c: char| c.is_ascii_digit()))
+    };
+    is_wanted(word)
+        || BUILD_WORDS
+            .iter()
+            .any(|verb| word.strip_prefix(verb).is_some_and(is_wanted))
+}
+
+/// True when the name belongs to another distribution family than `family`.
+/// A name that also names the target family stays.
+fn names_other_family(words: &[String], family: &str) -> bool {
+    let names = |tokens: &[&str]| words.iter().any(|word| word_matches(word, tokens));
+    let mut other = false;
+    for (key, tokens) in FAMILY_TOKENS {
+        if names(tokens) {
+            if *key == family {
+                return false;
+            }
+            other = true;
+        }
+    }
+    other
+}
+
+/// CMake switches git2pkg determines itself.
+const BLOCKED_CMAKE_FLAGS: &[&str] = &[
+    "CMAKE_INSTALL_PREFIX",
+    "CMAKE_INSTALL_LIBDIR",
+    "CMAKE_INSTALL_BINDIR",
+    "CMAKE_BUILD_TYPE",
+    "CMAKE_PREFIX_PATH",
+    "CMAKE_C_COMPILER",
+    "CMAKE_CXX_COMPILER",
+    "DESTDIR",
+];
+const MAX_SCRIPT_CMAKE_FLAGS: usize = 12;
+const MAX_CI_CMAKE_FLAGS: usize = 8;
+/// Room for both sources, so script flags never push out the CI flags.
+const MAX_PROJECT_CMAKE_FLAGS: usize = MAX_SCRIPT_CMAKE_FLAGS + MAX_CI_CMAKE_FLAGS;
+
 /// Looks for a shell script in the root directory whose name sounds like
 /// building or configuring. Deliberately without fixed project or file names.
 pub fn find_build_script(root: &Path) -> Option<String> {
@@ -384,25 +460,9 @@ pub fn find_build_script(root: &Path) -> Option<String> {
 /// itself (install prefix, build type, package directory) - as do values with
 /// shell variables, which cannot be resolved here.
 pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
-    const BLOCKED_FLAGS: &[&str] = &[
-        "CMAKE_INSTALL_PREFIX",
-        "CMAKE_INSTALL_LIBDIR",
-        "CMAKE_INSTALL_BINDIR",
-        "CMAKE_BUILD_TYPE",
-        "CMAKE_PREFIX_PATH",
-        "CMAKE_C_COMPILER",
-        "CMAKE_CXX_COMPILER",
-        "DESTDIR",
-    ];
-    const MAX_FLAGS: usize = 12;
-
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
-    const FOREIGN: &[&str] = &[
-        "mac", "macos", "osx", "darwin", "windows", "win", "mingw", "msvc", "android", "ios",
-        "freebsd", "openbsd", "netbsd",
-    ];
     const NOT_A_BUILD: &[&str] = &[
         "docker",
         "container",
@@ -439,11 +499,9 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
             let blocked = tokens
                 .iter()
                 .any(|token| NOT_A_BUILD.contains(&token.as_str()) || token.starts_with("docker"));
-            let foreign = tokens.iter().any(|token| {
-                FOREIGN
-                    .iter()
-                    .any(|name| token == name || token.starts_with(name))
-            });
+            let foreign = words_with_pairs(&tokens)
+                .iter()
+                .any(|word| word_matches(word, FOREIGN_OS_TOKENS));
             !blocked && !foreign
         })
         .collect();
@@ -456,21 +514,11 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     for script in scripts {
         // A script that names another distribution describes its packaging -
         // not our configuration.
-        let stem_lc = script
+        let stem = script
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let families = [
-            ("arch", ["arch", "cachyos", "manjaro"]),
-            ("debian", ["debian", "ubuntu", "mint"]),
-            ("fedora", ["fedora", "rhel", "centos"]),
-            ("suse", ["suse", "opensuse", "sles"]),
-        ];
-        let names_other_family = families.iter().any(|(key, tokens)| {
-            *key != family && tokens.iter().any(|token| stem_lc.contains(token))
-        });
-        if names_other_family {
+            .unwrap_or_default();
+        if names_other_family(&words_with_pairs(&script_stem_tokens(stem)), family) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&script) else {
@@ -499,7 +547,7 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
             if name.is_empty()
                 || name.len() > 48
                 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                || BLOCKED_FLAGS.contains(&name)
+                || BLOCKED_CMAKE_FLAGS.contains(&name)
                 || is_developer_cmake_flag(name)
             {
                 continue;
@@ -532,7 +580,7 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
             continue;
         }
         flags.push(format!("-D{name}={}", seen[0]));
-        if flags.len() >= MAX_FLAGS {
+        if flags.len() >= MAX_SCRIPT_CMAKE_FLAGS {
             break;
         }
     }
@@ -605,17 +653,7 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
                 let Some((name, value)) = rest.split_once('=') else {
                     continue;
                 };
-                if matches!(
-                    name,
-                    "CMAKE_INSTALL_PREFIX"
-                        | "CMAKE_INSTALL_LIBDIR"
-                        | "CMAKE_INSTALL_BINDIR"
-                        | "CMAKE_BUILD_TYPE"
-                        | "CMAKE_PREFIX_PATH"
-                        | "CMAKE_C_COMPILER"
-                        | "CMAKE_CXX_COMPILER"
-                        | "DESTDIR"
-                ) {
+                if BLOCKED_CMAKE_FLAGS.contains(&name) {
                     continue;
                 }
                 if is_developer_cmake_flag(name) {
@@ -633,7 +671,7 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
                     continue;
                 }
                 let flag = format!("-D{name}={value}");
-                if !flags.contains(&flag) && flags.len() < 8 {
+                if !flags.contains(&flag) && flags.len() < MAX_CI_CMAKE_FLAGS {
                     flags.push(flag);
                 }
             }
@@ -653,7 +691,7 @@ fn is_developer_cmake_flag(name: &str) -> bool {
 pub fn project_cmake_flags(root: &Path, family: &str) -> Vec<String> {
     let mut flags = build_script_cmake_flags(root, family);
     for flag in ci_workflow_cmake_flags(root) {
-        if !flags.contains(&flag) && flags.len() < 10 {
+        if !flags.contains(&flag) && flags.len() < MAX_PROJECT_CMAKE_FLAGS {
             flags.push(flag);
         }
     }
@@ -830,25 +868,14 @@ pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
         "container",
         "containers",
     ];
-    // Only real build/configuration scripts; `install.sh`, `setup.sh` and
-    // `package.sh` usually only install or package and would not replace the
-    // build step.
-    const BUILD: &[&str] = &["build", "compile", "make", "bootstrap", "configure"];
-    const FOREIGN: &[&str] = &[
-        "mac", "macos", "osx", "darwin", "windows", "mingw", "msvc", "android", "ios", "freebsd",
-        "openbsd", "netbsd",
-    ];
-    let target_tokens: &[&str] = match family {
-        "arch" => &["arch", "cachyos", "manjaro", "pacman"],
-        "debian" => &["debian", "ubuntu", "mint", "apt"],
-        "fedora" => &["fedora", "rhel", "centos", "dnf"],
-        "suse" => &["suse", "opensuse", "sles", "zypper"],
-        _ => &[],
-    };
-    let all_family_tokens: &[&str] = &[
-        "arch", "cachyos", "manjaro", "pacman", "debian", "ubuntu", "mint", "apt", "fedora",
-        "rhel", "centos", "dnf", "suse", "opensuse", "sles", "zypper",
-    ];
+    // Only real build/configuration scripts (`BUILD_WORDS`); `install.sh`,
+    // `setup.sh` and `package.sh` usually only install or package and would
+    // not replace the build step.
+    let target_tokens: &[&str] = FAMILY_TOKENS
+        .iter()
+        .find(|(key, _)| *key == family)
+        .map(|(_, tokens)| *tokens)
+        .unwrap_or_default();
 
     let mut candidates: Vec<(u8, String)> = std::fs::read_dir(root)
         .ok()?
@@ -866,52 +893,25 @@ pub fn find_build_script_for(root: &Path, family: &str) -> Option<String> {
             if tokens.iter().any(|token| BLOCKED.contains(&token.as_str())) {
                 return None;
             }
-            if tokens.iter().any(|token| {
-                FOREIGN
-                    .iter()
-                    .any(|foreign| token == foreign || token.starts_with(foreign))
-            }) {
+            let words = words_with_pairs(&tokens);
+            if words
+                .iter()
+                .any(|word| word_matches(word, FOREIGN_OS_TOKENS))
+            {
                 return None;
             }
-            let family_match = |token: &str, wanted: &[&str]| {
-                if wanted.contains(&token) {
-                    return true;
-                }
-                // Also recognize concatenated names such as `buildfedora`.
-                for prefix in BUILD {
-                    if let Some(rest) = token.strip_prefix(prefix) {
-                        if wanted
-                            .iter()
-                            .any(|name| rest == *name || rest.starts_with(name))
-                        {
-                            return true;
-                        }
-                    }
-                }
-                false
-            };
-            let matched_target = !target_tokens.is_empty()
-                && tokens
-                    .iter()
-                    .any(|token| family_match(token, target_tokens));
-            let matched_other = !target_tokens.is_empty()
-                && !matched_target
-                && tokens.iter().any(|token| {
-                    all_family_tokens.iter().any(|other| {
-                        !target_tokens.contains(other) && family_match(token, &[*other])
-                    })
-                });
-            if matched_other {
+            if !target_tokens.is_empty() && names_other_family(&words, family) {
                 return None;
             }
+            let matched_target = words.iter().any(|word| word_matches(word, target_tokens));
             let family_rank = if matched_target {
                 0
-            } else if tokens.iter().any(|token| family_match(token, &["linux"])) {
+            } else if words.iter().any(|word| word_matches(word, &["linux"])) {
                 1
             } else {
                 2
             };
-            let priority = BUILD.iter().position(|keyword| {
+            let priority = BUILD_WORDS.iter().position(|keyword| {
                 tokens
                     .iter()
                     .any(|token| token == keyword || token.starts_with(keyword))
@@ -1637,5 +1637,43 @@ mod tests {
         let root = temp_root("none", &["README.md"]);
         assert_eq!(detect_build_system(&root), BuildSystem::Unknown);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_names_are_matched_by_word() {
+        let words = |stem: &str| words_with_pairs(&script_stem_tokens(stem));
+        let foreign = |stem: &str| {
+            words(stem)
+                .iter()
+                .any(|word| word_matches(word, FOREIGN_OS_TOKENS))
+        };
+        for stem in ["build_window", "build-machine", "build_iostream"] {
+            assert!(!foreign(stem), "{stem}");
+        }
+        for stem in ["build_win32", "build-win64", "BuildMacOS", "build_mingw64"] {
+            assert!(foreign(stem), "{stem}");
+        }
+        assert!(!names_other_family(&words("research_build"), "debian"));
+        assert!(!names_other_family(&words("build_archive"), "debian"));
+        assert!(names_other_family(&words("build_arch"), "debian"));
+        assert!(names_other_family(&words("BuildCentOS"), "debian"));
+        assert!(names_other_family(&words("buildubuntu24"), "arch"));
+    }
+
+    #[test]
+    fn ci_flags_survive_a_full_set_of_script_flags() {
+        let root = std::env::temp_dir().join(format!("git2pkg-flag-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        let script: String = (0..14).map(|i| format!("-DSCRIPT_{i}=1 ")).collect();
+        std::fs::write(root.join("build.sh"), format!("cmake {script}\n")).unwrap();
+        std::fs::write(
+            root.join(".github/workflows/ci.yml"),
+            "run: cmake -DFROM_CI=1\n",
+        )
+        .unwrap();
+        let flags = project_cmake_flags(&root, "arch");
+        assert!(flags.contains(&"-DFROM_CI=1".to_string()), "{flags:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

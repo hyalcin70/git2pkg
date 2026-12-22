@@ -231,7 +231,7 @@ if command -v strings >/dev/null 2>&1; then
   # shipped by foreign packages - so a single string became
   # `Recommends: julia` for a CAD program. Additionally everything that the
   # package already links hard is dropped.
-  candidates=$(grep -E '^lib[A-Za-z0-9._+-]+\.so\.[0-9]+(\.[0-9]+)*$' "$raw" 2>/dev/null | sort -u | grep -vxF -f "$needed" | awk 'NR <= 40' || true)
+  candidates=$(grep -E '^lib[A-Za-z0-9._+-]+\.so\.[0-9]+(\.[0-9]+)*$' "$raw" 2>/dev/null | sort -u | grep -vxF -f "$needed" || true)
   manager=""
   if command -v pacman >/dev/null 2>&1; then manager=pacman
   elif command -v apt-get >/dev/null 2>&1; then manager=apt
@@ -578,12 +578,16 @@ if [ -n "$manifest" ]; then
   echo "[pkg] packaging manifest binaries: $(printf '%s\n' "$manifest" | cut -f1 | tr '\n' ' ')"
   while IFS="$(printf '\t')" read -r dest_name source_name; do
     [ -n "$source_name" ] || continue
-    for directory in "${{CARGO_TARGET_DIR:-target}}/release" target/release /work/dist; do
-      if [ -x "$directory/$source_name" ]; then
-        install -Dm755 "$directory/$source_name" "$pkgdir/usr/bin/$dest_name"
-        selected=1
-        break
-      fi
+    # A packaging script may name a binary that this build never produces
+    # (another branch of the script); the manifest name still applies then.
+    for wanted in "$source_name" "$dest_name"; do
+      for directory in "${{CARGO_TARGET_DIR:-target}}/release" target/release /work/dist; do
+        if [ -x "$directory/$wanted" ]; then
+          install -Dm755 "$directory/$wanted" "$pkgdir/usr/bin/$dest_name"
+          selected=1
+          break 2
+        fi
+      done
     done
   done <<EOF
 $manifest
@@ -836,6 +840,39 @@ mod tests {
         assert!(install.contains("$pkgdir/usr/bin/$dest_name"), "{install}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_mapped_binary_that_was_not_built_falls_back_to_the_manifest_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("git2pkg-binfall-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("packaging/linux")).unwrap();
+        std::fs::create_dir_all(dir.join("target/release")).unwrap();
+        std::fs::write(
+            dir.join("packaging/linux/nfpm.yaml"),
+            "contents:\n  - src: ${STAGE}/usr/bin/example-app\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("packaging/linux/package.sh"),
+            "install \"$BIN/example-app-other\" \"$STAGE/usr/bin/example-app\"\n",
+        )
+        .unwrap();
+        let tool = dir.join("target/release/example-app");
+        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("pkgdir=out\n{}", cargo_install_step("example-app")))
+            .env_remove("CARGO_TARGET_DIR")
+            .current_dir(&dir)
+            .output()
+            .expect("bash");
+        assert!(output.status.success(), "{output:?}");
+        assert!(dir.join("out/usr/bin/example-app").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn cargo_staging_searches_both_directories() {
         let build = cargo_build_step();
@@ -1063,6 +1100,31 @@ mod tests {
     }
 
     #[test]
+    fn native_recipes_may_install_below_opt() {
+        let family = DistroFamily::Debian;
+        let mut ctx = PackageContext {
+            name: "example-app",
+            version: "1.0.0",
+            family: &family,
+            strategy: BuildStrategy::Default,
+            has_pkgbuild: false,
+            arch: PackageArch::Amd64,
+            build_step: "true",
+            install_step: "true",
+            asset_step: "true",
+            runtime_deps: &[],
+            optional_deps: &[],
+            target: "test-target",
+            description: "Example",
+            license: "MIT",
+            url: "https://example.invalid",
+        };
+        assert!(generate(&ctx).join("\n").contains(r"| \./opt/"));
+        ctx.family = &DistroFamily::Fedora;
+        assert!(generate(&ctx).join("\n").contains("^/(opt|usr/"));
+    }
+
+    #[test]
     fn only_64_bit_architectures_are_allowed() {
         assert!(PackageArch::Amd64.is_supported());
         assert!(PackageArch::Arm64.is_supported());
@@ -1098,6 +1160,11 @@ mod tests {
         // The query keeps the existing pattern: multiple matches are
         // resolved via the shortest path.
         assert!(step.contains("apt-file search"), "{step}");
+    }
+
+    #[test]
+    fn dlopen_candidates_are_not_truncated() {
+        assert!(!dlopen_optional_step().contains("NR <= 40"));
     }
 
     /// An unversioned name (`libfoo.so`) belongs to the development package or
