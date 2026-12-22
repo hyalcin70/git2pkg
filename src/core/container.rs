@@ -294,6 +294,12 @@ fn cached_module_is_relevant(output: &str, name: &str) -> bool {
 /// generic name search for a C/C++ module (`zlib` -> `libghc-bzlib-dev`).
 /// The versioned Python prefixes matter because distributions insert the
 /// version: `python313-opengl` was installed for the `OpenGL` module.
+fn language_filter_rejects(dep: &MissingDep, package: &str, generic_search: bool) -> bool {
+    generic_search
+        && !matches!(dep, MissingDep::Header(_) | MissingDep::Tool(_))
+        && language_specific_package(package)
+}
+
 fn language_specific_package(name: &str) -> bool {
     [
         "golang-", "librust-", "libghc-", "elpa-", "r-bioc-", "node-", "python-", "python2",
@@ -906,11 +912,26 @@ fn strategy_skip_reason(strategy: BuildStrategy) -> &'static str {
     }
 }
 
+/// Non-empty, absolute HOME directory. No `/tmp` fallback: another local
+/// user could plant files there, and a relative path would depend on the
+/// working directory.
+fn resolve_home(home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let home = home?;
+    if home.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(home);
+    path.is_absolute().then_some(path)
+}
+
+fn default_output_dir_in(home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    resolve_home(home).map(|home| home.join("Downloads/git2pkg"))
+}
+
 /// Default output folder: `~/Downloads/git2pkg`, relative to the home
 /// directory of the current user and not to the working directory.
-pub fn default_output_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    Path::new(&home).join("Downloads/git2pkg")
+pub fn default_output_dir() -> Option<PathBuf> {
+    default_output_dir_in(std::env::var_os("HOME").as_deref())
 }
 
 /// Marks a failed build in the cache so the GUI can clean up specifically
@@ -919,9 +940,12 @@ pub fn mark_failed_build(work: &Path) {
     let _ = fs::write(work.join("FAILED"), "failed\n");
 }
 
-fn git2pkg_cache_root() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    Path::new(&home).join(".cache/git2pkg")
+fn cache_root_in(home: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    resolve_home(home).map(|home| home.join(".cache/git2pkg"))
+}
+
+fn git2pkg_cache_root() -> Option<PathBuf> {
+    cache_root_in(std::env::var_os("HOME").as_deref())
 }
 
 /// Locks a mutex even when another thread panicked. A poisoned mutex still
@@ -933,14 +957,14 @@ pub(crate) fn lock_or_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::Mute
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn build_cache_root() -> PathBuf {
-    git2pkg_cache_root().join("builds")
+fn build_cache_root() -> Option<PathBuf> {
+    git2pkg_cache_root().map(|root| root.join("builds"))
 }
 
 /// Durable, kept-clean clone cache. It is never deleted by the build cache
 /// cleanup and only updated on every run.
-fn repo_cache_root() -> PathBuf {
-    git2pkg_cache_root().join("repos")
+fn repo_cache_root() -> Option<PathBuf> {
+    git2pkg_cache_root().map(|root| root.join("repos"))
 }
 
 fn repo_cache_dir_name(url: &str) -> String {
@@ -948,8 +972,8 @@ fn repo_cache_dir_name(url: &str) -> String {
 }
 
 /// Path of the durable clone cache of one repository URL.
-pub fn repo_cache_path(url: &str) -> PathBuf {
-    repo_cache_root().join(repo_cache_dir_name(url))
+pub fn repo_cache_path(url: &str) -> Option<PathBuf> {
+    repo_cache_root().map(|root| root.join(repo_cache_dir_name(url)))
 }
 
 /// Size of a directory tree in bytes. Symlinks are neither followed nor
@@ -975,7 +999,10 @@ pub fn directory_size(path: &Path) -> u64 {
 /// Removes the clone cache of one repository. `Ok(true)` removed it,
 /// `Ok(false)` means there was nothing to remove.
 pub fn remove_repo_cache(url: &str) -> Result<bool, String> {
-    remove_repo_cache_at(&repo_cache_root(), url)
+    let Some(root) = repo_cache_root() else {
+        return Ok(false);
+    };
+    remove_repo_cache_at(&root, url)
 }
 
 /// Build workspaces older than this are removed without asking.
@@ -1037,12 +1064,10 @@ impl CacheCleanup {
 /// Removes stale build workspaces and old or surplus clones. Runs at every
 /// start and after a finished build, so the cache cannot grow for weeks.
 pub fn auto_clean_cache() -> CacheCleanup {
-    auto_clean_cache_at(
-        &build_cache_root(),
-        &repo_cache_root(),
-        SystemTime::now(),
-        &CacheLimits::default(),
-    )
+    let (Some(builds), Some(repos)) = (build_cache_root(), repo_cache_root()) else {
+        return CacheCleanup::default();
+    };
+    auto_clean_cache_at(&builds, &repos, SystemTime::now(), &CacheLimits::default())
 }
 
 fn auto_clean_cache_at(
@@ -1671,7 +1696,10 @@ fn prepare_source_workspace(
     texts: &Texts,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<(), String> {
-    let cache = repo_cache_root().join(repo_cache_dir_name(url));
+    let cache_root = repo_cache_root().ok_or_else(|| {
+        "HOME is not set or not an absolute path - cannot locate the repository cache".to_string()
+    })?;
+    let cache = cache_root.join(repo_cache_dir_name(url));
     step(tx, texts.step_clone());
     if let Err(error) = prepare_repo_cache(url, &cache, tx, cancel) {
         mark_failed_build(src.parent().unwrap_or(src));
@@ -2022,7 +2050,10 @@ fn strip_git_metadata(src: &Path, tx: &Sender<BuildEvent>) -> Result<(), String>
 /// True if at least one failed build cache exists.
 #[allow(dead_code)]
 pub fn has_failed_build_cache() -> bool {
-    let Ok(entries) = fs::read_dir(build_cache_root()) else {
+    let Some(root) = build_cache_root() else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir(root) else {
         return false;
     };
     entries
@@ -2033,7 +2064,10 @@ pub fn has_failed_build_cache() -> bool {
 /// "Delete everything" on exit: complete build cache, regardless of whether
 /// a folder is marked as failed.
 pub fn cleanup_all_builds() -> usize {
-    cleanup_all_builds_in(&build_cache_root())
+    let Some(root) = build_cache_root() else {
+        return 0;
+    };
+    cleanup_all_builds_in(&root)
 }
 
 /// Shell command for the case that root-owned files remain in the build cache.
@@ -2175,7 +2209,10 @@ fn local_image_exists(engine: &ContainerEngine, image: &str) -> bool {
 }
 
 fn build_cache_has_entries() -> bool {
-    fs::read_dir(build_cache_root())
+    let Some(root) = build_cache_root() else {
+        return false;
+    };
+    fs::read_dir(root)
         .map(|mut entries| entries.next().is_some())
         .unwrap_or(false)
 }
@@ -2191,7 +2228,9 @@ pub fn cleanup_all_builds_with(engine: ContainerEngine, image: &str) -> usize {
     if !local_image_exists(&engine, image) {
         return removed;
     }
-    let builds = build_cache_root();
+    let Some(builds) = build_cache_root() else {
+        return removed;
+    };
     let mut command_spec = container_cleanup_args(&builds, image);
     command_spec.0 = engine.binary().to_string();
     let ok = Command::new(&command_spec.0)
@@ -2268,7 +2307,9 @@ fn cleanup_all_cache_in(cache: &Path) -> bool {
 /// Learning data under `~/.config/git2pkg/` deliberately stays untouched.
 pub fn cleanup_all_cache_with(engine: ContainerEngine, image: &str) -> bool {
     stop_build_containers(&engine);
-    let cache = git2pkg_cache_root();
+    let Some(cache) = git2pkg_cache_root() else {
+        return true;
+    };
     if cleanup_all_cache_in(&cache) {
         return true;
     }
@@ -2310,7 +2351,10 @@ fn cleanup_all_builds_in(builds: &Path) -> usize {
 /// the cloned source code stays for another attempt.
 #[allow(dead_code)]
 pub fn cleanup_failed_build_artifacts() -> usize {
-    cleanup_failed_build_artifacts_in(&build_cache_root())
+    let Some(root) = build_cache_root() else {
+        return 0;
+    };
+    cleanup_failed_build_artifacts_in(&root)
 }
 
 fn remove_heavy_build_dirs(work: &Path) -> usize {
@@ -2869,7 +2913,10 @@ pub fn detect_build_options(
             work = Some(work_dir);
             src
         } else {
-            let cache = repo_cache_path(&config.url);
+            let cache = repo_cache_path(&config.url).ok_or_else(|| {
+                "HOME is not set or not an absolute path - cannot locate the repository cache"
+                    .to_string()
+            })?;
             let prepared = if refresh {
                 prepare_repo_cache(&config.url, &cache, &tx, Some(&config.cancel_flag))
             } else {
@@ -3292,7 +3339,10 @@ fn package_available(
     let name = shell_quote(package);
     let command = match package_manager {
         "pacman" => format!("pacman -Si {} >/dev/null 2>&1", name),
-        "apt" => format!("apt-cache show {} >/dev/null 2>&1", name),
+        "apt" => format!(
+            "if [ -z \"$(ls -A /var/lib/apt/lists 2>/dev/null)\" ]; then apt-get update -y >/dev/null 2>&1 || true; fi; apt-cache show {} >/dev/null 2>&1",
+            name
+        ),
         "dnf" => format!("dnf -q info {} >/dev/null 2>&1", name),
         "zypper" => format!("zypper --non-interactive info {} >/dev/null 2>&1", name),
         _ => return false,
@@ -3464,12 +3514,13 @@ fn try_candidate(
     tx: &Sender<BuildEvent>,
     texts: &Texts,
     force_install: bool,
+    generic_search: bool,
 ) -> Option<(String, String)> {
     let mut package = sanitize_package(candidate);
     if package.is_empty()
         || failed_candidates.contains(&package)
         || mappings.is_negative(family, &package)
-        || (!matches!(dep, MissingDep::Tool(_)) && language_specific_package(&package))
+        || language_filter_rejects(dep, &package, generic_search)
     {
         return None;
     }
@@ -4754,6 +4805,7 @@ fn resolve_dependency(
             tx,
             &texts,
             force_install,
+            false,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -4776,6 +4828,7 @@ fn resolve_dependency(
             tx,
             &texts,
             force_install,
+            false,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -4803,6 +4856,7 @@ fn resolve_dependency(
                 tx,
                 &texts,
                 force_install,
+                false,
             ) {
                 return Some(ResolvedDep::Installed {
                     package: result.0,
@@ -4833,6 +4887,7 @@ fn resolve_dependency(
             tx,
             &texts,
             force_install,
+            false,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -4863,6 +4918,7 @@ fn resolve_dependency(
                 tx,
                 &texts,
                 force_install,
+                false,
             ) {
                 return Some(ResolvedDep::Installed {
                     package: result.0,
@@ -4886,6 +4942,7 @@ fn resolve_dependency(
             tx,
             &texts,
             force_install,
+            false,
         ) {
             return Some(ResolvedDep::Installed {
                 package: result.0,
@@ -4916,6 +4973,7 @@ fn resolve_dependency(
                     tx,
                     &texts,
                     force_install,
+                    false,
                 ) {
                     return Some(ResolvedDep::Installed {
                         package: result.0,
@@ -4952,6 +5010,7 @@ fn resolve_dependency(
                     tx,
                     &texts,
                     force_install,
+                    true,
                 ) {
                     return Some(ResolvedDep::Installed {
                         package: result.0,
@@ -10066,22 +10125,21 @@ fn build_script_full(
         );
     }
     if !config.include_dirs.is_empty() {
-        let flags: Vec<String> = config
-            .include_dirs
-            .iter()
-            .map(|dir| format!("-I{}", shell_quote(dir)))
-            .collect();
-        let flags = flags.join(" ");
-        lines.push(format!("export CFLAGS=\"${{CFLAGS:+$CFLAGS }} {flags}\""));
-        lines.push(format!(
-            "export CXXFLAGS=\"${{CXXFLAGS:+$CXXFLAGS }} {flags}\""
-        ));
-        lines.push(format!(
-            "export CMAKE_C_FLAGS=\"${{CMAKE_C_FLAGS:+$CMAKE_C_FLAGS }} {flags}\""
-        ));
-        lines.push(format!(
-            "export CMAKE_CXX_FLAGS=\"${{CMAKE_CXX_FLAGS:+$CMAKE_CXX_FLAGS }} {flags}\""
-        ));
+        // Close the double-quoted prefix before the flags and append every
+        // path as a single-quoted literal: inside "..." a single quote would
+        // be literal and $(...) or backticks would still expand.
+        for var in ["CFLAGS", "CXXFLAGS", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"] {
+            let mut value = format!("\"${{{var}:+${var} }}");
+            for (index, dir) in config.include_dirs.iter().enumerate() {
+                if index == 0 {
+                    value.push_str(" -I\"");
+                } else {
+                    value.push_str("\" -I\"");
+                }
+                value.push_str(&shell_quote(dir));
+            }
+            lines.push(format!("export {var}={value}"));
+        }
     }
     if config.submodule_fix {
         lines.push("git -C /work/src submodule update --init --recursive || true".to_string());
@@ -10240,8 +10298,8 @@ esac"#
 /// Stable cache key from the repository URL (FNV-1a) so that a repeated
 /// build of the same repo finds the existing source code again.
 /// Directory of reusable dependency builds.
-fn deps_cache_root() -> PathBuf {
-    git2pkg_cache_root().join("deps")
+fn deps_cache_root() -> Option<PathBuf> {
+    git2pkg_cache_root().map(|root| root.join("deps"))
 }
 
 /// Stable key from a list of parts (FNV-1a). The order is part of the key.
@@ -10313,7 +10371,9 @@ fn copy_tree_fast(from: &Path, to: &Path) -> bool {
 
 /// Keeps only the youngest entries of the dependency cache.
 fn prune_deps_cache(max_entries: usize) -> usize {
-    let root = deps_cache_root();
+    let Some(root) = deps_cache_root() else {
+        return 0;
+    };
     let Ok(entries) = fs::read_dir(&root) else {
         return 0;
     };
@@ -10349,8 +10409,8 @@ fn compiled_cache_key(
     cache_key(&["objects", url, commit, family, image, strategy])
 }
 
-fn compiled_cache_root() -> PathBuf {
-    git2pkg_cache_root().join("objects")
+fn compiled_cache_root() -> Option<PathBuf> {
+    git2pkg_cache_root().map(|root| root.join("objects"))
 }
 
 /// A directory that really contains compiler output, not a source tree that
@@ -10444,7 +10504,9 @@ impl CompiledCacheGuard {
         if dirs.is_empty() {
             return;
         }
-        let root = compiled_cache_root();
+        let Some(root) = compiled_cache_root() else {
+            return;
+        };
         let target = root.join(key);
         if target.join("dirs.txt").is_file() {
             return;
@@ -10494,7 +10556,10 @@ impl Drop for CompiledCacheGuard {
 /// Restores the compiled build directories of a matching earlier run. Existing
 /// paths win: a GUI retry already carries newer objects and must keep them.
 fn restore_compiled_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bool {
-    let entry = compiled_cache_root().join(key);
+    let Some(root) = compiled_cache_root() else {
+        return false;
+    };
+    let entry = root.join(key);
     let Ok(manifest) = fs::read_to_string(entry.join("dirs.txt")) else {
         return false;
     };
@@ -10521,7 +10586,9 @@ fn restore_compiled_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bo
 /// Keeps only the newest compiled build caches, bounded by count and size.
 fn prune_compiled_cache(max_entries: usize, max_bytes: u64) -> usize {
     const STALE_OBJECT_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
-    let root = compiled_cache_root();
+    let Some(root) = compiled_cache_root() else {
+        return 0;
+    };
     let Ok(entries) = fs::read_dir(&root) else {
         return 0;
     };
@@ -10587,11 +10654,14 @@ impl DepsCacheGuard {
         if !deps.is_dir() {
             return;
         }
-        let target = deps_cache_root().join(key);
+        let Some(root) = deps_cache_root() else {
+            return;
+        };
+        let target = root.join(key);
         if target.join("deps-build").is_dir() {
             return;
         }
-        let staging = deps_cache_root().join(format!("{key}.{}.tmp", std::process::id()));
+        let staging = root.join(format!("{key}.{}.tmp", std::process::id()));
         let _ = fs::remove_dir_all(&staging);
         if !copy_tree_fast(&deps, &staging.join("deps-build")) {
             let _ = fs::remove_dir_all(&staging);
@@ -10632,7 +10702,10 @@ fn restore_deps_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bool {
     if !has_deps || work.join("deps-build").is_dir() {
         return false;
     }
-    let cached = deps_cache_root().join(key).join("deps-build");
+    let Some(root) = deps_cache_root() else {
+        return false;
+    };
+    let cached = root.join(key).join("deps-build");
     if !cached.is_dir() {
         let _ = tx.send(BuildEvent::Log(format!(
             "[cache] no built dependencies kept for this revision yet ({})",
@@ -10662,13 +10735,19 @@ fn source_cache_key(url: &str) -> String {
 /// Checks the kept source code cache for local deps/.
 /// The GUI uses this to skip stage 2 when needed.
 pub fn cached_repo_has_local_dependencies(url: &str) -> bool {
-    let src = repo_cache_root().join(repo_cache_dir_name(url));
+    let Some(root) = repo_cache_root() else {
+        return false;
+    };
+    let src = root.join(repo_cache_dir_name(url));
     has_local_dependencies(&src)
 }
 
 /// Does the cached repository carry a build script for this target family?
 pub fn cached_repo_has_build_script(url: &str, family: &DistroFamily) -> bool {
-    let src = repo_cache_root().join(repo_cache_dir_name(url));
+    let Some(root) = repo_cache_root() else {
+        return false;
+    };
+    let src = root.join(repo_cache_dir_name(url));
     find_repo_script(&src, crate::core::resolver::family_key(family)).is_some()
 }
 
@@ -10684,7 +10763,10 @@ fn temp_workdir(_url: &str) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    let dir = build_cache_root().join(build_dir_name(millis, std::process::id()));
+    let root = build_cache_root().ok_or_else(|| {
+        "HOME is not set or not an absolute path - cannot locate the build cache".to_string()
+    })?;
+    let dir = root.join(build_dir_name(millis, std::process::id()));
     fs::create_dir_all(dir.join("out")).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir.join("dist")).map_err(|e| e.to_string())?;
     Ok(dir)
@@ -14400,8 +14482,63 @@ chmod +x "$G2P_BIN/pnpm""#,
             BuildStrategy::Default,
             false,
         );
-        assert!(script.contains("-I'/usr/include/example'"), "{}", script);
+        assert!(script.contains(" -I\"'/usr/include/example'"), "{}", script);
         assert!(script.contains("export CXXFLAGS="), "{}", script);
+    }
+
+    #[test]
+    fn include_paths_with_substitution_are_quoted_literally() {
+        let mut config = config(DistroFamily::Arch, TargetFormat::NativePackage);
+        config.include_dirs = vec!["/tmp/$(id)".to_string(), "/tmp/`id`".to_string()];
+        let identity = project_identity("example-app", Path::new(""));
+        let script = build_script_with(
+            &config,
+            &BuildSystem::CMake,
+            &[],
+            None,
+            &identity,
+            BuildStrategy::Default,
+            false,
+        );
+        let line = script
+            .lines()
+            .find(|line| line.starts_with("export CFLAGS="))
+            .expect("CFLAGS export");
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{line}; printf '%s' \"$CFLAGS\""))
+            .env_remove("CFLAGS")
+            .output()
+            .expect("run export");
+        assert!(output.status.success());
+        let value = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            value.contains("/tmp/$(id)") && value.contains("/tmp/`id`"),
+            "{value}"
+        );
+        assert!(!value.contains("uid="), "{value}");
+    }
+
+    #[test]
+    fn home_paths_require_a_nonempty_absolute_home() {
+        use std::ffi::OsStr;
+        let home = OsStr::new("/home/tester");
+        assert_eq!(
+            default_output_dir_in(Some(home)),
+            Some(PathBuf::from("/home/tester/Downloads/git2pkg"))
+        );
+        assert_eq!(
+            cache_root_in(Some(home)),
+            Some(PathBuf::from("/home/tester/.cache/git2pkg"))
+        );
+        for bad in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/path")),
+        ] {
+            assert_eq!(default_output_dir_in(bad), None);
+            assert_eq!(cache_root_in(bad), None);
+        }
     }
 
     #[test]
@@ -16267,6 +16404,30 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(!cached_module_is_relevant(
             "-- Found Git: /usr/bin/git (found version \"2.47.3\")",
             "Git"
+        ));
+    }
+
+    #[test]
+    fn language_filter_only_applies_to_generic_search_of_other_dependencies() {
+        assert!(!language_filter_rejects(
+            &MissingDep::Header("Python.h".into()),
+            "python3-devel",
+            true
+        ));
+        assert!(!language_filter_rejects(
+            &MissingDep::CMakeModule("OpenGL".into()),
+            "python313-opengl",
+            false
+        ));
+        assert!(language_filter_rejects(
+            &MissingDep::CMakeModule("OpenGL".into()),
+            "python313-opengl",
+            true
+        ));
+        assert!(!language_filter_rejects(
+            &MissingDep::Tool("python3".into()),
+            "python3-devel",
+            true
         ));
     }
 

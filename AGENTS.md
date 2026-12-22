@@ -554,9 +554,10 @@ the repository structure or the workflow changes.
   without `-qq`: the quiet form leaves an empty cache and every later lookup
   fails.
 - **Install action:** the GUI "Install now" action refreshes the package index
-  before installing (`pacman -Sy`, `apt-get update`, `dnf --refresh`,
-  `zypper refresh`); a failed refresh is logged but does not stop the install,
-  and a remaining mirror/404 failure becomes a readable hint in all five
+  before installing (`apt-get update`, `dnf --refresh`, `zypper refresh`); on
+  Arch it runs only `pacman -U` and never a partial `pacman -Sy`. A failed
+  refresh is logged but does not stop the install, and a remaining mirror/404
+  failure becomes a readable hint in all five
   languages. A failed install is shown as a failure, never as success: a file
   conflict names the owning package and the remove command for pacman, apt,
   dnf and zypper, and an install started in a terminal is reported as started
@@ -685,6 +686,8 @@ the repository structure or the workflow changes.
   because a prebuilt image can name a version the repository no longer offers
   (404 on rolling releases). The
   images are optional - without them everything works as before.
+- Cache and default output folders require a non-empty, absolute `HOME` and
+  never fall back to `/tmp` or to a relative path.
 - Persistent Git clones live in `~/.cache/git2pkg/repos/repo-<repo_hash>/` and
   are refreshed to the remote default branch (`origin/HEAD`) and updated in
   place. The update is fail-closed: a failed `fetch`, `remote set-head`,
@@ -892,7 +895,10 @@ prohibited by rule 2.
    code.** No product names, repository URLs or concrete test project names in
    `src/` or tests. Use neutral placeholders such as `example-app`,
    `sample-tool`, `example.invalid`. Every fix must generalize to build systems,
-   file structures or error classes.
+   file structures or error classes. The single documented layout exception is
+   the upstream bootstrap (`x.py` plus `src/bootstrap`, described in section 1):
+   it is detected by file layout, not by project name or URL, and only installs
+   the extra packages and runs the project's own `x.py`.
 3. **Strict asset protection.** Never modify, overwrite or regenerate existing
    PNG assets (`assets/ui/made_for_linux.png`, `assets/ui/creator_logo.png`,
    `assets/app_icon.png`) unless the user explicitly orders that exact asset
@@ -1078,11 +1084,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.26`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.27`)
 
-Current release: `v0.2.0-beta.26`.
+Current release: `v0.2.0-beta.27`.
 
-Completed through `beta.25`: see Git history and the published changelogs; the
+Completed through `beta.26`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

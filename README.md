@@ -147,9 +147,10 @@ simple GUI.
   Change it in the GUI with the native folder picker (`rfd`) or type a path.
 - Result actions: open the output folder, save the build recipe, and see the
   exact install command before anything is executed. Installing from the GUI
-  refreshes the package index first (`pacman -Sy`, `apt-get update`,
-  `dnf --refresh`, `zypper refresh`), so stale mirrors do not break the
-  dependency download; a remaining mirror error is reported with a hint. A
+  refreshes the package index first (`apt-get update`, `dnf --refresh`,
+  `zypper refresh`), so stale mirrors do not break the dependency download; on
+  Arch it runs only `pacman -U` (never a partial `pacman -Sy`). A remaining
+  mirror error is reported with a hint. A
   failed install is never reported as successful; a file conflict names the
   owning package and the command that removes it.
 - Optional headless mode: `git2pkg --cli <url> [options]`. The GUI always

@@ -141,9 +141,10 @@ kullanılabiliyor.
   değiştirilebilir.
 - Sonuç işlemleri: çıktı klasörünü aç, derleme tarifini kaydet ve bir şey
   çalıştırılmadan önce tam kurulum komutunu gör. Arayüzden kurulum önce paket
-  dizinini yeniler (`pacman -Sy`, `apt-get update`, `dnf --refresh`,
-  `zypper refresh`); böylece eski yansılar bağımlılık indirmesini engellemez.
-  Kalan bir yansı hatası ipucuyla bildirilir. Başarısız bir kurulum asla
+  dizinini yeniler (`apt-get update`, `dnf --refresh`, `zypper refresh`);
+  böylece eski yansılar bağımlılık indirmesini engellemez. Arch'ta yalnızca
+  `pacman -U` çalışır (kısmi `pacman -Sy` yok). Kalan bir yansı hatası
+  ipucuyla bildirilir. Başarısız bir kurulum asla
   başarılı sayılmaz; dosya çakışmasında sahip paket ve kaldırma komutu
   gösterilir.
 - İsteğe bağlı başsız mod: `git2pkg --cli <url> [seçenekler]`. Arayüz her zaman

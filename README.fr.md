@@ -154,9 +154,10 @@ simple interface graphique.
 - Actions de résultat : ouvrir le dossier de sortie, enregistrer la recette de
   compilation et voir la commande d'installation exacte avant toute exécution.
   L'installation depuis l'interface actualise d'abord l'index des paquets
-  (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) pour que
-  des miroirs obsolètes ne bloquent pas le téléchargement des dépendances ; une
-  erreur de miroir restante est signalée avec une indication. Une installation
+  (`apt-get update`, `dnf --refresh`, `zypper refresh`) pour que des miroirs
+  obsolètes ne bloquent pas le téléchargement des dépendances ; sous Arch elle
+  exécute seulement `pacman -U` (jamais un `pacman -Sy` partiel). Une erreur de
+  miroir restante est signalée avec une indication. Une installation
   échouée n'est jamais signalée comme réussie ; un conflit de fichiers indique le
   paquet propriétaire et la commande de suppression.
 - Mode headless optionnel : `git2pkg --cli <url> [options]`. L'interface

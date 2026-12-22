@@ -190,7 +190,17 @@ impl TargetDistro {
     pub fn info(&self, host: &DistroInfo) -> DistroInfo {
         match self {
             Self::Auto => host.clone(),
-            other => DistroInfo::for_family(other.family(&host.family)),
+            other => {
+                let family = other.family(&host.family);
+                let mut info = DistroInfo::for_family(family.clone());
+                // Choosing the host's family without an explicit image must not
+                // lose the host's pinned release (e.g. Fedora 45 stays
+                // fedora:45 instead of falling back to fedora:latest).
+                if family == host.family && !host.base_image.is_empty() {
+                    info.base_image = host.base_image.clone();
+                }
+                info
+            }
         }
     }
 }
@@ -366,6 +376,37 @@ fn upstream_ubuntu_version() -> Option<String> {
 /// Rolling-release distributions stay on `latest`; fixed releases are pinned
 /// to their own version so the build sees the same glibc and the same library
 /// versions as the host.
+fn ubuntu_codename_version(codename: &str) -> Option<String> {
+    Some(
+        match codename.to_ascii_lowercase().as_str() {
+            "jammy" => "22.04",
+            "noble" => "24.04",
+            "oracular" => "24.10",
+            "plucky" => "25.04",
+            "questing" => "25.10",
+            "resolute" => "26.04",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+fn ubuntu_base_version(os_release: &str, upstream_version: Option<&str>) -> Option<String> {
+    if let Some(version) = upstream_version
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(version.to_string());
+    }
+    if let Some(version) = release_value(os_release, "VERSION_ID")
+        .filter(|value| value.contains('.') && value.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return Some(version);
+    }
+    release_value(os_release, "UBUNTU_CODENAME")
+        .and_then(|codename| ubuntu_codename_version(&codename))
+}
+
 fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<String> {
     let id = release_value(os_release, "ID")?.to_ascii_lowercase();
     let version = release_value(os_release, "VERSION_ID");
@@ -374,9 +415,26 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
             .filter(|value| value.chars().next().is_some_and(|c| c.is_ascii_digit()))
             .map(|value| format!("debian:{value}")),
         "ubuntu" => version.map(|value| format!("ubuntu:{value}")),
-        // Mint is Ubuntu-based and has no images of its own.
-        "linuxmint" | "lmde" => upstream_version.map(|value| format!("ubuntu:{value}")),
+        // Mint and Pop!_OS are Ubuntu-based and have no images of their own.
+        "linuxmint" | "lmde" => {
+            let version = upstream_version
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    release_value(os_release, "UBUNTU_CODENAME")
+                        .and_then(|codename| ubuntu_codename_version(&codename))
+                })?;
+            Some(format!("ubuntu:{version}"))
+        }
+        "pop" => {
+            ubuntu_base_version(os_release, upstream_version).map(|value| format!("ubuntu:{value}"))
+        }
         "fedora" => version.map(|value| format!("fedora:{value}")),
+        "almalinux" | "rocky" | "rhel" | "centos" | "oraclelinux" => version
+            .and_then(|value| value.split('.').next().map(str::to_string))
+            .filter(|major| !major.is_empty() && major.chars().all(|ch| ch.is_ascii_digit()))
+            .map(|major| format!("{id}:{major}")),
         "opensuse-leap" | "opensuse" => version
             .filter(|value| value.chars().next().is_some_and(|c| c.is_ascii_digit()))
             .map(|value| format!("opensuse/leap:{value}")),
@@ -391,6 +449,19 @@ fn pinned_image(os_release: &str, upstream_version: Option<&str>) -> Option<Stri
 #[cfg(test)]
 mod target_tests {
     use super::{parse_target, TargetDistro};
+
+    #[test]
+    fn explicit_family_keeps_the_hosts_pinned_image() {
+        use super::DistroInfo;
+        let mut host = DistroInfo::from_os_release("ID=fedora\nVERSION_ID=\"45\"\n");
+        host.base_image = "fedora:45".to_string();
+        assert_eq!(TargetDistro::Fedora.info(&host).base_image, "fedora:45");
+        // Another family still uses its own default.
+        assert_eq!(
+            TargetDistro::Debian.info(&host).base_image,
+            DistroInfo::for_family(super::DistroFamily::Debian).base_image
+        );
+    }
 
     #[test]
     fn old_releases_are_outside_the_matrix() {
@@ -503,6 +574,27 @@ mod target_tests {
 #[cfg(test)]
 mod image_tests {
     use super::pinned_image;
+
+    #[test]
+    fn derivative_hosts_map_to_their_own_release_image() {
+        assert_eq!(
+            pinned_image("ID=pop\nVERSION_ID=\"24.04\"\n", None).as_deref(),
+            Some("ubuntu:24.04")
+        );
+        assert_eq!(
+            pinned_image("ID=pop\nUBUNTU_CODENAME=noble\n", None).as_deref(),
+            Some("ubuntu:24.04")
+        );
+        for (os_release, expected) in [
+            ("ID=almalinux\nVERSION_ID=\"9.5\"\n", "almalinux:9"),
+            ("ID=rocky\nVERSION_ID=\"9.4\"\n", "rocky:9"),
+            ("ID=rhel\nVERSION_ID=\"9.4\"\n", "rhel:9"),
+            ("ID=centos\nVERSION_ID=\"9\"\n", "centos:9"),
+            ("ID=oraclelinux\nVERSION_ID=\"9.5\"\n", "oraclelinux:9"),
+        ] {
+            assert_eq!(pinned_image(os_release, None).as_deref(), Some(expected));
+        }
+    }
 
     #[test]
     fn image_follows_host_version() {

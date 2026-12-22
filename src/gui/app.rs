@@ -558,7 +558,7 @@ impl Git2PkgApp {
         let output_dir = settings
             .output_dir
             .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(default_output_dir);
+            .unwrap_or_else(|| default_output_dir().unwrap_or_default());
         let theme_mode = settings.theme.unwrap_or(ThemeMode::Auto);
         // The target always starts from the detected host. A release or format
         // from an earlier session is never restored: a cross-build target left
@@ -1084,7 +1084,9 @@ impl Git2PkgApp {
         if url.is_empty() {
             return;
         }
-        let path = repo_cache_path(&url);
+        let Some(path) = repo_cache_path(&url) else {
+            return;
+        };
         if !path.is_dir() {
             return;
         }
@@ -1111,7 +1113,10 @@ impl Git2PkgApp {
             self.failed_cache = None;
             return;
         }
-        let path = repo_cache_path(&url);
+        let Some(path) = repo_cache_path(&url) else {
+            self.failed_cache = None;
+            return;
+        };
         if !path.is_dir() {
             self.failed_cache = None;
             return;
@@ -1765,19 +1770,14 @@ fn install_commands(family: &DistroFamily, path: &Path) -> Vec<Vec<String>> {
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
     if name.ends_with(".pkg.tar.zst") {
-        return vec![
-            vec![
-                "pacman".to_string(),
-                "-Sy".to_string(),
-                "--noconfirm".to_string(),
-            ],
-            vec![
-                "pacman".to_string(),
-                "-U".to_string(),
-                "--noconfirm".to_string(),
-                package,
-            ],
-        ];
+        // Never `pacman -Sy` here: syncing the database without upgrading
+        // installed packages is a partial upgrade and can break the host.
+        return vec![vec![
+            "pacman".to_string(),
+            "-U".to_string(),
+            "--noconfirm".to_string(),
+            package,
+        ]];
     }
     if name.ends_with(".deb") {
         return vec![
@@ -2175,9 +2175,6 @@ impl eframe::App for Git2PkgApp {
                         ui.add_space(6.0);
                         if ui.link(texts.link_repository()).clicked() {
                             let _ = open::that(env!("CARGO_PKG_REPOSITORY"));
-                        }
-                        if ui.link(texts.link_support()).clicked() {
-                            let _ = open::that("https://ko-fi.com");
                         }
                     });
                 ui.separator();
@@ -3898,32 +3895,29 @@ mod tests {
 
     #[test]
     fn install_runs_refresh_and_install_with_one_privileged_call() {
-        let arch = install_commands(
-            &DistroFamily::Arch,
-            Path::new("/tmp/example; touch x.pkg.tar.zst"),
+        let debian = install_commands(
+            &DistroFamily::Debian,
+            Path::new("/tmp/example; touch x.deb"),
         );
-        let script = arch
+        let script = debian
             .iter()
             .map(|command| shell_join_command(command))
             .collect::<Vec<_>>()
             .join(" ; ");
-        assert!(script.contains("'pacman' '-Sy' '--noconfirm'"), "{script}");
-        assert!(script.contains("'pacman' '-U' '--noconfirm'"), "{script}");
-        assert!(
-            script.contains("'/tmp/example; touch x.pkg.tar.zst'"),
-            "{script}"
-        );
+        assert!(script.contains("'apt-get' 'update'"), "{script}");
+        assert!(script.contains("'apt-get' 'install' '-y'"), "{script}");
+        assert!(script.contains("'/tmp/example; touch x.deb'"), "{script}");
     }
 
     #[test]
-    fn install_commands_refresh_the_index_first() {
+    fn arch_install_does_not_partially_upgrade_the_host() {
         let arch = install_commands(&DistroFamily::Arch, Path::new("/tmp/example.pkg.tar.zst"));
-        assert_eq!(arch.len(), 2);
-        assert_eq!(arch[0].join(" "), "pacman -Sy --noconfirm");
+        assert_eq!(arch.len(), 1);
         assert_eq!(
-            arch[1].join(" "),
+            arch[0].join(" "),
             "pacman -U --noconfirm /tmp/example.pkg.tar.zst"
         );
+        assert!(!arch.iter().flatten().any(|arg| arg == "-Sy"), "{arch:?}");
 
         let debian = install_commands(&DistroFamily::Debian, Path::new("/tmp/example.deb"));
         assert_eq!(debian.len(), 2);

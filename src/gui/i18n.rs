@@ -988,15 +988,6 @@ impl Texts {
             "Code source / Dépôt",
         )
     }
-    pub fn link_support(&self) -> &'static str {
-        self.get(
-            "♥ Support the project",
-            "♥ Projekt unterstützen",
-            "♥ Projeyi destekle",
-            "♥ Apoyar el proyecto",
-            "♥ Soutenir le projet",
-        )
-    }
     pub fn close(&self) -> &'static str {
         self.get("Close", "Schließen", "Kapat", "Cerrar", "Fermer")
     }

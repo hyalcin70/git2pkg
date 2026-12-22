@@ -144,8 +144,7 @@ pub fn should_penalize_mapping(dep: &MissingDep) -> bool {
 /// use this library. Unknown names fall back to the name itself and are
 /// verified afterwards.
 /// Distributes the `family:Module` configuration table once and in lowercase.
-/// It is the shared source; the `match` list further below remains only as a
-/// fallback for names that are still missing there.
+/// It is the single source for target package names.
 fn mapping_table() -> &'static std::collections::HashMap<String, String> {
     static TABLE: std::sync::OnceLock<std::collections::HashMap<String, String>> =
         std::sync::OnceLock::new();
@@ -170,122 +169,9 @@ fn family_key_for_manager(package_manager: &str) -> Option<&'static str> {
 }
 
 pub fn distro_package_name(name: &str, package_manager: &str) -> Option<&'static str> {
-    if let Some(family) = family_key_for_manager(package_manager) {
-        let key = format!("{}:{}", family, name.to_ascii_lowercase());
-        if let Some(package) = mapping_table().get(&key) {
-            return Some(package.as_str());
-        }
-    }
-    match (package_manager, name.to_ascii_lowercase().as_str()) {
-        ("pacman", "boost") | ("pacman", "boost_include_dir") => Some("boost"),
-        ("pacman", "glew") => Some("glew"),
-        ("pacman", "glfw") | ("pacman", "glfw3") => Some("glfw"),
-        ("pacman", "tbb") => Some("tbb"),
-        ("pacman", "opencv") => Some("opencv"),
-        ("pacman", "freetype") => Some("freetype2"),
-        ("pacman", "expat") => Some("expat"),
-        ("pacman", "bzip2") => Some("bzip2"),
-        ("pacman", "liblzma") | ("pacman", "lzma") => Some("xz"),
-        ("pacman", "gtk2") => Some("gtk2"),
-        ("pacman", "gtk3") => Some("gtk3"),
-        ("pacman", "webkit2gtk") => Some("webkit2gtk"),
-        ("pacman", "cereal") => Some("cereal"),
-        ("pacman", "qhull") => Some("qhull"),
-        ("pacman", "nlopt") => Some("nlopt"),
-        ("pacman", "assimp") => Some("assimp"),
-        ("pacman", "ffmpeg") => Some("ffmpeg"),
-        ("pacman", "eigen3") | ("pacman", "eigen") => Some("eigen"),
-        ("pacman", "openssl") | ("pacman", "ssl") => Some("openssl"),
-        ("pacman", "curl") | ("pacman", "libcurl") => Some("curl"),
-        ("pacman", "zlib") => Some("zlib"),
-        ("pacman", "jpeg") => Some("libjpeg-turbo"),
-        ("pacman", "png") | ("pacman", "libpng") => Some("libpng"),
-        ("pacman", "opengl") => Some("libglvnd"),
-        ("pacman", "wxwidgets") => Some("wxwidgets-gtk3"),
-        ("pacman", "curses") | ("pacman", "ncurses") => Some("ncurses"),
-
-        ("apt", "boost") | ("apt", "boost_include_dir") => Some("libboost-all-dev"),
-        ("apt", "glew") => Some("libglew-dev"),
-        ("apt", "glfw") | ("apt", "glfw3") => Some("libglfw3-dev"),
-        ("apt", "tbb") => Some("libtbb-dev"),
-        ("apt", "opencv") => Some("libopencv-dev"),
-        ("apt", "freetype") => Some("libfreetype-dev"),
-        ("apt", "expat") => Some("libexpat1-dev"),
-        ("apt", "bzip2") => Some("libbz2-dev"),
-        ("apt", "liblzma") | ("apt", "lzma") => Some("liblzma-dev"),
-        ("apt", "gtk2") => Some("libgtk2.0-dev"),
-        ("apt", "gtk3") => Some("libgtk-3-dev"),
-        ("apt", "webkit2gtk") => Some("libwebkit2gtk-4.0-dev"),
-        ("apt", "cereal") => Some("libcereal-dev"),
-        ("apt", "qhull") => Some("libqhull-dev"),
-        ("apt", "nlopt") => Some("libnlopt-dev"),
-        ("apt", "assimp") => Some("libassimp-dev"),
-        ("apt", "ffmpeg") => Some("libavformat-dev"),
-        ("apt", "eigen3") | ("apt", "eigen") => Some("libeigen3-dev"),
-        ("apt", "openssl") | ("apt", "ssl") => Some("libssl-dev"),
-        ("apt", "curl") | ("apt", "libcurl") => Some("libcurl4-openssl-dev"),
-        ("apt", "zlib") => Some("zlib1g-dev"),
-        ("apt", "jpeg") => Some("libjpeg-dev"),
-        ("apt", "png") | ("apt", "libpng") => Some("libpng-dev"),
-        ("apt", "opengl") => Some("libgl-dev"),
-        ("apt", "wxwidgets") => Some("libwxgtk3.2-dev"),
-        ("apt", "curses") | ("apt", "ncurses") => Some("libncurses-dev"),
-
-        ("dnf", "boost") | ("dnf", "boost_include_dir") => Some("boost-devel"),
-        ("dnf", "glew") => Some("glew-devel"),
-        ("dnf", "glfw") | ("dnf", "glfw3") => Some("glfw-devel"),
-        ("dnf", "tbb") => Some("tbb-devel"),
-        ("dnf", "opencv") => Some("opencv-devel"),
-        ("dnf", "freetype") => Some("freetype-devel"),
-        ("dnf", "expat") => Some("expat-devel"),
-        ("dnf", "bzip2") => Some("bzip2-devel"),
-        ("dnf", "liblzma") | ("dnf", "lzma") => Some("xz-devel"),
-        ("dnf", "gtk2") => Some("gtk2-devel"),
-        ("dnf", "gtk3") => Some("gtk3-devel"),
-        ("dnf", "webkit2gtk") => Some("webkit2gtk3-devel"),
-        ("dnf", "cereal") => Some("cereal-devel"),
-        ("dnf", "qhull") => Some("qhull-devel"),
-        ("dnf", "nlopt") => Some("nlopt-devel"),
-        ("dnf", "assimp") => Some("assimp-devel"),
-        ("dnf", "ffmpeg") => Some("ffmpeg-devel"),
-        ("dnf", "eigen3") | ("dnf", "eigen") => Some("eigen3-devel"),
-        ("dnf", "openssl") | ("dnf", "ssl") => Some("openssl-devel"),
-        ("dnf", "curl") | ("dnf", "libcurl") => Some("libcurl-devel"),
-        ("dnf", "zlib") => Some("zlib-devel"),
-        ("dnf", "jpeg") => Some("libjpeg-turbo-devel"),
-        ("dnf", "png") | ("dnf", "libpng") => Some("libpng-devel"),
-        ("dnf", "opengl") => Some("mesa-libGL-devel"),
-        ("dnf", "wxwidgets") => Some("wxGTK-devel"),
-        ("dnf", "curses") | ("dnf", "ncurses") => Some("ncurses-devel"),
-
-        ("zypper", "boost") | ("zypper", "boost_include_dir") => Some("boost-devel"),
-        ("zypper", "glew") => Some("glew-devel"),
-        ("zypper", "glfw") | ("zypper", "glfw3") => Some("libglfw3-devel"),
-        ("zypper", "tbb") => Some("tbb-devel"),
-        ("zypper", "opencv") => Some("opencv-devel"),
-        ("zypper", "freetype") => Some("freetype2-devel"),
-        ("zypper", "expat") => Some("libexpat-devel"),
-        ("zypper", "bzip2") => Some("libbz2-devel"),
-        ("zypper", "liblzma") | ("zypper", "lzma") => Some("liblzma-devel"),
-        ("zypper", "gtk2") => Some("gtk2-devel"),
-        ("zypper", "gtk3") => Some("gtk3-devel"),
-        ("zypper", "webkit2gtk") => Some("webkit2gtk3-devel"),
-        ("zypper", "cereal") => Some("cereal-devel"),
-        ("zypper", "qhull") => Some("qhull-devel"),
-        ("zypper", "nlopt") => Some("nlopt-devel"),
-        ("zypper", "assimp") => Some("assimp-devel"),
-        ("zypper", "ffmpeg") => Some("ffmpeg-devel"),
-        ("zypper", "eigen3") | ("zypper", "eigen") => Some("eigen3-devel"),
-        ("zypper", "openssl") | ("zypper", "ssl") => Some("libopenssl-devel"),
-        ("zypper", "zlib") => Some("zlib-devel"),
-        ("zypper", "curl") | ("zypper", "libcurl") => Some("libcurl-devel"),
-        ("zypper", "jpeg") => Some("libjpeg-devel"),
-        ("zypper", "png") | ("zypper", "libpng") => Some("libpng-devel"),
-        ("zypper", "opengl") => Some("libGL-devel"),
-        ("zypper", "wxwidgets") => Some("wxWidgets-devel"),
-        ("zypper", "curses") | ("zypper", "ncurses") => Some("ncurses-devel"),
-        _ => None,
-    }
+    let family = family_key_for_manager(package_manager)?;
+    let key = format!("{}:{}", family, name.to_ascii_lowercase());
+    mapping_table().get(&key).map(String::as_str)
 }
 
 /// Pull the first usable package name from a package search command's output.
@@ -5807,6 +5693,23 @@ mod tests {
             MissingDep::CMakeModule("Eigen3Config".into()).search_term(),
             "eigen3"
         );
+    }
+
+    #[test]
+    fn consolidated_mappings_cover_the_former_fallback_entries() {
+        assert_eq!(
+            distro_package_name("webkit2gtk", "apt"),
+            Some("libwebkit2gtk-4.1-dev")
+        );
+        assert_eq!(
+            distro_package_name("boost_include_dir", "dnf"),
+            Some("boost-devel")
+        );
+        assert_eq!(
+            distro_package_name("curses", "zypper"),
+            Some("ncurses-devel")
+        );
+        assert_eq!(distro_package_name("unknown-module", "apt"), None);
     }
 
     #[test]

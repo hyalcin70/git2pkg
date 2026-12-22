@@ -49,7 +49,12 @@ pub fn python_repo_check_function(family: &DistroFamily) -> String {
 {exact}"#
         ),
         DistroFamily::Debian => format!(
-            r#"g2p_repo_has() {{ apt-cache show "$1" >/dev/null 2>&1; }}
+            r#"g2p_apt_lists() {{
+  if [ -z "$(ls -A /var/lib/apt/lists 2>/dev/null)" ]; then
+    apt-get update -y >/dev/null 2>&1 || true
+  fi
+}}
+g2p_repo_has() {{ g2p_apt_lists; apt-cache show "$1" >/dev/null 2>&1; }}
 {exact}"#
         ),
         DistroFamily::Fedora => format!(
@@ -1175,6 +1180,14 @@ mod tests {
             log.contains("[python] skipped unavailable distro dependencies: python3-missing"),
             "{log}"
         );
+    }
+
+    #[test]
+    fn debian_repo_check_refreshes_missing_package_lists() {
+        let script = python_repo_check_function(&DistroFamily::Debian);
+        assert!(script.contains("ls -A /var/lib/apt/lists"), "{script}");
+        assert!(script.contains("apt-get update"), "{script}");
+        assert!(script.contains("apt-cache show"), "{script}");
     }
 
     #[test]

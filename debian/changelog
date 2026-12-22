@@ -1,3 +1,26 @@
+git2pkg (0.2.0~beta.27) unstable; urgency=medium
+
+  * Append include paths as single-quoted shell literals outside double
+    quotes, closing the command-injection hole in generated build scripts.
+  * Do not run pacman -Sy before a local Arch install; only pacman -U.
+  * Require a non-empty absolute HOME for output and cache folders; never
+    fall back to /tmp or a relative path.
+  * Pin Pop!_OS to its Ubuntu base image and AlmaLinux/Rocky/RHEL/CentOS/
+    Oracle Linux to their major-release images; keep the host's pinned image
+    when an explicit target names the host family without a tag.
+  * Apply the language-prefix package filter only to generic searches, not to
+    file database hits, learned mappings or headers (Python.h).
+  * Move the curated package mappings into assets/default_mappings.json,
+    update the Debian webkit2gtk package to libwebkit2gtk-4.1-dev, and document
+    the x.py/src/bootstrap bootstrap exception in AGENTS.md.
+  * Stop forcing XWayland and monitor 2 for the GUI window; hide the support
+    link while no concrete profile URL is configured.
+  * Refresh empty Debian apt lists before apt-cache show in packaging scripts
+    and package availability probes.
+  * Update documentation and tests for all fixes.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 21 Dec 2026 18:00:00 +0100
+
 git2pkg (0.2.0~beta.26) unstable; urgency=medium
 
   * Skip the build-options popup when the detection has nothing to offer and

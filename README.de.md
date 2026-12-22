@@ -142,10 +142,11 @@ per GUI nutzbar.
   oder die direkte Eingabe eines Pfads.
 - Ergebnis-Aktionen: Ausgabeordner öffnen, Build-Rezept speichern und den
   exakten Installationsbefehl anzeigen, bevor etwas ausgeführt wird. Die
-  Installation aus der GUI aktualisiert zuerst den Paketindex (`pacman -Sy`,
-  `apt-get update`, `dnf --refresh`, `zypper refresh`), damit veraltete Mirrors
-  den Abhängigkeits-Download nicht blockieren; ein verbleibender Mirror-Fehler
-  wird mit Hinweis gemeldet. Eine fehlgeschlagene Installation wird nie als
+  Installation aus der GUI aktualisiert zuerst den Paketindex (`apt-get update`,
+  `dnf --refresh`, `zypper refresh`), damit veraltete Mirrors den
+  Abhängigkeits-Download nicht blockieren; unter Arch läuft nur `pacman -U`
+  (kein partielles `pacman -Sy`). Ein verbleibender Mirror-Fehler wird mit
+  Hinweis gemeldet. Eine fehlgeschlagene Installation wird nie als
   erfolgreich gemeldet; bei einem Dateikonflikt werden das besitzende Paket und
   der Entfern-Befehl genannt.
 - Optionaler Headless-Modus: `git2pkg --cli <url> [Optionen]`. Die GUI baut

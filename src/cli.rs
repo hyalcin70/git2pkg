@@ -328,6 +328,12 @@ pub fn run_cli(url: &str) {
     }
     let require_signature = std::env::args().any(|arg| arg == "--require-signature");
     let isolated_source = std::env::args().any(|arg| arg == "--isolated-source");
+    let Some(output_dir) = default_output_dir() else {
+        say_err(
+            "git2pkg: HOME is not set or not an absolute path - cannot choose the output folder.",
+        );
+        std::process::exit(2);
+    };
     let mut config = BuildConfig {
         url: url.to_string(),
         git_ref,
@@ -347,7 +353,7 @@ pub fn run_cli(url: &str) {
                 std::process::exit(2);
             }
         },
-        output_dir: default_output_dir(),
+        output_dir,
         language,
         strategy: crate::core::container::BuildStrategy::Default,
         repo_script: None,

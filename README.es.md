@@ -148,9 +148,10 @@ utilizable desde una interfaz gráfica sencilla.
 - Acciones de resultado: abrir la carpeta de salida, guardar la receta de
   compilación y ver el comando exacto de instalación antes de ejecutarlo. La
   instalación desde la interfaz actualiza primero el índice de paquetes
-  (`pacman -Sy`, `apt-get update`, `dnf --refresh`, `zypper refresh`) para que
-  los espejos obsoletos no bloqueen la descarga de dependencias; un error de
-  espejo restante se informa con una pista. Una instalación fallida nunca se
+  (`apt-get update`, `dnf --refresh`, `zypper refresh`) para que los espejos
+  obsoletos no bloqueen la descarga de dependencias; en Arch solo ejecuta
+  `pacman -U` (nunca un `pacman -Sy` parcial). Un error de espejo restante se
+  informa con una pista. Una instalación fallida nunca se
   informa como correcta; un conflicto de archivos indica el paquete propietario
   y el comando para eliminarlo.
 - Modo headless opcional: `git2pkg --cli <url> [opciones]`. La interfaz compila

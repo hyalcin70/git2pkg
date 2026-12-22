@@ -3,7 +3,6 @@ mod core;
 mod gui;
 
 use std::env;
-use std::process::Command;
 
 /// Embedded program icon for title bar, task bar and Alt-Tab.
 fn app_icon() -> Option<egui::IconData> {
@@ -15,64 +14,6 @@ fn app_icon() -> Option<egui::IconData> {
         width,
         height,
     })
-}
-
-/// Read the position of the second connected monitor from `xrandr`.
-/// Falls back to `None` when only one monitor is present or xrandr is missing.
-fn second_monitor_position() -> Option<egui::Pos2> {
-    let output = Command::new("xrandr").arg("--query").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut offsets = Vec::new();
-    for line in text.lines() {
-        if !line.contains(" connected") {
-            continue;
-        }
-        for token in line.split_whitespace() {
-            // Geometry looks e.g. like `1920x1080+1920+0`.
-            if token.contains('x') && (token.contains('+') || token.contains('-')) {
-                if let Some(offset) = parse_geometry(token) {
-                    offsets.push(offset);
-                }
-                break;
-            }
-        }
-    }
-    let (x, y) = *offsets.get(1)?;
-    Some(egui::pos2(x as f32, y as f32))
-}
-
-fn parse_geometry(token: &str) -> Option<(i32, i32)> {
-    let start = token.find(['+', '-'])?;
-    let mut numbers = Vec::new();
-    let mut current = String::new();
-    let mut sign = 1i32;
-    for c in token[start..].chars() {
-        match c {
-            '+' => {
-                if !current.is_empty() {
-                    numbers.push(sign * current.parse::<i32>().ok()?);
-                    current.clear();
-                }
-                sign = 1;
-            }
-            '-' => {
-                if !current.is_empty() {
-                    numbers.push(sign * current.parse::<i32>().ok()?);
-                    current.clear();
-                }
-                sign = -1;
-            }
-            d if d.is_ascii_digit() => current.push(d),
-            _ => break,
-        }
-    }
-    if !current.is_empty() {
-        numbers.push(sign * current.parse::<i32>().ok()?);
-    }
-    Some((*numbers.first()?, *numbers.get(1)?))
 }
 
 /// Writes to stdout without panicking on a closed pipe
@@ -203,13 +144,6 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    let monitor_position = second_monitor_position();
-    // Wayland does not allow clients to position their windows themselves.
-    // So if a second monitor is present, use X11/XWayland.
-    if monitor_position.is_some() && env::var_os("WAYLAND_DISPLAY").is_some() {
-        env::remove_var("WAYLAND_DISPLAY");
-    }
-
     let viewport = egui::ViewportBuilder::default()
         // App ID = name of the desktop file: this way the task bar associates the
         // window with the application and shows the correct icon instead of a fallback.
@@ -219,10 +153,6 @@ fn main() -> eframe::Result<()> {
         .with_title(format!("git2pkg v{}", env!("CARGO_PKG_VERSION")));
     let viewport = match app_icon() {
         Some(icon) => viewport.with_icon(icon),
-        None => viewport,
-    };
-    let viewport = match monitor_position {
-        Some(position) => viewport.with_position(position),
         None => viewport,
     };
 
@@ -239,16 +169,4 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(gui::app::Git2PkgApp::new()))
         }),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_geometry_reads_monitor_offsets() {
-        assert_eq!(parse_geometry("1920x1080+1920+0"), Some((1920, 0)));
-        assert_eq!(parse_geometry("1920x1080+0+0"), Some((0, 0)));
-        assert_eq!(parse_geometry("2560x1440+1920-40"), Some((1920, -40)));
-    }
 }
