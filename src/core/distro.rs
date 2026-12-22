@@ -771,6 +771,8 @@ mod tests {
         assert_eq!(TargetDistro::from_key("auto"), TargetDistro::Auto);
         assert_eq!(TargetDistro::from_key("arch"), TargetDistro::Arch);
         assert_eq!(TargetDistro::from_key("ubuntu"), TargetDistro::Ubuntu);
+        assert_eq!(TargetDistro::from_key("mint"), TargetDistro::Ubuntu);
+        assert_eq!(TargetDistro::from_key("linuxmint"), TargetDistro::Ubuntu);
         assert_eq!(TargetDistro::from_key("rhel"), TargetDistro::Fedora);
         assert_eq!(TargetDistro::from_key("opensuse"), TargetDistro::Suse);
     }

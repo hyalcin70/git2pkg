@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "git2pkg"
-version = "0.2.0-beta.28"
+version = "0.2.0-beta.29"
 dependencies = [
  "arboard",
  "ctrlc",

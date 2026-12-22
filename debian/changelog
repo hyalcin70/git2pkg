@@ -1,3 +1,18 @@
+git2pkg (0.2.0~beta.29) unstable; urgency=medium
+
+  * Address the remaining hardcoding and robustness review findings: word-based
+    script matching, GUI Ubuntu target for Ubuntu-derived hosts, safer run-log
+    creation, exact CMake module ownership, payload and debug package checks,
+    Python lib64 and typelib handling, Node download checksum validation,
+    XDG_CONFIG_HOME settings path, and correct native /opt and udev/systemd
+    paths.
+  * Report GPL/LGPL/AGPL licences as -only unless the notice grants a later
+    version.
+  * Package fixes: manifest binary fallback, dlopen candidates without a cap,
+    versioned interpreters, and Arch debug packages removed by metadata.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Wed, 23 Dec 2026 00:30:00 +0100
+
 git2pkg (0.2.0~beta.28) unstable; urgency=medium
 
   * Use valid container image names for RHEL derivatives: almalinux,

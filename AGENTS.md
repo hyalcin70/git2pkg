@@ -660,6 +660,10 @@ the repository structure or the workflow changes.
   The picker is always empty when the GUI starts: the target format and release
   belong to a session, are never restored from the settings, and the host
   detection decides what the window shows.
+- The combined "Debian / Ubuntu" target entry builds the Ubuntu target on
+  Ubuntu-derived hosts (`ID` or `ID_LIKE` naming Ubuntu); an explicit release
+  selects the image, and `--target=mint` / `--target=linuxmint` are aliases for
+  the Ubuntu target.
 - A specific Git ref can be built with `--ref=<tag|branch|commit>`; without it
   the default branch is used. The GUI builds the default branch and keeps no ref
   field. The ref is fetched shallow and checked out in the build workspace after
@@ -677,6 +681,9 @@ the repository structure or the workflow changes.
 - SUSE base setup refreshes zypper metadata before installing the base
   packages and requests the `pkg-config` capability, which Leap 15.6 provides
   as `pkg-config` while newer releases provide it through `pkgconf-pkg-config`.
+  The rolling images (Tumbleweed, Slowroll) also run a non-interactive
+  `zypper dup` without `--allow-vendor-change`; fixed releases never upgrade in
+  place.
 - Optional prebuilt builder images (`git2pkg-builder:arch`, `:debian`,
   `:fedora`, `:suse`) carry the complete toolchain and are built with
   `packaging/builders/build.sh`. When one exists locally, git2pkg uses it
@@ -688,6 +695,10 @@ the repository structure or the workflow changes.
   images are optional - without them everything works as before.
 - Cache and default output folders require a non-empty, absolute `HOME` and
   never fall back to `/tmp` or to a relative path.
+- GUI settings live in `$XDG_CONFIG_HOME/git2pkg/settings.json` when that
+  variable is absolute, otherwise in `$HOME/.config/git2pkg/settings.json`. A
+  relative or empty base is ignored; without an absolute base settings are
+  neither read nor written.
 - An explicit family target keeps the host's pinned image only when the
   concrete host distribution matches (`debian` vs `ubuntu`/Mint/Pop!_OS,
   `fedora` vs AlmaLinux/Rocky/RHEL). RHEL-family pinned images use
@@ -975,7 +986,9 @@ Additional practical rules:
   manifests (`Cargo.toml`, `pyproject.toml`, nfpm) and desktop files; Python
   `setup.cfg` (`[metadata] description`) and `setup.py` (`setup(description=...)`)
   supply only the description, never name, license or URL. CMake contributes the
-  version, not these three fields.
+  version, not these three fields. GPL/LGPL/AGPL texts are reported as `-only`
+  unless the licence notice grants "any later version" before the licence terms
+  start.
   `README*`, `LICENSE*`, `NOTICE*` and `THIRD-PARTY*` are staged. Never use the
   builder's own GPL license as a project fallback.
 - `install.sh` writes the user-level entry as `git2pkg-local.desktop`
@@ -997,6 +1010,12 @@ Additional practical rules:
   the desktop file's `Exec=` key; start scripts below `/usr/share` count as
   valid. A package that fails this check is rejected, its strategy is marked
   incomplete, and it must never be recorded as a verified recipe.
+- Native package payload and debug checks: a package whose only files are
+  documentation, licences, man pages, desktop entries or application icons
+  counts as empty and is rejected. Split debug packages are recognized by the
+  package name (`<name>-debug`, `<name>-dbgsym`; `<name>-debug-tools` is a
+  normal package), and Arch debug packages are only removed when their
+  `.PKGINFO` carries `xdata = pkgtype=debug`.
 
 ---
 
@@ -1090,11 +1109,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.28`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.29`)
 
-Current release: `v0.2.0-beta.28`.
+Current release: `v0.2.0-beta.29`.
 
-Completed through `beta.27`: see Git history and the published changelogs; the
+Completed through `beta.28`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.
