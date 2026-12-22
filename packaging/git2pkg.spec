@@ -48,20 +48,13 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
-* Wed Dec 02 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.3-1
-- Fix duplicate entries in the Debian Depends field.
-- Write the Arch OptDepends field under its real name (optdepend).
-- Ship copyright, changelog and Installed-Size in Debian packages.
-- Find optional dependencies even when the library is not installed.
-- Recommend only versioned sonames the binary does not already link.
-- Accept desktop entries that start a script below /usr/share.
-- List only published milestones in the native changelogs.
-
-* Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.2-1
-- Stage man pages and standardized packaging/ system files.
-- Skip systemd units whose Exec path is not packaged or provided.
-
-* Tue Dec 01 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.1-1
-- First beta: release tarball built on Ubuntu 24.04 (glibc 2.39).
-- VM matrix: Mint 22.3, Ubuntu 26.10, Fedora 45, openSUSE Tumbleweed.
-- AGENTS.md restructured for agent readability.
+* Wed Dec 23 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.29-1
+- Address the remaining hardcoding and robustness review findings: word-based
+  script matching, GUI Ubuntu target for Ubuntu-derived hosts, safer run-log
+  creation, exact CMake module ownership, payload and debug package checks,
+  Python lib64 and typelib handling, Node download checksum validation,
+  XDG_CONFIG_HOME settings path, and correct native /opt and udev/systemd paths.
+- Report GPL/LGPL/AGPL licences as -only unless the notice grants a later
+  version.
+- Package fixes: manifest binary fallback, dlopen candidates without a cap,
+  versioned interpreters, and Arch debug packages removed by metadata.
