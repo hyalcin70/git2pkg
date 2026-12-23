@@ -1,3 +1,15 @@
+git2pkg (0.2.0~beta.30) unstable; urgency=medium
+
+  * Detect a CMake project in src/ even when the repository root has a
+    Makefile that only runs packaging or release helper scripts; configure
+    such projects with cmake -S src -B build and read options, version
+    requirements and metadata from the nested manifest.
+  * Map Qt6LinguistTools and QtConcurrent headers to the right package on all
+    four families and report CMake package version requirements that the
+    target cannot satisfy.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Wed, 23 Dec 2026 23:30:00 +0100
+
 git2pkg (0.2.0~beta.29) unstable; urgency=medium
 
   * Address the remaining hardcoding and robustness review findings: word-based

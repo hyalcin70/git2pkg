@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.29}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.30}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,14 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Wed Dec 23 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.30-1
+- Detect a CMake project in src/ behind a root Makefile that only runs
+  packaging/release helpers and configure it with cmake -S src -B build.
+- Read options, version requirements and project metadata from the nested
+  CMake manifest.
+- Map Qt6LinguistTools and QtConcurrent headers to the right package on all
+  four families and report unsatisfied CMake package version requirements.
+
 * Wed Dec 23 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.29-1
 - Address the remaining hardcoding and robustness review findings: word-based
   script matching, GUI Ubuntu target for Ubuntu-derived hosts, safer run-log

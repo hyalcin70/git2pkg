@@ -380,6 +380,11 @@ the repository structure or the workflow changes.
   that native build system wins (a Rust library folder beside a C/C++
   application). A single-letter revision tag such as `r2.45.1` names version
   `2.45.1`.
+- A root `Makefile` that only runs packaging or release helper scripts does
+  not describe the application build: a CMake project in `src/` still wins over
+  it, is configured with `cmake -S src -B build`, and its manifest supplies
+  options, version requirements and project version. A Makefile that invokes a
+  compiler or build tool keeps winning as a normal Make project.
 - Meson is configured with `--buildtype=release` and
   `--wrap-mode=nodownload`: without the build type Meson defaults to debug
   (`-O0`), and the stripped binaries stay about twice as large as the
@@ -1109,11 +1114,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.29`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.30`)
 
-Current release: `v0.2.0-beta.29`.
+Current release: `v0.2.0-beta.30`.
 
-Completed through `beta.28`: see Git history and the published changelogs; the
+Completed through `beta.29`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

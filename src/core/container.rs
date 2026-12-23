@@ -3,7 +3,10 @@
 //! `docker run --rm`). Output is forwarded live to the GUI through an
 //! `mpsc::Sender`.
 
-use crate::core::detector::{detect_build_system, has_local_deps, BuildSystem, ProjectFingerprint};
+use crate::core::detector::{
+    cmake_manifest, cmake_source_dir, detect_build_system, has_local_deps, BuildSystem,
+    ProjectFingerprint,
+};
 use crate::core::distro::{DistroFamily, DistroInfo, TargetDistro};
 use crate::core::resolver::{
     analyze_output, candidate_names, classify_failure, cmake_alternative_flags,
@@ -630,7 +633,7 @@ fn cmake_option_flags(src: &Path, strategy: BuildStrategy) -> Vec<String> {
         BuildStrategy::SystemLibsOnly | BuildStrategy::DirectStagingFallback
     );
     let mut flags: Vec<String> = Vec::new();
-    for file in [src.join("CMakeLists.txt"), src.join("deps/CMakeLists.txt")] {
+    for file in [cmake_manifest(src), src.join("deps/CMakeLists.txt")] {
         let Ok(text) = fs::read_to_string(file) else {
             continue;
         };
@@ -2954,8 +2957,10 @@ pub fn detect_build_options(
         if let Ok(text) = fs::read_to_string(src.join("Cargo.toml")) {
             options.extend(cargo_feature_options(&text));
         }
-        if let Ok(text) = fs::read_to_string(src.join("CMakeLists.txt")) {
-            options.extend(cmake_option_options(&text));
+        if build_system == BuildSystem::CMake {
+            if let Ok(text) = fs::read_to_string(cmake_manifest(&src)) {
+                options.extend(cmake_option_options(&text));
+            }
         }
         for name in ["meson.options", "meson_options.txt"] {
             if let Ok(text) = fs::read_to_string(src.join(name)) {
@@ -3010,7 +3015,12 @@ fn project_version_requirements(
             });
         }
     };
-    if let Ok(text) = fs::read_to_string(src.join("CMakeLists.txt")) {
+    let cmake_file = if *system == BuildSystem::CMake {
+        cmake_manifest(src)
+    } else {
+        src.join("CMakeLists.txt")
+    };
+    if let Ok(text) = fs::read_to_string(cmake_file) {
         if let Some(version) = first_capture(
             r"(?i)cmake_minimum_required\s*\(\s*VERSION\s+([0-9]+(?:\.[0-9]+)*)",
             &text,
@@ -4281,6 +4291,20 @@ fn project_uses_scdoc(src: &Path) -> bool {
 /// satisfy. Used only for a clear final diagnosis; the build is never switched
 /// automatically and no extra repository is mixed into the target.
 fn target_requirement_gap(output: &str) -> Option<String> {
+    let normalized = output.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((_, rest)) =
+        normalized.split_once("Could not find a configuration file for package \"")
+    {
+        if let Some((package, rest)) =
+            rest.split_once("\" that is compatible with requested version \"")
+        {
+            if let Some((version, _)) = rest.split_once('"') {
+                if !package.is_empty() && !version.is_empty() {
+                    return Some(format!("{package} >= {version}"));
+                }
+            }
+        }
+    }
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
         if let Some((_, rest)) = lower.split_once("requires a minimum node.js version of v") {
@@ -6345,6 +6369,11 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
                 dropped
             )));
         }
+        let cmake_source = if system == BuildSystem::CMake {
+            cmake_source_dir(&src).unwrap_or(".")
+        } else {
+            "."
+        };
         let mut script = build_script_full(
             config,
             &system,
@@ -6355,6 +6384,7 @@ fn execute(config: &mut BuildConfig, tx: &Sender<BuildEvent>) -> Result<BuildOut
             repo_pkgbuild,
             &cmake_flags,
             &python_deps,
+            cmake_source,
         );
         if deps_first
             && effective_strategy != BuildStrategy::DirectStagingFallback
@@ -8889,7 +8919,7 @@ fn project_identity(source_url: &str, src: &Path) -> ProjectIdentity {
         let from_cargo = fs::read_to_string(src.join("Cargo.toml"))
             .ok()
             .and_then(|text| toml_version(&text));
-        let from_cmake = fs::read_to_string(src.join("CMakeLists.txt"))
+        let from_cmake = fs::read_to_string(cmake_manifest(src))
             .ok()
             .and_then(|text| cmake_version(&text));
         let from_python = fs::read_to_string(src.join("pyproject.toml"))
@@ -9607,9 +9637,13 @@ python3 -m pip wheel --no-deps -w /work/dist ."#
 }
 
 fn binary_build_step_with_flags(system: &BuildSystem, flags: &[String]) -> String {
+    binary_build_step_in(system, flags, ".")
+}
+
+fn binary_build_step_in(system: &BuildSystem, flags: &[String], source_dir: &str) -> String {
     if *system == BuildSystem::CMake {
         return format!(
-            r#"cmake -S . -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
+            r#"cmake -S {source_dir} -B build {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
             cmake_configure_flags(flags)
         );
     }
@@ -9986,6 +10020,7 @@ fn asset_staging_step(pkg_name: &str, version: &str) -> String {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 fn build_step_text(
     system: &BuildSystem,
     strategy: BuildStrategy,
@@ -9994,17 +10029,28 @@ fn build_step_text(
     build_step_text_with_flags(system, strategy, repo_script, &[])
 }
 
+#[cfg(test)]
 fn build_step_text_with_flags(
     system: &BuildSystem,
     strategy: BuildStrategy,
     repo_script: Option<&str>,
     flags: &[String],
 ) -> String {
+    build_step_text_from(system, strategy, repo_script, flags, ".")
+}
+
+fn build_step_text_from(
+    system: &BuildSystem,
+    strategy: BuildStrategy,
+    repo_script: Option<&str>,
+    flags: &[String],
+    source_dir: &str,
+) -> String {
     // Direct fallback ignores repo scripts and generator special cases.
     if strategy == BuildStrategy::DirectStagingFallback {
         if *system == BuildSystem::CMake {
             return format!(
-                r#"cmake -S . -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
+                r#"cmake -S {source_dir} -B build -G "Unix Makefiles" {} -DCMAKE_INSTALL_PREFIX=/usr $(g2p_cmake_prefix_flag) $G2P_DEFINES && cmake --build build -j"$(g2p_jobs)" && find build -maxdepth 3 -type f -perm -u+x ! -path '*/CMakeFiles/*' -exec sh -c 'case "$1" in *.so|*.so.*|*.a|*.o) exit 0;; esac; head -c 4 "$1" | grep -E ELF >/dev/null && cp "$1" /work/dist/' _ {{}} \;"#,
                 cmake_configure_flags(flags)
             );
         }
@@ -10051,7 +10097,7 @@ fi"#,
             name = script
         );
     }
-    binary_build_step_with_flags(system, flags)
+    binary_build_step_in(system, flags, source_dir)
 }
 
 fn build_script_with(
@@ -10096,6 +10142,7 @@ fn build_script_with_flags(
         has_pkgbuild,
         cmake_flags,
         &crate::core::python::PythonDependencies::default(),
+        ".",
     )
 }
 
@@ -10110,6 +10157,7 @@ fn build_script_full(
     has_pkgbuild: bool,
     cmake_flags: &[String],
     python_deps: &crate::core::python::PythonDependencies,
+    cmake_source: &str,
 ) -> String {
     let texts = Texts::new(config.language);
     let target = resolved_target_info(config);
@@ -10344,7 +10392,8 @@ fn build_script_full(
     }
 
     lines.push(cmake_prefix_flag_function());
-    let mut build_step = build_step_text_with_flags(system, strategy, repo_script, &cmake_flags);
+    let mut build_step =
+        build_step_text_from(system, strategy, repo_script, &cmake_flags, cmake_source);
     if *system == BuildSystem::Cargo && !config.cargo_features.is_empty() {
         // Only a recovery sets these flags; a normal build stays unchanged.
         build_step = build_step.replace(
@@ -15235,6 +15284,8 @@ chmod +x "$G2P_BIN/pnpm""#,
             target_requirement_gap(wayland).as_deref(),
             Some("ERROR: File /usr/share/wayland-protocols/staging/example.xml does not exist.")
         );
+        let qt = "CMake Warning at CMakeLists.txt:545 (find_package):\n  Could not find a configuration file for package \"Qt6\" that is compatible\n  with requested version \"6.9\".\n";
+        assert_eq!(target_requirement_gap(qt).as_deref(), Some("Qt6 >= 6.9"));
         assert!(target_requirement_gap("error: undefined reference to `foo'").is_none());
         assert_eq!(
             newer_target_examples(&DistroFamily::Debian),
@@ -15662,6 +15713,64 @@ chmod +x "$G2P_BIN/pnpm""#,
         let default = build_step_text(&BuildSystem::CMake, BuildStrategy::Default, None);
         assert!(default.contains("cmake -S . -B build"));
         assert!(default.contains("cmake --build build"));
+        let nested = build_step_text_from(
+            &BuildSystem::CMake,
+            BuildStrategy::Default,
+            None,
+            &[],
+            "src",
+        );
+        assert!(nested.contains("cmake -S src -B build"), "{nested}");
+        let fallback = build_step_text_from(
+            &BuildSystem::CMake,
+            BuildStrategy::DirectStagingFallback,
+            None,
+            &[],
+            "src",
+        );
+        assert!(fallback.contains("cmake -S src -B build"), "{fallback}");
+    }
+
+    #[test]
+    fn nested_cmake_project_uses_its_source_manifest() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-nested-cmake-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Makefile"),
+            ".PHONY: release\nrelease:\n\t./debian/release.sh repo\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.22)\nproject(example-app VERSION 1.2.3 LANGUAGES CXX)\noption(EXAMPLE_USE_SYSTEM \"Use system library\" OFF)\nfind_package(Qt6 REQUIRED)\n",
+        )
+        .unwrap();
+        let system = detect_build_system(&root);
+        assert_eq!(system, BuildSystem::CMake);
+        assert_eq!(cmake_source_dir(&root), Some("src"));
+        assert_eq!(
+            cmake_option_flags(&root, BuildStrategy::SystemLibsOnly),
+            vec!["-DEXAMPLE_USE_SYSTEM=ON".to_string()]
+        );
+        let requirements = project_version_requirements(&root, &system, false);
+        assert!(requirements
+            .iter()
+            .any(|req| req.tool == "cmake" && req.minimum == "3.22"));
+        let identity = project_identity("https://example.invalid/example-app", &root);
+        assert!(
+            identity.version.starts_with("1.2.3"),
+            "{}",
+            identity.version
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -290,5 +290,13 @@
   "suse:png": "libpng-devel",
   "suse:libpng": "libpng-devel",
   "suse:opengl": "libGL-devel",
-  "suse:wxwidgets": "wxWidgets-devel"
+  "suse:wxwidgets": "wxWidgets-devel",
+  "arch:Qt6LinguistTools": "qt6-tools",
+  "debian:Qt6LinguistTools": "qt6-tools-dev",
+  "fedora:Qt6LinguistTools": "qt6-qttools-devel",
+  "suse:Qt6LinguistTools": "qt6-linguist-devel",
+  "arch:qtconcurrent": "qt6-base",
+  "debian:qtconcurrent": "qt6-base-dev",
+  "fedora:qtconcurrent": "qt6-qtbase-devel",
+  "suse:qtconcurrent": "qt6-concurrent-devel"
 }

@@ -952,8 +952,13 @@ fn has_desktop_assets(root: &Path) -> bool {
 
 fn fingerprint_text(root: &Path) -> String {
     let mut text = String::new();
-    for name in ["CMakeLists.txt", "meson.build"] {
-        if let Ok(content) = std::fs::read_to_string(root.join(name)) {
+    let cmake_manifest = if detect_build_system(root) == BuildSystem::CMake {
+        cmake_manifest(root)
+    } else {
+        root.join("CMakeLists.txt")
+    };
+    for path in [cmake_manifest, root.join("meson.build")] {
+        if let Ok(content) = std::fs::read_to_string(path) {
             text.push_str(&content);
             text.push('\n');
         }
@@ -1108,6 +1113,68 @@ fn push_pkg_module(modules: &mut Vec<String>, token: &str) {
     }
 }
 
+/// A root Makefile that only runs packaging/release helper scripts does not
+/// describe the project build. Recipes that invoke a compiler or build tool
+/// still count as a real Makefile build.
+fn makefile_is_release_wrapper(text: &str) -> bool {
+    let mut recipes = 0usize;
+    for line in text.lines() {
+        let Some(recipe) = line.strip_prefix('\t') else {
+            continue;
+        };
+        let recipe = recipe.trim().to_ascii_lowercase();
+        if recipe.is_empty() || recipe.starts_with('#') {
+            continue;
+        }
+        recipes += 1;
+        let build_tool = [
+            "$(cc)", "${cc}", "$(cxx)", "${cxx}", "$(make)", "${make}", "gcc", "g++", "clang",
+            "rustc", "cargo", "cmake", "meson", "ninja", "javac", "go build",
+        ]
+        .iter()
+        .any(|tool| recipe.contains(tool))
+            || ["cc ", "c++ ", "ld ", "ar "]
+                .iter()
+                .any(|tool| recipe == *tool || recipe.starts_with(tool))
+            || recipe.contains(" make ")
+            || recipe.starts_with("make ");
+        if build_tool {
+            return false;
+        }
+    }
+    recipes > 0
+}
+
+fn root_makefile_text(root: &Path) -> Option<String> {
+    ["Makefile", "makefile", "GNUmakefile"]
+        .iter()
+        .find_map(|name| std::fs::read_to_string(root.join(name)).ok())
+}
+
+/// Directory of the CMake project relative to the repository root.
+///
+/// Most projects keep `CMakeLists.txt` at the root. Some wrap a CMake build in
+/// a root Makefile that only delegates to packaging/release helpers and keep
+/// the actual project in `src/`. Such a helper must not hide the CMake build.
+pub fn cmake_source_dir(root: &Path) -> Option<&'static str> {
+    if root.join("CMakeLists.txt").is_file() {
+        return Some(".");
+    }
+    if !root.join("src/CMakeLists.txt").is_file() {
+        return None;
+    }
+    if root_makefile_text(root).is_some_and(|text| !makefile_is_release_wrapper(&text)) {
+        return None;
+    }
+    Some("src")
+}
+
+/// Main `CMakeLists.txt` of the detected project (root or nested source dir).
+pub fn cmake_manifest(root: &Path) -> PathBuf {
+    root.join(cmake_source_dir(root).unwrap_or("."))
+        .join("CMakeLists.txt")
+}
+
 pub fn detect_build_system(root: &Path) -> BuildSystem {
     if root.join("Cargo.toml").is_file() && !cargo_is_component_workspace(root) {
         return BuildSystem::Cargo;
@@ -1124,21 +1191,24 @@ pub fn detect_build_system(root: &Path) -> BuildSystem {
     if root.join("configure.ac").is_file() || root.join("configure").is_file() {
         return BuildSystem::Autotools;
     }
-
-    let markers: &[(&str, BuildSystem)] = &[
+    for (file, system) in [
         ("go.mod", BuildSystem::Go),
         ("pyproject.toml", BuildSystem::Python),
         ("setup.py", BuildSystem::Python),
         ("setup.cfg", BuildSystem::Python),
-        ("Makefile", BuildSystem::Make),
-        ("makefile", BuildSystem::Make),
-        ("GNUmakefile", BuildSystem::Make),
-    ];
-
-    for (file, system) in markers {
+    ] {
         if root.join(file).is_file() {
-            return system.clone();
+            return system;
         }
+    }
+    if root_makefile_text(root).is_some() {
+        if cmake_source_dir(root).is_some() {
+            return BuildSystem::CMake;
+        }
+        return BuildSystem::Make;
+    }
+    if cmake_source_dir(root).is_some() {
+        return BuildSystem::CMake;
     }
     BuildSystem::Unknown
 }
@@ -1590,6 +1660,52 @@ mod tests {
         let both = temp_root("qmake-cmake", &["src.pro", "CMakeLists.txt"]);
         assert_eq!(detect_build_system(&both), BuildSystem::CMake);
         fs::remove_dir_all(both).unwrap();
+    }
+
+    #[test]
+    fn nested_cmake_behind_a_release_makefile_is_detected() {
+        let root = temp_root(
+            "nested-cmake",
+            &["Makefile", "src/CMakeLists.txt", "src/main.cpp"],
+        );
+        fs::write(
+            root.join("Makefile"),
+            ".PHONY: release\nrelease:\n\t./debian/release.sh repo\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/CMakeLists.txt"),
+            "project(example-app LANGUAGES CXX)\nfind_package(Qt6 REQUIRED)\n",
+        )
+        .unwrap();
+        assert_eq!(detect_build_system(&root), BuildSystem::CMake);
+        assert_eq!(cmake_source_dir(&root), Some("src"));
+        assert_eq!(cmake_manifest(&root), root.join("src/CMakeLists.txt"));
+        let fingerprint = ProjectFingerprint::from_root(&root);
+        assert_eq!(fingerprint.build_system, "cmake");
+        assert!(
+            fingerprint.signature.starts_with("cmake+"),
+            "{}",
+            fingerprint.signature
+        );
+        assert!(fingerprint.features.contains(&"qt".to_string()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_real_makefile_still_wins_over_nested_cmake() {
+        let root = temp_root(
+            "real-make-nested-cmake",
+            &["Makefile", "src/CMakeLists.txt"],
+        );
+        fs::write(
+            root.join("Makefile"),
+            "all:\n\t$(CC) -o example-app src/main.c\n",
+        )
+        .unwrap();
+        assert_eq!(detect_build_system(&root), BuildSystem::Make);
+        assert_eq!(cmake_source_dir(&root), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -5935,6 +5935,35 @@ mod tests {
             defaults.get("arch:OpenGL").map(String::as_str),
             Some("libglvnd")
         );
+        for (module, expected) in [
+            (
+                "Qt6LinguistTools",
+                [
+                    ("arch", "qt6-tools"),
+                    ("debian", "qt6-tools-dev"),
+                    ("fedora", "qt6-qttools-devel"),
+                    ("suse", "qt6-linguist-devel"),
+                ],
+            ),
+            (
+                "qtconcurrent",
+                [
+                    ("arch", "qt6-base"),
+                    ("debian", "qt6-base-dev"),
+                    ("fedora", "qt6-qtbase-devel"),
+                    ("suse", "qt6-concurrent-devel"),
+                ],
+            ),
+        ] {
+            for (family, package) in expected {
+                assert_eq!(
+                    defaults
+                        .get(&format!("{family}:{module}"))
+                        .map(String::as_str),
+                    Some(package)
+                );
+            }
+        }
     }
 
     #[test]
