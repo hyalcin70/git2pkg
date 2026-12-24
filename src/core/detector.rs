@@ -433,6 +433,10 @@ const BLOCKED_CMAKE_FLAGS: &[&str] = &[
     "CMAKE_PREFIX_PATH",
     "CMAKE_C_COMPILER",
     "CMAKE_CXX_COMPILER",
+    "CMAKE_SYSTEM_NAME",
+    "CMAKE_SYSTEM_PROCESSOR",
+    "CMAKE_BUILD_WITH_INSTALL_RPATH",
+    "CMAKE_INSTALL_RPATH",
     "DESTDIR",
 ];
 const MAX_SCRIPT_CMAKE_FLAGS: usize = 12;
@@ -480,6 +484,15 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         "examples",
         "bench",
         "benchmark",
+        "create",
+        "package",
+        "packaging",
+        "appimage",
+        "flatpak",
+        "snap",
+        "bundle",
+        "deploy",
+        "installer",
     ];
     let mut scripts: Vec<PathBuf> = entries
         .flatten()
@@ -1516,7 +1529,43 @@ mod tests {
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(!flags.iter().any(|f| f.contains("MAC_ONLY")), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("WIN_ONLY")), "{flags:?}");
-        let _ = std::fs::remove_dir_all(root);
+        // Packaging/variant helper scripts name their own variants and
+        // cross-compilation settings; they are not the project configuration.
+        for (name, flag) in [
+            (
+                "create-appimage-cli.sh",
+                "-DBUILD_CLI_VARIANT=ON -DRPI_EXAMPLE_FLAG=ON",
+            ),
+            (
+                "create-embedded.sh",
+                "-DBUILD_EMBEDDED_VARIANT=ON -DCMAKE_SYSTEM_NAME=Linux",
+            ),
+            (
+                "package-bundle.sh",
+                "-DBUILD_BUNDLE_VARIANT=ON -DCMAKE_INSTALL_RPATH=/opt/example",
+            ),
+        ] {
+            fs::write(root.join(name), format!("cmake {flag}\n")).unwrap();
+        }
+        let flags = build_script_cmake_flags(&root, "arch");
+        assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
+        assert!(
+            !flags
+                .iter()
+                .any(|f| f.contains("VARIANT") || f.contains("RPI_EXAMPLE_FLAG")),
+            "{flags:?}"
+        );
+        for blocked in [
+            "CMAKE_SYSTEM_NAME",
+            "CMAKE_INSTALL_RPATH",
+            "CMAKE_BUILD_WITH_INSTALL_RPATH",
+        ] {
+            assert!(
+                !flags.iter().any(|f| f.contains(blocked)),
+                "{blocked}: {flags:?}"
+            );
+        }
+        let _ = fs::remove_dir_all(root);
     }
     use std::fs;
 

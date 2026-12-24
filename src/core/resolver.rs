@@ -3800,6 +3800,8 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
     let find_package_call_re = compiled_regex(r"(?i)find_package\s*\(\s*([A-Za-z0-9_+\-]+)");
     let cmake_program_names_re =
         compiled_regex(r"(?i)using the following names:\s*([A-Za-z0-9_+.\-]+)");
+    // CMake find_program + message: "Unable to locate <tool> (used for ...)".
+    let unable_to_locate_re = compiled_regex(r"(?i)\bunable to locate\s+([A-Za-z0-9_+.\-]+)");
     let cmake_missing_header_re = compiled_regex(r#"(?i)Cannot find .*?header file\s+'([^']+)'"#);
     let cmake_missing_library_re = compiled_regex(r#"(?i)Cannot find .*?library\s+'([^']+)'"#);
     // Meson: `Dependency "libavformat" not found (tried pkg-config and cmake)`.
@@ -4032,6 +4034,12 @@ pub fn analyze_output(output: &str) -> Vec<MissingDep> {
                 cmake_block_has_module = true;
             }
             for caps in cmake_program_names_re.captures_iter(trimmed) {
+                let name = &caps[1];
+                if !is_generic_tool_word(name) {
+                    push_unique(&mut deps, MissingDep::Tool(name.to_string()));
+                }
+            }
+            for caps in unable_to_locate_re.captures_iter(trimmed) {
                 let name = &caps[1];
                 if !is_generic_tool_word(name) {
                     push_unique(&mut deps, MissingDep::Tool(name.to_string()));
@@ -5606,6 +5614,8 @@ mod tests {
         let out = "CMake Error at CMakeLists.txt:5 (find_program):\n  Could not find SAMPLE_TOOL using the following names: sample-tool\n\n-- Configuring incomplete, errors occurred!\n";
         let deps = analyze_output(out);
         assert!(deps.contains(&MissingDep::Tool("sample-tool".into())));
+        let out = "CMake Error at cmake/Platform.cmake:6 (message):\n  Unable to locate sample-tool (used for example)\n";
+        assert!(analyze_output(out).contains(&MissingDep::Tool("sample-tool".into())));
     }
 
     #[test]
@@ -5952,6 +5962,24 @@ mod tests {
                     ("debian", "qt6-base-dev"),
                     ("fedora", "qt6-qtbase-devel"),
                     ("suse", "qt6-concurrent-devel"),
+                ],
+            ),
+            (
+                "Qt6Svg",
+                [
+                    ("arch", "qt6-svg"),
+                    ("debian", "qt6-svg-dev"),
+                    ("fedora", "qt6-qtsvg-devel"),
+                    ("suse", "qt6-svg-devel"),
+                ],
+            ),
+            (
+                "lsblk",
+                [
+                    ("arch", "util-linux"),
+                    ("debian", "util-linux"),
+                    ("fedora", "util-linux"),
+                    ("suse", "util-linux-systemd"),
                 ],
             ),
         ] {

@@ -329,7 +329,7 @@ fn desktop_binary_missing(listing: &str, kind: &str, desktop_text: &str) -> bool
     names.extend(listing_all_names(listing, kind));
     !execs
         .iter()
-        .any(|exec| names.iter().any(|program| program == exec))
+        .all(|exec| names.iter().any(|program| program == exec))
 }
 
 /// Base names of all files in the package (lowercase), without directories.
@@ -679,6 +679,21 @@ drwxr-xr-x root/root         0 2026-11-29 13:38 ./
             "Exec=sample-tool\n"
         ));
         assert!(!desktop_binary_missing("/usr/bin/sample-tool\n", "pkg", ""));
+        // Every desktop entry needs its program, not just one of them.
+        assert!(desktop_binary_missing(
+            correct,
+            "pkg",
+            "Exec=sample-tool\nExec=/usr/bin/missing-tool %u\n"
+        ));
+        let both = "\
+-rwxr-xr-x root/root      1401 2026-11-08 08:20 usr/bin/sample-tool
+-rwxr-xr-x root/root      1401 2026-11-08 08:20 usr/bin/other-tool
+";
+        assert!(!desktop_binary_missing(
+            both,
+            "pkg",
+            "Exec=sample-tool\nExec=other-tool\n"
+        ));
     }
 
     /// Recorded output of `tar -tvf` for a package whose desktop entry points

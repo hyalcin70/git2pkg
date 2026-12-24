@@ -298,5 +298,13 @@
   "arch:qtconcurrent": "qt6-base",
   "debian:qtconcurrent": "qt6-base-dev",
   "fedora:qtconcurrent": "qt6-qtbase-devel",
-  "suse:qtconcurrent": "qt6-concurrent-devel"
+  "suse:qtconcurrent": "qt6-concurrent-devel",
+  "arch:Qt6Svg": "qt6-svg",
+  "debian:Qt6Svg": "qt6-svg-dev",
+  "fedora:Qt6Svg": "qt6-qtsvg-devel",
+  "suse:Qt6Svg": "qt6-svg-devel",
+  "arch:lsblk": "util-linux",
+  "debian:lsblk": "util-linux",
+  "fedora:lsblk": "util-linux",
+  "suse:lsblk": "util-linux-systemd"
 }

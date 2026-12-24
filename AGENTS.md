@@ -284,8 +284,10 @@ the repository structure or the workflow changes.
   `.../cmake/OpenVDB/FindOpenVDB.cmake`). Module collections such as ECM also
   ship finders for libraries they do not contain:
   `/usr/share/ECM/find-modules/FindWayland.cmake` exists while the Wayland
-  client libraries are missing, so a finder alone proves nothing. CMake object
-  kinds (`TARGET`, `VARIABLE`, ...) are never dependency names.
+  client libraries are missing, so a finder alone proves nothing. Config files
+  and finders below a cross sysroot (`*/sys-root/*`, MinGW packages) are never
+  evidence for a native target, and CMake object kinds (`TARGET`, `VARIABLE`,
+  ...) are never dependency names.
 - `CMAKE_PREFIX_PATH` is assembled at configure time from existing superbuild
   prefixes only; a nonexistent path must never be passed to CMake. The freshly
   built `deps-build/destdir` prefixes (`destdir`, `destdir/usr`,
@@ -366,7 +368,9 @@ the repository structure or the workflow changes.
   `src/deps/build`, `cargo-target`, `cargo-home`, `ccache`, `go-cache`,
   `node_modules`/`.pnpm-store` of the project and of frontend side tracks. A
   following run restores them before the build, so it continues with existing
-  objects instead of starting at zero; configuration retries still delete only
+  objects instead of starting at zero; restored top-level `CMakeCache.txt`
+  files are dropped so the configure step follows the current flags while the
+  compiled objects stay, and configuration retries still delete only
   `CMakeCache.txt`. The engine schema is never part of the key. The guard saves
   before a successful workspace cleanup and on failure/cancel, and keeps the
   three newest entries within 8 GB.
@@ -461,8 +465,13 @@ the repository structure or the workflow changes.
   above.
 - For CMake projects the `-D` switches are also read from the project's own build
   scripts (any `*.sh` in the root that names neither another platform nor another
-  distribution; container and CI helpers are ignored, and a switch that appears
-  with different values in different branches is dropped rather than guessed).
+  distribution; container, CI and packaging/variant helper scripts such as
+  `create-*`, AppImage, Flatpak, Snap, bundle, deploy, installer and package
+  scripts are ignored, and a switch that appears with different values in
+  different branches is dropped rather than guessed). Cross-compilation and
+  install-RPATH switches (`CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR`,
+  `CMAKE_BUILD_WITH_INSTALL_RPATH`, `CMAKE_INSTALL_RPATH`) are never taken from
+  helper scripts.
   Many projects document their intended configuration only there; flags that set
   install paths, the build type or `DESTDIR` stay with git2pkg, and values that
   need shell variables are skipped. The same switches are also read from the
@@ -537,9 +546,12 @@ the repository structure or the workflow changes.
   replicated. A size difference to the distribution's package is therefore
   expected and is not a defect.
 - **Asset staging:** the project's own `.desktop`, `.metainfo.xml`/
-  `.appdata.xml` and `.mime.xml` files are installed, `.in` templates lose the
-  suffix and `@VERSION@` and `@DATE@` are replaced from the project version and
-  the build date; any remaining `@NAME@` placeholder is reported as a warning.
+  `.appdata.xml` and `.mime.xml` files are installed as a fallback only when
+  the project's install rules did not already install desktop entries; source
+  variants (CLI, embedded, server, ...) must not become extra menu entries.
+  `.in` templates lose the suffix and `@VERSION@` and `@DATE@` are replaced
+  from the project version and the build date; any remaining `@NAME@`
+  placeholder is reported as a warning.
   Icons are placed in the `hicolor/<W>x<H>` directory measured from the file; an
   image is never copied into a differently named size directory (a 1024x1024
   icon in `128x128` is a wrong statement, not a fallback). A failed build also
@@ -1016,11 +1028,12 @@ Additional practical rules:
   `rpm -qlp`, `pacman -F`), never a line written to match the code. The column
   layout of `tar` and `bsdtar` differs from what one would assume, and a
   fabricated sample only proves that the parser agrees with its author.
-- Package content verification: a package that contains
-  `usr/share/applications/*.desktop` must also contain the executable named by
-  the desktop file's `Exec=` key; start scripts below `/usr/share` count as
-  valid. A package that fails this check is rejected, its strategy is marked
-  incomplete, and it must never be recorded as a verified recipe.
+- Package content verification: every desktop entry in
+  `usr/share/applications/*.desktop` must have its executable present in the
+  package (all `Exec=` programs, not just one); start scripts below
+  `/usr/share` count as valid. A package that fails this check is rejected, its
+  strategy is marked incomplete, and it must never be recorded as a verified
+  recipe.
 - Native package payload and debug checks: a package whose only files are
   documentation, licences, man pages, desktop entries or application icons
   counts as empty and is rejected. Split debug packages are recognized by the
@@ -1120,11 +1133,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.31`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.32`)
 
-Current release: `v0.2.0-beta.31`.
+Current release: `v0.2.0-beta.32`.
 
-Completed through `beta.30`: see Git history and the published changelogs; the
+Completed through `beta.31`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

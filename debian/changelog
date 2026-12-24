@@ -1,3 +1,18 @@
+git2pkg (0.2.0~beta.32) unstable; urgency=medium
+
+  * Do not read packaging or variant helper scripts for CMake flags, and block
+    cross-compilation and install-RPATH flags from script extraction.
+  * Treat project-installed desktop entries as authoritative instead of adding
+    source-tree variant desktop entries.
+  * Require every desktop entry's executable during package verification.
+  * Drop restored top-level CMakeCache.txt files so configuration uses current
+    flags while keeping compiled objects.
+  * Ignore cross-sysroot CMake configs from MinGW packages, recognize CMake
+    "Unable to locate <tool>" messages, and map Qt6Svg and lsblk on all four
+    families.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Thu, 24 Dec 2026 02:30:00 +0100
+
 git2pkg (0.2.0~beta.31) unstable; urgency=medium
 
   * Drop staged shared libraries whose absolute path is already owned by a

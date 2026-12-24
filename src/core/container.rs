@@ -3914,7 +3914,7 @@ fn verify_cmake_module(
     let stem = lower.strip_prefix("lib").unwrap_or(&lower);
     for name in [format!("lib{}.so", stem), format!("{}.h", stem)] {
         let command = format!(
-            "find /usr /usr/local -maxdepth 8 \\( -path '*/include/*' -o -path '*/lib*/*' \\) -name {} -print -quit 2>/dev/null",
+            "find /usr /usr/local -maxdepth 8 \\( -path '*/include/*' -o -path '*/lib*/*' \\) -name {} ! -path '*/sys-root/*' -print -quit 2>/dev/null",
             shell_quote(&name)
         );
         let Ok(output) = container.exec(&command, tx) else {
@@ -3953,6 +3953,7 @@ fn is_foreign_module_owner(owner: &str) -> bool {
         && owner.split(',').map(str::trim).all(|name| {
             !name.is_empty()
                 && !name.contains(char::is_whitespace)
+                && !name.contains("mingw")
                 && !CMAKE_BASE_PACKAGES.contains(&name)
         })
 }
@@ -4010,7 +4011,7 @@ fn cmake_config_roots(use_bundled: bool) -> String {
 fn cmake_config_find_command(roots: &str, safe: &str) -> String {
     let lower = safe.to_ascii_lowercase();
     format!(
-        "find {roots} -maxdepth 7 \\( -name '{safe}Config.cmake' -o -name '{lower}-config.cmake' \\) -print -quit 2>/dev/null"
+        "find {roots} -maxdepth 7 \\( -name '{safe}Config.cmake' -o -name '{lower}-config.cmake' \\) ! -path '*/sys-root/*' -print -quit 2>/dev/null"
     )
 }
 
@@ -4042,7 +4043,7 @@ fn find_cmake_finder_module(
     tx: &Sender<BuildEvent>,
 ) -> Option<String> {
     let command = format!(
-        "find /usr /usr/local -maxdepth 6 -name 'Find{}.cmake' -print -quit 2>/dev/null",
+        "find /usr /usr/local -maxdepth 6 -name 'Find{}.cmake' ! -path '*/sys-root/*' -print -quit 2>/dev/null",
         safe
     );
     let path = first_line(container.exec(&command, tx).ok()?)?;
@@ -9894,6 +9895,11 @@ install_icons() {
     esac
   done
 }
+# Project install rules are authoritative: when the build already installed
+# desktop integration, source-tree variants (CLI, embedded, ...) must not be
+# added as extra menu entries.
+project_desktop=$(find "$pkgdir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' -print -quit 2>/dev/null || true)
+if [ -z "$project_desktop" ]; then
 desktop_count=0
 while IFS= read -r -d '' desktop; do
   base=$(basename "$desktop")
@@ -9938,6 +9944,7 @@ while IFS= read -r -d '' meta; do
   mkdir -p "$pkgdir/$dir"
   install_asset_file "$meta" "$target"
 done < <(find_repo_assets | while IFS= read -r -d '' f; do case "$f" in *.metainfo.xml|*.metainfo.xml.in|*.appdata.xml|*.appdata.xml.in|*.mime.xml|*.mime.xml.in) printf '%s\0' "$f" ;; esac; done)
+fi
 # Do not invent a desktop entry: CLI tools have none in native packages,
 # and a guessed `Exec=` name has already rejected packages as "invalid".
 # Only what the project itself ships is staged.
@@ -10830,6 +10837,12 @@ fn restore_compiled_cache(work: &Path, key: &str, tx: &Sender<BuildEvent>) -> bo
         let cached = entry.join(rel);
         let target = work.join(rel);
         if cached.is_dir() && !target.exists() && copy_tree_fast(&cached, &target) {
+            // Project flags or defaults may have changed since the cache was
+            // written. Reconfigure from the current flags; compiled objects stay.
+            let cache = target.join("CMakeCache.txt");
+            if cache.is_file() {
+                let _ = fs::remove_file(&cache);
+            }
             restored += 1;
         }
     }
@@ -13532,6 +13545,94 @@ chmod +x "$G2P_BIN/pnpm""#,
     }
 
     #[test]
+    fn project_installed_desktop_entries_win_over_source_variants() {
+        let root = std::env::temp_dir().join(format!(
+            "g2p-desktop-authority-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("source/debian")).unwrap();
+        fs::create_dir_all(root.join("pkg/usr/share/applications")).unwrap();
+        fs::write(
+            root.join("source/debian/com.example.App.desktop"),
+            "[Desktop Entry]\nExec=/usr/bin/example-app\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("source/debian/com.example.App-cli.desktop"),
+            "[Desktop Entry]\nExec=example-app-cli\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("source/debian/com.example.App.metainfo.xml"),
+            "<component/>\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("pkg/usr/share/applications/existing.desktop"),
+            "[Desktop Entry]\nExec=existing\n",
+        )
+        .unwrap();
+        let program = format!(
+            "pkgdir='{}'\n{}",
+            root.join("pkg").display(),
+            asset_staging_step("example-app", "1.0.0")
+        );
+        let output = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(program)
+            .current_dir(root.join("source"))
+            .output()
+            .expect("bash");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(root
+            .join("pkg/usr/share/applications/existing.desktop")
+            .is_file());
+        assert!(!root
+            .join("pkg/usr/share/applications/com.example.App.desktop")
+            .exists());
+        assert!(!root
+            .join("pkg/usr/share/applications/com.example.App-cli.desktop")
+            .exists());
+        assert!(!root
+            .join("pkg/usr/share/metainfo/com.example.App.metainfo.xml")
+            .exists());
+
+        // Without project-installed desktop files the generic fallback still
+        // stages source entries.
+        let pkg2 = root.join("pkg2");
+        fs::create_dir_all(&pkg2).unwrap();
+        let program = format!(
+            "pkgdir='{}'\n{}",
+            pkg2.display(),
+            asset_staging_step("example-app", "1.0.0")
+        );
+        let output = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(program)
+            .current_dir(root.join("source"))
+            .output()
+            .expect("bash");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(pkg2
+            .join("usr/share/applications/com.example.App.desktop")
+            .is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn bootstrap_packages_depend_on_family() {
         let arch = bootstrap_packages(&DistroFamily::Arch).join(" ");
         assert!(arch.contains("curl"));
@@ -14771,6 +14872,18 @@ esac
             );
             let _ = fs::remove_dir_all(&dir);
         }
+        // A cross-compilation sysroot is not evidence for the native target.
+        let cross = root.join("usr/i686-w64-mingw32/sys-root/mingw/lib/cmake/example");
+        fs::create_dir_all(&cross).unwrap();
+        fs::write(cross.join("ExampleConfig.cmake"), "").unwrap();
+        let command = cmake_config_find_command(&shell_quote(&root.to_string_lossy()), "Example");
+        let output = Command::new("bash")
+            .arg("-c")
+            .arg(&command)
+            .output()
+            .expect("bash");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!stdout.contains("sys-root"), "{stdout}");
         let _ = fs::remove_dir_all(&root);
     }
 
