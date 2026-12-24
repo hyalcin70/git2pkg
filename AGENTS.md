@@ -574,6 +574,12 @@ the repository structure or the workflow changes.
 - **Staged terminfo:** an entry under `usr/share/terminfo/` that the target's
   ncurses package already owns (`pacman -Qo`, `rpm -qf`, `dpkg -S`) is dropped
   from the package; shipping it makes every install fail with a file conflict.
+- **Staged shared libraries:** a shared library under `usr/lib` or `usr/lib64`
+  whose path another distribution package already owns, or whose SONAME is
+  already provided by the system loader cache (`ldconfig -p`), is dropped
+  before packaging (for example a vendored zlib/zstd copy installed into the
+  wrong library directory); the runtime dependency is still derived from the
+  ELF SONAME. Project-owned libraries stay.
 - **System files:** man pages under `man/man[1-9]/` and the standardized
   `packaging/{udev,polkit,systemd,sysusers,modprobe}` layouts are staged into
   the package. Every family uses `/usr/lib/udev/rules.d` and
@@ -1114,11 +1120,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.30`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.31`)
 
-Current release: `v0.2.0-beta.30`.
+Current release: `v0.2.0-beta.31`.
 
-Completed through `beta.29`: see Git history and the published changelogs; the
+Completed through `beta.30`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

@@ -9306,9 +9306,10 @@ touch /work/g2p_python"#
         step
     };
     format!(
-        "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}\n{}\n{}",
+        "mkdir -p \"$pkgdir/usr/bin\" \"$pkgdir/usr/lib\" \"$pkgdir/usr/share\"\n{}\n{}\n{}\n{}\n{}\n{}",
         step,
         crate::core::packaging::strip_payload_step(),
+        system_owned_libraries_step(),
         terminfo_owned_step(),
         man_page_compress_step(),
         dev_artifacts_cleanup_step()
@@ -9322,6 +9323,47 @@ fn man_page_compress_step() -> &'static str {
   while IFS= read -r -d '' page; do
     gzip -9n "$page" 2>/dev/null || true
   done < <(find "$pkgdir/usr/share/man" -type f ! -name '*.gz' -print0 2>/dev/null)
+fi
+"#
+}
+
+/// A shared library staged at a path that a distribution package already owns
+/// makes every install fail with a file conflict (vendored copies of common
+/// libraries such as zlib or zstd are a typical case). The package manager
+/// knows the owner, so the duplicate stays out; runtime dependency discovery
+/// still records the distribution package for the ELF SONAME.
+fn system_owned_libraries_step() -> &'static str {
+    r#"if command -v pacman >/dev/null 2>&1; then owned="pacman -Qo"
+elif command -v rpm >/dev/null 2>&1; then owned="rpm -qf"
+elif command -v dpkg >/dev/null 2>&1; then owned="dpkg -S"
+else owned=""
+fi
+system_libs=""
+if command -v ldconfig >/dev/null 2>&1; then
+  system_libs=$(ldconfig -p 2>/dev/null || true)
+fi
+if [ -n "$owned" ]; then
+  for libroot in "$pkgdir/usr/lib" "$pkgdir/usr/lib64"; do
+    [ -d "$libroot" ] || continue
+    while IFS= read -r -d '' entry; do
+      rel=${entry#"$pkgdir"}
+      if $owned "$rel" >/dev/null 2>&1; then
+        echo "[pkg] keeping $rel from the distribution package" >&2
+        rm -f "$entry"
+        continue
+      fi
+      # A vendored copy installed into a non-standard library directory can
+      # still duplicate a system SONAME (for example /usr/lib on a /usr/lib64
+      # distribution). The loader cache names the system copy.
+      if [ -f "$entry" ] && [ -n "$system_libs" ] && command -v readelf >/dev/null 2>&1; then
+        soname=$(readelf -d "$entry" 2>/dev/null | sed -n 's/.*SONAME.*\[\(.*\)\].*/\1/p')
+        if [ -n "$soname" ] && printf '%s\n' "$system_libs" | awk -v s="$soname" '$1 == s { found = 1 } END { exit !found }'; then
+          echo "[pkg] keeping $rel because the system provides $soname" >&2
+          rm -f "$entry"
+        fi
+      fi
+    done < <(find "$libroot" \( -type f -o -type l \) -name 'lib*.so*' -print0 2>/dev/null)
+  done
 fi
 "#
 }
@@ -13762,6 +13804,111 @@ chmod +x "$G2P_BIN/pnpm""#,
         assert!(step.contains("-name '*.pc' -type f -delete"));
         // Only packages with executable files are cleaned up.
         assert!(step.contains("-type f -perm -u+x"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn distribution_owned_shared_libraries_are_dropped() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "g2p-owned-libs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let pkgdir = root.join("pkg");
+        let bin = root.join("bin");
+        fs::create_dir_all(pkgdir.join("usr/lib/x86_64-linux-gnu")).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        for rel in [
+            "usr/lib/libexample-common.so.1",
+            "usr/lib/libexample-zstd.so.1",
+            "usr/lib/libexample-own.so.1.0",
+            "usr/lib/x86_64-linux-gnu/libexample-multi.so.1",
+        ] {
+            fs::write(pkgdir.join(rel), "x").unwrap();
+        }
+        std::os::unix::fs::symlink(
+            "libexample-own.so.1.0",
+            pkgdir.join("usr/lib/libexample-own.so"),
+        )
+        .unwrap();
+        fs::write(pkgdir.join("usr/lib/libexample-vendored.so.1"), "x").unwrap();
+        let fake = bin.join("pacman");
+        fs::write(
+            &fake,
+            r#"#!/bin/sh
+case "$2" in
+  /usr/lib/libexample-common.so.1|/usr/lib/libexample-zstd.so.1|/usr/lib/x86_64-linux-gnu/libexample-multi.so.1) exit 0 ;;
+esac
+exit 1
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let readelf = bin.join("readelf");
+        fs::write(
+            &readelf,
+            r#"#!/bin/sh
+case "$*" in
+  *libexample-vendored.so.1*)
+    echo " 0x000000000000000e (SONAME)             Library soname: [libexample-common.so.1]" ;;
+  *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&readelf, fs::Permissions::from_mode(0o755)).unwrap();
+        let ldconfig = bin.join("ldconfig");
+        fs::write(
+            &ldconfig,
+            "#!/bin/sh\nprintf '%s\\n' 'libexample-common.so.1 (libc6,x86-64) => /usr/lib64/libexample-common.so.1'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&ldconfig, fs::Permissions::from_mode(0o755)).unwrap();
+        let program = format!(
+            "pkgdir='{}'\n{}",
+            pkgdir.display(),
+            system_owned_libraries_step()
+        );
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let output = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(program)
+            .env("PATH", path)
+            .output()
+            .expect("bash");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(
+                "[pkg] keeping /usr/lib/libexample-common.so.1 from the distribution package"
+            ),
+            "{stderr}"
+        );
+        assert!(!pkgdir.join("usr/lib/libexample-common.so.1").exists());
+        assert!(!pkgdir.join("usr/lib/libexample-zstd.so.1").exists());
+        assert!(!pkgdir.join("usr/lib/libexample-vendored.so.1").exists());
+        assert!(stderr.contains(
+            "[pkg] keeping /usr/lib/libexample-vendored.so.1 because the system provides libexample-common.so.1"
+        ));
+        assert!(!pkgdir
+            .join("usr/lib/x86_64-linux-gnu/libexample-multi.so.1")
+            .exists());
+        assert!(pkgdir.join("usr/lib/libexample-own.so.1.0").exists());
+        assert!(pkgdir.join("usr/lib/libexample-own.so").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
