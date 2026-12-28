@@ -292,16 +292,19 @@ the repository structure or the workflow changes.
   prefixes only; a nonexistent path must never be passed to CMake. The freshly
   built `deps-build/destdir` prefixes (`destdir`, `destdir/usr`,
   `destdir/usr/local`) come first, so `find_package` sees the local static
-  dependencies before `/usr`/`/usr/local`; the system prefixes stay at the end
-  as a fallback.
+  dependencies before the system ones. When local dependency prefixes exist,
+  `CMAKE_PREFIX_PATH` carries only those local prefixes (nested prefixes are
+  skipped) so projects that use `${CMAKE_PREFIX_PATH}/...` as one path string
+  work; CMake searches `/usr` and `/usr/local` by default. Only the
+  system-only strategy passes `/usr;/usr/local` explicitly.
 - A local superbuild (`deps/`, `third_party/`) installs into its own staging
   tree. On a healing round only `CMakeCache.txt` is deleted there, never
   `CMakeFiles/`: the cache holds "not found" results, while `CMakeFiles/` holds
   the compiled objects. Those paths are handed to the main project as
-  `CMAKE_PREFIX_PATH`, with the `deps-build/destdir` prefixes first and
-  `/usr`/`/usr/local` last (installed dependency prefixes under `deps-build/` or
-  `deps-install/` are also found by their `include`/`lib` layout when their
-  directory name is arbitrary), and a `destdir` staging tree is additionally
+  `CMAKE_PREFIX_PATH` (installed dependency prefixes under `deps-build/` or
+  `deps-install/` are found by their `include`/`lib` layout even when their
+  directory name is arbitrary; nested prefixes under an already selected one
+  are skipped), and a `destdir` staging tree is additionally
   overlaid onto the container root because generated CMake package files
   reference absolute `/usr/local/...` paths. A bundled superbuild provides its
   prefix and `PATH`. CMake configs must match the linkage of the build (static
@@ -1144,11 +1147,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.35`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.36`)
 
-Current release: `v0.2.0-beta.35`.
+Current release: `v0.2.0-beta.36`.
 
-Completed through `beta.34`: see Git history and the published changelogs; the
+Completed through `beta.35`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

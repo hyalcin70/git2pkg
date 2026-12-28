@@ -7837,7 +7837,8 @@ fn has_local_dependencies(src: &Path) -> bool {
 /// fails on its own find module although the correct library lies next to
 /// it, fully built.
 fn cmake_prefix_flag_function() -> String {
-    r#"g2p_cmake_prefix_add() {
+    r#"g2p_cmake_prefixes=()
+g2p_cmake_prefix_add() {
   local dir="$1"
   [ -d "$dir" ] || return 0
   # Only real prefixes: a directory that merely contains a subprefix
@@ -7853,6 +7854,7 @@ fn cmake_prefix_flag_function() -> String {
   else
     out="$out;$dir"
   fi
+  g2p_cmake_prefixes+=("$dir")
 }
 
 g2p_cmake_prefix_flag() {
@@ -7882,14 +7884,26 @@ g2p_cmake_prefix_flag() {
   done
   # Installed dependency prefixes can use arbitrary directory names under the
   # dependency build/install trees (for example `<name>/usr/local`). Detect
-  # them by their include/lib layout instead of enumerating names.
-  local search_root include
+  # them by their include/lib layout instead of enumerating names. Nested
+  # prefixes (for example `<prefix>/libpython`) are skipped when their parent
+  # is already part of the list; projects may treat CMAKE_PREFIX_PATH as one
+  # path string.
+  local search_root include candidate known nested
   for search_root in "$root/deps-build" "$root/deps-install"; do
     [ -d "$search_root" ] || continue
     while IFS= read -r include; do
       [ -n "$include" ] || continue
-      g2p_cmake_prefix_add "$(dirname "$include")"
-    done < <(find "$search_root" -maxdepth 5 -type d -name include -not -path '*/CMakeFiles/*' -not -path '*-prefix/*' -not -path '*/src/*' -print 2>/dev/null | sort)
+      candidate=$(dirname "$include")
+      nested=0
+      for known in "${g2p_cmake_prefixes[@]}"; do
+        case "$candidate" in
+          "$known"|"$known"/*) nested=1; break ;;
+        esac
+      done
+      [ "$nested" = 1 ] && continue
+      g2p_cmake_prefix_add "$candidate"
+    done < <(find "$search_root" -maxdepth 5 -type d -name include -not -path '*/CMakeFiles/*' -not -path '*-prefix/*' -not -path '*/src/*' -printf '%d %p
+' 2>/dev/null | sort -n | cut -d' ' -f2-)
   done
   # Other staging trees are found, not enumerated: projects create them under
   # arbitrary names (destdir, staging, install) and append usr/usr/local.
@@ -7901,9 +7915,13 @@ g2p_cmake_prefix_flag() {
   done <<G2P_PREFIX_EOF
 $(find "$root" -maxdepth 5 -type d \( -name destdir -o -name staging -o -name install \) -not -path "$root/deps-build/*" -not -path '*/CMakeFiles/*' -print 2>/dev/null | sort)
 G2P_PREFIX_EOF
-  # System prefixes stay visible, but only after the local superbuild.
-  g2p_cmake_prefix_add /usr
-  g2p_cmake_prefix_add /usr/local
+  # CMake searches the system prefixes by default. Add them explicitly only
+  # when no local dependency prefix exists: a list with multiple entries breaks
+  # projects that use `${CMAKE_PREFIX_PATH}/lib/...` as one path string.
+  if [ -z "$out" ]; then
+    g2p_cmake_prefix_add /usr
+    g2p_cmake_prefix_add /usr/local
+  fi
   if [ -z "$out" ]; then out="-DCMAKE_PREFIX_PATH=/usr;/usr/local"; fi
   printf '%s' "$out"
 }
@@ -14739,6 +14757,9 @@ esac
         fs::create_dir_all(root.join("deps-build/destdir/usr/local/lib")).unwrap();
         fs::create_dir_all(root.join("deps-build/custom-deps/usr/local/include")).unwrap();
         fs::create_dir_all(root.join("deps-build/custom-deps/usr/local/lib")).unwrap();
+        fs::create_dir_all(root.join("deps-build/custom-deps/usr/local/libpython/include"))
+            .unwrap();
+        fs::create_dir_all(root.join("deps-build/custom-deps/usr/local/libpython/lib")).unwrap();
         let script = format!(
             "{}\nG2P_PREFIX_ROOT={}\ng2p_cmake_prefix_flag\n",
             cmake_prefix_flag_function(),
@@ -14765,17 +14786,35 @@ esac
             .unwrap_or_else(|| panic!("deps prefix missing: {entries:?}"));
         let custom = root.join("deps-build/custom-deps/usr/local");
         let custom = custom.to_string_lossy();
-        let custom_index = entries
-            .iter()
-            .position(|entry| *entry == custom)
-            .unwrap_or_else(|| panic!("custom named deps prefix missing: {entries:?}"));
-        let system_index = entries
-            .iter()
-            .position(|entry| *entry == "/usr")
-            .unwrap_or_else(|| panic!("system prefix missing: {entries:?}"));
         assert!(
-            deps_index < system_index && custom_index < system_index,
-            "local deps must come first: {entries:?}"
+            entries.iter().any(|entry| *entry == custom),
+            "custom named deps prefix missing: {entries:?}"
+        );
+        assert!(deps_index == 0, "deps prefix must come first: {entries:?}");
+        // Nested prefixes are covered by their parent; system paths are CMake
+        // defaults and must not turn the value into a list.
+        assert!(
+            !entries.iter().any(|entry| entry.contains("libpython")),
+            "nested prefix must be skipped: {entries:?}"
+        );
+        assert!(
+            !entries.contains(&"/usr") && !entries.contains(&"/usr/local"),
+            "system paths must not be appended when local deps exist: {entries:?}"
+        );
+        // System-only strategy keeps the explicit system paths.
+        let system_script = format!(
+            "{}\nG2P_USE_DEPS_PREFIX=0\ng2p_cmake_prefix_flag\n",
+            cmake_prefix_flag_function()
+        );
+        let output = Command::new("bash")
+            .arg("-c")
+            .arg(&system_script)
+            .output()
+            .expect("bash");
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "-DCMAKE_PREFIX_PATH=/usr;/usr/local"
         );
         let _ = fs::remove_dir_all(&root);
     }

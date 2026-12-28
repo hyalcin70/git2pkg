@@ -1,3 +1,13 @@
+git2pkg (0.2.0~beta.36) unstable; urgency=medium
+
+  * Pass only local dependency prefixes in CMAKE_PREFIX_PATH when a local
+    superbuild exists, skipping nested prefixes, so projects that use
+    ${CMAKE_PREFIX_PATH}/lib/... as a single path string configure correctly.
+  * Keep /usr;/usr/local explicitly only for the system-only strategy; CMake
+    searches the system prefixes by default.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 28 Dec 2026 06:00:00 +0100
+
 git2pkg (0.2.0~beta.35) unstable; urgency=medium
 
   * Complete repository URLs without a scheme (for example a pasted
