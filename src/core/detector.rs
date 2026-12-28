@@ -453,12 +453,116 @@ pub fn find_build_script(root: &Path) -> Option<String> {
 /// Like `find_build_script`, but prefers scripts for the target distribution
 /// family (`arch`, `debian`, `fedora`, `suse`) and ignores scripts for foreign
 /// operating systems. Pure name heuristic.
+/// Removes a shell comment outside quoted strings.
+fn strip_shell_comment(line: &str) -> String {
+    let mut out = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut word_start = true;
+    for ch in line.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            word_start = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            out.push(ch);
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\\' => {
+                out.push(ch);
+                escaped = true;
+                word_start = false;
+            }
+            '"' | '\'' => {
+                out.push(ch);
+                quote = Some(ch);
+                word_start = false;
+            }
+            '#' if word_start => break,
+            _ => {
+                out.push(ch);
+                word_start = ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')');
+            }
+        }
+    }
+    out
+}
+
+/// Shell words outside quotes, split at shell separators. Used only to track
+/// control structures (`if`/`case`/loops), not to execute anything.
+fn shell_control_words(line: &str) -> Vec<String> {
+    let code = strip_shell_comment(line);
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in code.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')') {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// Net control-block depth change of one shell line, plus whether the line
+/// opens a conditional block.
+fn shell_control_delta(line: &str) -> (i32, bool) {
+    let mut delta = 0i32;
+    let mut opens = false;
+    for word in shell_control_words(line) {
+        match word.as_str() {
+            "if" | "case" | "for" | "while" | "until" | "select" => {
+                delta += 1;
+                opens = true;
+            }
+            "fi" | "esac" | "done" => delta -= 1,
+            _ => {}
+        }
+    }
+    (delta, opens)
+}
+
 /// Reads the CMake flags from the project's build scripts.
 ///
 /// Many projects document their intent only there (`-DUSE_GTK=3`,
 /// `-DSTATIC=1`). These switches are part of the project, not a special case:
 /// they are collected from every plausible build script, not from a list in
 /// the code.
+///
+/// Only unconditional lines are read: switches inside shell conditionals
+/// (`if`, `case`, loops) select optional variants or release/signing modes and
+/// must not become the default of a distribution build.
 ///
 /// Flags that set targets or paths stay excluded - git2pkg determines those
 /// itself (install prefix, build type, package directory) - as do values with
@@ -537,52 +641,63 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         let Ok(text) = std::fs::read_to_string(&script) else {
             continue;
         };
-        for token in text.split_whitespace() {
-            let token = token
-                .trim_matches(|c: char| c == '"' || c == '\'' || c == '\\' || c == ';' || c == ')');
-            // Switches often sit in assignments: BUILD_ARGS="-DUSE_GTK=3".
-            // So "-D" is searched anywhere in the token, not only at the start.
-            let Some(position) = token.find("-D") else {
-                continue;
-            };
-            let before_ok = token[..position]
-                .chars()
-                .last()
-                .map(|c| !c.is_ascii_alphanumeric() && c != '_')
-                .unwrap_or(true);
-            if !before_ok {
+        let mut depth = 0i32;
+        for line in text.lines() {
+            let code = strip_shell_comment(line);
+            let (delta, opens) = shell_control_delta(&code);
+            let conditional = depth > 0 || opens;
+            depth = (depth + delta).max(0);
+            if conditional {
                 continue;
             }
-            let rest = &token[position + 2..];
-            let Some((name, value)) = rest.split_once('=') else {
-                continue;
-            };
-            if name.is_empty()
-                || name.len() > 48
-                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                || BLOCKED_CMAKE_FLAGS.contains(&name)
-                || is_developer_cmake_flag(name)
-            {
-                continue;
-            }
-            let value = value.trim_matches(|c: char| c == '"' || c == '\'');
-            if value.is_empty()
-                || value.len() > 60
-                || value.contains('$')
-                || value.contains('/')
-                || !value
+            for token in code.split_whitespace() {
+                let token = token.trim_matches(|c: char| {
+                    c == '"' || c == '\'' || c == '\\' || c == ';' || c == ')'
+                });
+                // Switches often sit in assignments: BUILD_ARGS="-DUSE_GTK=3".
+                // So "-D" is searched anywhere in the token, not only at the start.
+                let Some(position) = token.find("-D") else {
+                    continue;
+                };
+                let before_ok = token[..position]
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
-            {
-                continue;
-            }
-            match values.iter_mut().find(|(known, _)| known == name) {
-                Some((_, seen)) => {
-                    if !seen.iter().any(|existing| existing == value) {
-                        seen.push(value.to_string());
-                    }
+                    .last()
+                    .map(|c| !c.is_ascii_alphanumeric() && c != '_')
+                    .unwrap_or(true);
+                if !before_ok {
+                    continue;
                 }
-                None => values.push((name.to_string(), vec![value.to_string()])),
+                let rest = &token[position + 2..];
+                let Some((name, value)) = rest.split_once('=') else {
+                    continue;
+                };
+                if name.is_empty()
+                    || name.len() > 48
+                    || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    || BLOCKED_CMAKE_FLAGS.contains(&name)
+                    || is_developer_cmake_flag(name)
+                {
+                    continue;
+                }
+                let value = value.trim_matches(|c: char| c == '"' || c == '\'');
+                if value.is_empty()
+                    || value.len() > 60
+                    || value.contains('$')
+                    || value.contains('/')
+                    || !value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+                {
+                    continue;
+                }
+                match values.iter_mut().find(|(known, _)| known == name) {
+                    Some((_, seen)) => {
+                        if !seen.iter().any(|existing| existing == value) {
+                            seen.push(value.to_string());
+                        }
+                    }
+                    None => values.push((name.to_string(), vec![value.to_string()])),
+                }
             }
         }
     }
@@ -620,7 +735,19 @@ pub fn ci_workflow_cmake_flags(root: &Path) -> Vec<String> {
                     .and_then(|name| name.to_str())
                     .unwrap_or_default()
                     .to_ascii_lowercase();
-                if name.ends_with(".yml") || name.ends_with(".yaml") {
+                let developer_job = [
+                    "lint",
+                    "tidy",
+                    "format",
+                    "coverage",
+                    "analysis",
+                    "docs",
+                    "doc-",
+                    "documentation",
+                ]
+                .iter()
+                .any(|token| name.contains(token));
+                if !developer_job && (name.ends_with(".yml") || name.ends_with(".yaml")) {
                     files.push(candidate);
                 }
             }
@@ -1461,9 +1588,20 @@ mod tests {
             "jobs:\n  mac:\n    runs-on: macos-latest\n    steps:\n      - run: cmake -DMAC_ONLY=1\n",
         )
         .unwrap();
+        std::fs::write(
+            root.join(".github/workflows/clang_tidy.yml"),
+            "jobs:\n  tidy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmake -DDEV_ONLY=1 -DSLIC3R_PCH=OFF -DBUILD_TESTS=ON\n",
+        )
+        .unwrap();
         let flags = ci_workflow_cmake_flags(&root);
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DSHARED=ON".to_string()), "{flags:?}");
+        assert!(!flags.iter().any(|f| f.contains("DEV_ONLY")), "{flags:?}");
+        assert!(!flags.iter().any(|f| f.contains("SLIC3R_PCH")), "{flags:?}");
+        assert!(
+            !flags.iter().any(|f| f.contains("BUILD_TESTS")),
+            "{flags:?}"
+        );
         assert!(!flags.iter().any(|f| f.contains("MAC_ONLY")), "{flags:?}");
         assert!(
             !flags.iter().any(|f| f.contains("NINJA_CLANG_TIDY")),
@@ -1547,8 +1685,27 @@ mod tests {
         ] {
             fs::write(root.join(name), format!("cmake {flag}\n")).unwrap();
         }
+        // Flags in shell conditionals select variants or release modes.
+        fs::write(
+            root.join("conditional_extra.sh"),
+            "if [[ -n \"${ENABLE_EXTRA}\" ]]; then\n  cmake -DEXTRA_FLAG=ON\nfi\n\
+             case \"${RELEASE_MODE:-}\" in\n  ON) cmake -DRELEASE_ONLY=ON ;;\nesac\n\
+             for variant in a b; do\n  cmake -DLOOP_FLAG=ON\ndone\n\
+             cmake -DUNCONDITIONAL_FLAG=ON\n",
+        )
+        .unwrap();
         let flags = build_script_cmake_flags(&root, "arch");
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
+        assert!(
+            flags.contains(&"-DUNCONDITIONAL_FLAG=ON".to_string()),
+            "{flags:?}"
+        );
+        for conditional in ["EXTRA_FLAG", "RELEASE_ONLY", "LOOP_FLAG"] {
+            assert!(
+                !flags.iter().any(|f| f.contains(conditional)),
+                "{conditional}: {flags:?}"
+            );
+        }
         assert!(
             !flags
                 .iter()

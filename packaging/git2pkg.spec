@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.32}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.33}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Dec 28 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.33-1
+- Read CMake flags only from unconditional build-script lines (ignore shell
+  if/case/loop branches that select release or variant modes).
+- Ignore developer/QA CI workflows (lint, tidy, format, coverage, analysis,
+  docs) during CMake flag extraction.
+
 * Thu Dec 24 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.32-1
 - Ignore packaging/variant helper scripts and cross-compilation/RPATH switches
   when reading CMake flags.
