@@ -484,10 +484,12 @@ the repository structure or the workflow changes.
   helper scripts.
   Many projects document their intended configuration only there; flags that set
   install paths, the build type or `DESTDIR` stay with git2pkg, and values that
-  need shell variables are skipped. Only unconditional script lines are read:
-  switches inside shell `if`/`case`/loop blocks select optional variants or
-  release/signing modes and are not applied as defaults. The same switches are
-  also read from the project's CI files (`.github/workflows`, `.gitlab-ci.yml`);
+  need shell variables are skipped. Shell control structures are respected:
+  `case` and loop blocks are skipped, and `if` branches guarded by developer,
+  test, debug, release or signing mode variables are skipped (their `else`
+  branch is read as the default), while flags inside ordinary build
+  configuration conditions are kept. The same switches are also read from the
+  project's CI files (`.github/workflows`, `.gitlab-ci.yml`);
   jobs whose `runs-on` names another platform are skipped, so only Linux intent
   is used, and developer/QA workflow files (lint, tidy, format, coverage,
   analysis, docs) are ignored.
@@ -1147,11 +1149,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.36`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.37`)
 
-Current release: `v0.2.0-beta.36`.
+Current release: `v0.2.0-beta.37`.
 
-Completed through `beta.35`: see Git history and the published changelogs; the
+Completed through `beta.36`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

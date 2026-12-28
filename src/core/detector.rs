@@ -494,63 +494,197 @@ fn strip_shell_comment(line: &str) -> String {
     out
 }
 
-/// Shell words outside quotes, split at shell separators. Used only to track
-/// control structures (`if`/`case`/loops), not to execute anything.
-fn shell_control_words(line: &str) -> Vec<String> {
+/// One shell word with whether it contained quoting; keywords only match
+/// outside quotes, while conditions keep quoted variable names for inspection.
+struct ShellWord {
+    text: String,
+    quoted: bool,
+}
+
+fn shell_words(line: &str) -> Vec<ShellWord> {
     let code = strip_shell_comment(line);
     let mut words = Vec::new();
     let mut current = String::new();
+    let mut quoted = false;
     let mut quote: Option<char> = None;
     let mut escaped = false;
     for ch in code.chars() {
         if escaped {
+            current.push(ch);
             escaped = false;
+            quoted = true;
             continue;
         }
         if let Some(q) = quote {
             if ch == q {
                 quote = None;
+            } else {
+                current.push(ch);
             }
+            quoted = true;
             continue;
         }
         if ch == '\\' {
             escaped = true;
+            quoted = true;
             continue;
         }
         if ch == '"' || ch == '\'' {
             quote = Some(ch);
+            quoted = true;
             continue;
         }
         if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')') {
             if !current.is_empty() {
-                words.push(std::mem::take(&mut current));
+                words.push(ShellWord {
+                    text: std::mem::take(&mut current),
+                    quoted,
+                });
+                quoted = false;
             }
         } else {
             current.push(ch);
         }
     }
     if !current.is_empty() {
-        words.push(current);
+        words.push(ShellWord {
+            text: current,
+            quoted,
+        });
     }
     words
 }
 
-/// Net control-block depth change of one shell line, plus whether the line
-/// opens a conditional block.
-fn shell_control_delta(line: &str) -> (i32, bool) {
-    let mut delta = 0i32;
-    let mut opens = false;
-    for word in shell_control_words(line) {
-        match word.as_str() {
-            "if" | "case" | "for" | "while" | "until" | "select" => {
-                delta += 1;
-                opens = true;
+/// A condition that selects a release, signing, test, debug or other developer
+/// mode must not become the default of a distribution build.
+fn condition_selects_variant(condition: &str) -> bool {
+    const MODE_WORDS: &[&str] = &[
+        "test",
+        "tests",
+        "testing",
+        "debug",
+        "release",
+        "sign",
+        "signed",
+        "signing",
+        "sig",
+        "coverage",
+        "bench",
+        "benchmark",
+        "asan",
+        "sanitize",
+        "profile",
+        "doc",
+        "docs",
+    ];
+    condition
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| MODE_WORDS.contains(&word))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShellBlock {
+    If,
+    Case,
+    Loop,
+}
+
+struct ShellFrame {
+    kind: ShellBlock,
+    skip: bool,
+}
+
+fn shell_words_until_then(words: &[ShellWord], mut index: usize) -> (String, usize) {
+    let mut condition = Vec::new();
+    while index < words.len() {
+        if !words[index].quoted && words[index].text == "then" {
+            index += 1;
+            break;
+        }
+        condition.push(words[index].text.as_str());
+        index += 1;
+    }
+    (condition.join(" "), index)
+}
+
+/// Updates the control-block stack for one shell line. `case`/loop blocks are
+/// always skipped (option/variant arms); an `if` is skipped only when its
+/// condition selects a developer/release/test/signing mode, and its `else`
+/// branch clears that skip so the default configuration is still read.
+fn update_shell_frames(line: &str, stack: &mut Vec<ShellFrame>) {
+    let words = shell_words(line);
+    let mut index = 0usize;
+    while index < words.len() {
+        let word = &words[index];
+        if word.quoted {
+            index += 1;
+            continue;
+        }
+        match word.text.as_str() {
+            "if" => {
+                let (condition, next) = shell_words_until_then(&words, index + 1);
+                stack.push(ShellFrame {
+                    kind: ShellBlock::If,
+                    skip: condition_selects_variant(&condition),
+                });
+                index = next;
+                continue;
             }
-            "fi" | "esac" | "done" => delta -= 1,
+            "elif" => {
+                let (condition, next) = shell_words_until_then(&words, index + 1);
+                if let Some(frame) = stack
+                    .iter_mut()
+                    .rev()
+                    .find(|frame| frame.kind == ShellBlock::If)
+                {
+                    frame.skip = condition_selects_variant(&condition);
+                }
+                index = next;
+                continue;
+            }
+            "else" => {
+                if let Some(frame) = stack
+                    .iter_mut()
+                    .rev()
+                    .find(|frame| frame.kind == ShellBlock::If)
+                {
+                    frame.skip = false;
+                }
+            }
+            "case" => stack.push(ShellFrame {
+                kind: ShellBlock::Case,
+                skip: true,
+            }),
+            "for" | "while" | "until" | "select" => stack.push(ShellFrame {
+                kind: ShellBlock::Loop,
+                skip: true,
+            }),
+            "esac" => {
+                if let Some(pos) = stack
+                    .iter()
+                    .rposition(|frame| frame.kind == ShellBlock::Case)
+                {
+                    stack.remove(pos);
+                }
+            }
+            "done" => {
+                if let Some(pos) = stack
+                    .iter()
+                    .rposition(|frame| frame.kind == ShellBlock::Loop)
+                {
+                    stack.remove(pos);
+                }
+            }
+            "fi" => {
+                if let Some(pos) = stack.iter().rposition(|frame| frame.kind == ShellBlock::If) {
+                    stack.remove(pos);
+                }
+            }
             _ => {}
         }
+        index += 1;
     }
-    (delta, opens)
 }
 
 /// Reads the CMake flags from the project's build scripts.
@@ -560,9 +694,10 @@ fn shell_control_delta(line: &str) -> (i32, bool) {
 /// they are collected from every plausible build script, not from a list in
 /// the code.
 ///
-/// Only unconditional lines are read: switches inside shell conditionals
-/// (`if`, `case`, loops) select optional variants or release/signing modes and
-/// must not become the default of a distribution build.
+/// Shell control structures are respected: `case` and loop blocks and `if`
+/// branches guarded by developer/release/test/signing mode variables are
+/// skipped (their `else` branch is the default), while flags inside ordinary
+/// build-configuration conditions are kept.
 ///
 /// Flags that set targets or paths stay excluded - git2pkg determines those
 /// itself (install prefix, build type, package directory) - as do values with
@@ -641,13 +776,11 @@ pub fn build_script_cmake_flags(root: &Path, family: &str) -> Vec<String> {
         let Ok(text) = std::fs::read_to_string(&script) else {
             continue;
         };
-        let mut depth = 0i32;
+        let mut frames: Vec<ShellFrame> = Vec::new();
         for line in text.lines() {
             let code = strip_shell_comment(line);
-            let (delta, opens) = shell_control_delta(&code);
-            let conditional = depth > 0 || opens;
-            depth = (depth + delta).max(0);
-            if conditional {
+            update_shell_frames(&code, &mut frames);
+            if frames.iter().any(|frame| frame.skip) {
                 continue;
             }
             for token in code.split_whitespace() {
@@ -1685,12 +1818,17 @@ mod tests {
         ] {
             fs::write(root.join(name), format!("cmake {flag}\n")).unwrap();
         }
-        // Flags in shell conditionals select variants or release modes.
+        // Developer/release modes and case/loop arms are skipped; ordinary
+        // build-configuration conditions still provide their flags.
         fs::write(
             root.join("conditional_extra.sh"),
-            "if [[ -n \"${ENABLE_EXTRA}\" ]]; then\n  cmake -DEXTRA_FLAG=ON\nfi\n\
+            "if [[ -n \"${BUILD_TESTS}\" ]]; then\n  cmake -DTEST_FLAG=ON\nfi\n\
+             if [[ -n \"${ORCA_UPDATER_SIG_KEY}\" ]]; then\n  cmake -DSIGN_FLAG=ON\nfi\n\
              case \"${RELEASE_MODE:-}\" in\n  ON) cmake -DRELEASE_ONLY=ON ;;\nesac\n\
              for variant in a b; do\n  cmake -DLOOP_FLAG=ON\ndone\n\
+             if [[ -n \"${BUILD_DEPS}\" ]]; then\n  BUILD_ARGS=\"-DDEPS_FLAG=ON\"\nfi\n\
+             if [[ -n \"${FOUND_GTK3_DEV}\" ]]; then\n  BUILD_ARGS=\"-DGTK_FLAG=3\"\nfi\n\
+             if [[ -n \"${BUILD_DEBUG}\" ]]; then\n  BUILD_ARGS=\"-DDEBUG_FLAG=ON\"\nelse\n  BUILD_ARGS=\"-DRELEASE_DEFAULT=1\"\nfi\n\
              cmake -DUNCONDITIONAL_FLAG=ON\n",
         )
         .unwrap();
@@ -1700,7 +1838,19 @@ mod tests {
             flags.contains(&"-DUNCONDITIONAL_FLAG=ON".to_string()),
             "{flags:?}"
         );
-        for conditional in ["EXTRA_FLAG", "RELEASE_ONLY", "LOOP_FLAG"] {
+        assert!(flags.contains(&"-DDEPS_FLAG=ON".to_string()), "{flags:?}");
+        assert!(flags.contains(&"-DGTK_FLAG=3".to_string()), "{flags:?}");
+        assert!(
+            flags.contains(&"-DRELEASE_DEFAULT=1".to_string()),
+            "{flags:?}"
+        );
+        for conditional in [
+            "TEST_FLAG",
+            "SIGN_FLAG",
+            "RELEASE_ONLY",
+            "LOOP_FLAG",
+            "DEBUG_FLAG",
+        ] {
             assert!(
                 !flags.iter().any(|f| f.contains(conditional)),
                 "{conditional}: {flags:?}"

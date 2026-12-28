@@ -1,3 +1,12 @@
+git2pkg (0.2.0~beta.37) unstable; urgency=medium
+
+  * Refine build-script CMake flag extraction: skip case/loop blocks and
+    if branches guarded by developer/test/debug/release/signing mode variables
+    (using their else branch as default), but keep flags from ordinary build
+    configuration conditions such as dependency or GTK configuration.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 28 Dec 2026 07:00:00 +0100
+
 git2pkg (0.2.0~beta.36) unstable; urgency=medium
 
   * Pass only local dependency prefixes in CMAKE_PREFIX_PATH when a local
