@@ -8834,6 +8834,34 @@ pub fn is_supported_url(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Normalizes repository input from the form or clipboard. A host/path value
+/// whose scheme was lost (for example when a browser shortens the copied link)
+/// gets `https://` prepended. Other schemes, local paths, SSH remotes and
+/// values with whitespace or a leading dash are left untouched so validation
+/// can reject them.
+pub fn normalize_repository_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return trimmed.to_string();
+    }
+    if trimmed.contains("://")
+        || trimmed.contains('@')
+        || trimmed.starts_with('-')
+        || trimmed.starts_with('/')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return trimmed.to_string();
+    }
+    let Some((host, _path)) = trimmed.split_once('/') else {
+        return trimmed.to_string();
+    };
+    if host.contains('.') || host.eq_ignore_ascii_case("localhost") {
+        format!("https://{trimmed}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// A Git ref is passed to `git` as an argument, never through a shell.
 /// Tags, branches and commit hashes are allowed; `..` and a leading `-`
 /// would be interpreted as a range or option and are blocked.
@@ -11276,6 +11304,48 @@ mod tests {
         )
         .is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repository_urls_without_scheme_are_completed_with_https() {
+        assert_eq!(
+            normalize_repository_url("  example.com/owner/sample-tool  "),
+            "https://example.com/owner/sample-tool"
+        );
+        assert_eq!(
+            normalize_repository_url("example.com/owner/sample-tool"),
+            "https://example.com/owner/sample-tool"
+        );
+        assert_eq!(
+            normalize_repository_url("localhost/owner/sample-tool"),
+            "https://localhost/owner/sample-tool"
+        );
+        assert_eq!(
+            normalize_repository_url("https://example.invalid/a/b"),
+            "https://example.invalid/a/b"
+        );
+        assert_eq!(
+            normalize_repository_url("http://example.invalid/a/b"),
+            "http://example.invalid/a/b"
+        );
+        for untouched in [
+            "",
+            "   ",
+            "git@example.invalid:owner/sample-tool.git",
+            "ssh://example.invalid/owner/sample-tool",
+            "/tmp/local/repo",
+            "not a url",
+            "owner/sample-tool",
+            "-Doption=value",
+        ] {
+            assert_eq!(normalize_repository_url(untouched), untouched.trim());
+        }
+        assert!(is_supported_url(&normalize_repository_url(
+            "example.com/owner/sample-tool"
+        )));
+        assert!(!is_supported_url(&normalize_repository_url(
+            "git@example.invalid:owner/sample-tool.git"
+        )));
     }
 
     #[test]

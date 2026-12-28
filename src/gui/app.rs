@@ -831,7 +831,7 @@ impl Git2PkgApp {
         self.build_attempt = 1;
         self.manual_log_saved_attempt = None;
         self.last_workspace = None;
-        let url = self.url.trim().to_string();
+        let url = crate::core::container::normalize_repository_url(&self.url);
         self.prepare_build_options(url);
     }
 
@@ -1114,7 +1114,7 @@ impl Git2PkgApp {
     /// After a successful build the clone cache is still there. Ask once what
     /// should happen to it, with its size measured in the background.
     fn offer_cache_cleanup(&mut self) {
-        let url = self.url.trim().to_string();
+        let url = crate::core::container::normalize_repository_url(&self.url);
         if url.is_empty() {
             return;
         }
@@ -1139,10 +1139,12 @@ impl Git2PkgApp {
     /// Measures the cache of the repository that just failed, for the delete
     /// button in the error dialog.
     fn measure_failed_cache(&mut self) {
-        let url = self
-            .last_failed_url
-            .clone()
-            .unwrap_or_else(|| self.url.trim().to_string());
+        let url = crate::core::container::normalize_repository_url(
+            &self
+                .last_failed_url
+                .clone()
+                .unwrap_or_else(|| self.url.trim().to_string()),
+        );
         if url.is_empty() {
             self.failed_cache = None;
             return;
@@ -1271,6 +1273,7 @@ impl Git2PkgApp {
         if self.building || !self.engine_available {
             return;
         }
+        let url = crate::core::container::normalize_repository_url(&url);
         let texts = self.texts();
         self.sync_output_dir();
         if let Err(error) = fs::create_dir_all(&self.output_dir) {
@@ -1339,7 +1342,7 @@ impl Git2PkgApp {
         if self.building || !self.engine_available {
             return;
         }
-        let url = self.url.trim().to_string();
+        let url = crate::core::container::normalize_repository_url(&self.url);
         if url.is_empty() {
             self.error = Some(self.texts().error_empty_url().to_string());
             return;
@@ -1348,6 +1351,7 @@ impl Git2PkgApp {
             self.error = Some(self.texts().error_bad_scheme().to_string());
             return;
         }
+        self.url = url.clone();
         let mut config = self.build_config(url, BuildStrategy::Default, false);
         let (tx, rx) = mpsc::channel();
         self.preflight_rx = Some(rx);

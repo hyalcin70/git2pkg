@@ -2,8 +2,8 @@
 //! `git2pkg --cli <url> [--format=package|binary] [--target=auto|arch|debian|fedora|opensuse]`.
 
 use crate::core::container::{
-    default_output_dir, detect_engine, is_supported_url, run_build, run_preflight, BuildConfig,
-    BuildEvent, TargetFormat,
+    default_output_dir, detect_engine, is_supported_url, normalize_repository_url, run_build,
+    run_preflight, BuildConfig, BuildEvent, TargetFormat,
 };
 use crate::core::distro::{detect_distro, TargetDistro};
 use crate::core::resolver::MappingStore;
@@ -213,10 +213,9 @@ pub fn run_cli(url: &str) {
         say(&note);
     }
 
-    // `is_supported_url` checks the trimmed form; without trimming the
-    // whitespace would end up in the clone command.
-    let url = url.trim();
-    if !is_supported_url(url) {
+    // Trim and complete a missing scheme (`github.com/owner/repo` -> https).
+    let url = normalize_repository_url(url);
+    if !is_supported_url(&url) {
         say_err(&format!(
             "Unsupported repository '{url}'. Please pass an http:// or https:// address."
         ));
@@ -434,7 +433,7 @@ pub fn run_cli(url: &str) {
                 build_log.push(&line);
             }
             BuildEvent::Workspace(path) => {
-                build_log.attach(&path, url);
+                build_log.attach(&path, &url);
             }
             BuildEvent::LogFile(path) => {
                 build_log.run_log = Some(path);

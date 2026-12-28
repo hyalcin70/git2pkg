@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.34}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.35}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,10 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Dec 28 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.35-1
+- Complete repository URLs without a scheme with https:// in GUI and CLI
+  before validation, cloning and cache keys.
+
 * Mon Dec 28 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.34-1
 - Discover local dependency install prefixes under deps-build/deps-install by
   their include/lib layout regardless of directory name, and pass them in

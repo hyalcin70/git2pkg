@@ -323,6 +323,11 @@ the repository structure or the workflow changes.
 
 ### Build Options & Preflight
 
+- Repository URLs entered in the GUI or CLI without a scheme
+  (`host.tld/owner/repo`) get `https://` prepended before validation, cloning
+  and cache-key creation; the GUI shows the completed URL. Existing `http://`/
+  `https://` URLs, local paths, SSH remotes, values with whitespace and values
+  with a leading dash are left unchanged and still rejected when unsupported.
 - The GUI reads build options after the URL is submitted and shows them in a
   popup before the build starts; when the detection has nothing to offer (no
   declared options, no Python frontend switch and no manual CMake/Meson field)
@@ -1139,11 +1144,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.34`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.35`)
 
-Current release: `v0.2.0-beta.34`.
+Current release: `v0.2.0-beta.35`.
 
-Completed through `beta.33`: see Git history and the published changelogs; the
+Completed through `beta.34`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.
