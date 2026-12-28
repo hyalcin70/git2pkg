@@ -1723,14 +1723,14 @@ mod tests {
         .unwrap();
         std::fs::write(
             root.join(".github/workflows/clang_tidy.yml"),
-            "jobs:\n  tidy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmake -DDEV_ONLY=1 -DSLIC3R_PCH=OFF -DBUILD_TESTS=ON\n",
+            "jobs:\n  tidy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cmake -DDEV_ONLY=1 -DAPP_PCH=OFF -DBUILD_TESTS=ON\n",
         )
         .unwrap();
         let flags = ci_workflow_cmake_flags(&root);
         assert!(flags.contains(&"-DUSE_GTK=3".to_string()), "{flags:?}");
         assert!(flags.contains(&"-DSHARED=ON".to_string()), "{flags:?}");
         assert!(!flags.iter().any(|f| f.contains("DEV_ONLY")), "{flags:?}");
-        assert!(!flags.iter().any(|f| f.contains("SLIC3R_PCH")), "{flags:?}");
+        assert!(!flags.iter().any(|f| f.contains("APP_PCH")), "{flags:?}");
         assert!(
             !flags.iter().any(|f| f.contains("BUILD_TESTS")),
             "{flags:?}"
@@ -1805,7 +1805,7 @@ mod tests {
         for (name, flag) in [
             (
                 "create-appimage-cli.sh",
-                "-DBUILD_CLI_VARIANT=ON -DRPI_EXAMPLE_FLAG=ON",
+                "-DBUILD_CLI_VARIANT=ON -DCLI_PACKAGE_FLAG=ON",
             ),
             (
                 "create-embedded.sh",
@@ -1823,7 +1823,7 @@ mod tests {
         fs::write(
             root.join("conditional_extra.sh"),
             "if [[ -n \"${BUILD_TESTS}\" ]]; then\n  cmake -DTEST_FLAG=ON\nfi\n\
-             if [[ -n \"${ORCA_UPDATER_SIG_KEY}\" ]]; then\n  cmake -DSIGN_FLAG=ON\nfi\n\
+             if [[ -n \"${RELEASE_SIGN_KEY}\" ]]; then\n  cmake -DSIGN_FLAG=ON\nfi\n\
              case \"${RELEASE_MODE:-}\" in\n  ON) cmake -DRELEASE_ONLY=ON ;;\nesac\n\
              for variant in a b; do\n  cmake -DLOOP_FLAG=ON\ndone\n\
              if [[ -n \"${BUILD_DEPS}\" ]]; then\n  BUILD_ARGS=\"-DDEPS_FLAG=ON\"\nfi\n\
@@ -1859,7 +1859,7 @@ mod tests {
         assert!(
             !flags
                 .iter()
-                .any(|f| f.contains("VARIANT") || f.contains("RPI_EXAMPLE_FLAG")),
+                .any(|f| f.contains("VARIANT") || f.contains("CLI_PACKAGE_FLAG")),
             "{flags:?}"
         );
         for blocked in [

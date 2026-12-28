@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           git2pkg
-Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.37}
+Version:        %{?git2pkg_version}%{!?git2pkg_version:0.2.0~beta.38}
 Release:        1%{?dist}
 Summary:        Isolated package builder from Git repositories
 License:        GPL-3.0-or-later
@@ -48,6 +48,10 @@ install -Dm644 assets/app_icon.png %{buildroot}%{_datadir}/pixmaps/git2pkg.png
 %license LICENSE
 
 %changelog
+* Mon Dec 28 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.38-1
+- Replace remaining concrete product names in test fixtures with neutral
+  placeholders (no functional change).
+
 * Mon Dec 28 2026 Hakan Yalçın <hyalcin70@github.com> - 0.2.0~beta.37-1
 - Refine build-script flag extraction: skip case/loop blocks and
   developer/release/test/signing if branches (read else defaults), keep

@@ -1,3 +1,10 @@
+git2pkg (0.2.0~beta.38) unstable; urgency=medium
+
+  * Replace remaining concrete product names in test fixtures with neutral
+    placeholders. No functional or runtime behavior change.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 28 Dec 2026 08:00:00 +0100
+
 git2pkg (0.2.0~beta.37) unstable; urgency=medium
 
   * Refine build-script CMake flag extraction: skip case/loop blocks and

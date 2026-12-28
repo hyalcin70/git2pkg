@@ -16234,20 +16234,20 @@ esac
     fn file_conflicts_name_the_owner() {
         assert_eq!(
             file_conflict_owner(
-                "dpkg: error processing archive /tmp/x.deb (--install):\n trying to overwrite '/usr/share/terminfo/f/foot', which is also in package ncurses-base 6.6-3"
+                "dpkg: error processing archive /tmp/x.deb (--install):\n trying to overwrite '/usr/share/terminfo/e/example-tool', which is also in package example-base 6.6-3"
             ),
             Some((
-                "/usr/share/terminfo/f/foot".to_string(),
-                "ncurses-base".to_string()
+                "/usr/share/terminfo/e/example-tool".to_string(),
+                "example-base".to_string()
             ))
         );
         assert_eq!(
             file_conflict_owner(
-                "file /usr/share/terminfo/f/foot from install of foot-1.0 conflicts with file from package ncurses-base-6.6"
+                "file /usr/share/terminfo/e/example-tool from install of example-tool-1.0 conflicts with file from package example-base-6.6"
             ),
             Some((
-                "/usr/share/terminfo/f/foot".to_string(),
-                "ncurses-base-6.6".to_string()
+                "/usr/share/terminfo/e/example-tool".to_string(),
+                "example-base-6.6".to_string()
             ))
         );
         assert_eq!(file_conflict_owner("error: target not found: foo"), None);
