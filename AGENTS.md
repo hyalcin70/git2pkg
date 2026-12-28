@@ -299,7 +299,9 @@ the repository structure or the workflow changes.
   `CMakeFiles/`: the cache holds "not found" results, while `CMakeFiles/` holds
   the compiled objects. Those paths are handed to the main project as
   `CMAKE_PREFIX_PATH`, with the `deps-build/destdir` prefixes first and
-  `/usr`/`/usr/local` last, and a `destdir` staging tree is additionally
+  `/usr`/`/usr/local` last (installed dependency prefixes under `deps-build/` or
+  `deps-install/` are also found by their `include`/`lib` layout when their
+  directory name is arbitrary), and a `destdir` staging tree is additionally
   overlaid onto the container root because generated CMake package files
   reference absolute `/usr/local/...` paths. A bundled superbuild provides its
   prefix and `PATH`. CMake configs must match the linkage of the build (static
@@ -1137,11 +1139,11 @@ Documentation-only commits do **not** require a version bump or release tag.
 
 ---
 
-## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.33`)
+## 6. Current Milestone & Roadmap (as of `v0.2.0-beta.34`)
 
-Current release: `v0.2.0-beta.33`.
+Current release: `v0.2.0-beta.34`.
 
-Completed through `beta.32`: see Git history and the published changelogs; the
+Completed through `beta.33`: see Git history and the published changelogs; the
 durable behavior is documented in section 1.
 
 Current focus: build/CMake hardening and cross-distribution release testing.

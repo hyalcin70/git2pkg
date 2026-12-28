@@ -1,3 +1,11 @@
+git2pkg (0.2.0~beta.34) unstable; urgency=medium
+
+  * Discover installed local dependency prefixes under deps-build/ and
+    deps-install/ by their include/lib layout, even when their directory name
+    is arbitrary, so CMAKE_PREFIX_PATH always contains them before /usr.
+
+ -- Hakan Yalçın <hyalcin70@github.com>  Mon, 28 Dec 2026 04:00:00 +0100
+
 git2pkg (0.2.0~beta.33) unstable; urgency=medium
 
   * Read CMake flags only from unconditional build-script lines; switches in

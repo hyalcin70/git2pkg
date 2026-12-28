@@ -7880,6 +7880,17 @@ g2p_cmake_prefix_flag() {
     g2p_cmake_prefix_add "$base/usr/local"
     g2p_cmake_prefix_add "$base/usr"
   done
+  # Installed dependency prefixes can use arbitrary directory names under the
+  # dependency build/install trees (for example `<name>/usr/local`). Detect
+  # them by their include/lib layout instead of enumerating names.
+  local search_root include
+  for search_root in "$root/deps-build" "$root/deps-install"; do
+    [ -d "$search_root" ] || continue
+    while IFS= read -r include; do
+      [ -n "$include" ] || continue
+      g2p_cmake_prefix_add "$(dirname "$include")"
+    done < <(find "$search_root" -maxdepth 5 -type d -name include -not -path '*/CMakeFiles/*' -not -path '*-prefix/*' -not -path '*/src/*' -print 2>/dev/null | sort)
+  done
   # Other staging trees are found, not enumerated: projects create them under
   # arbitrary names (destdir, staging, install) and append usr/usr/local.
   while IFS= read -r base; do
@@ -14656,6 +14667,8 @@ esac
         ));
         fs::create_dir_all(root.join("deps-build/destdir/usr/local/include")).unwrap();
         fs::create_dir_all(root.join("deps-build/destdir/usr/local/lib")).unwrap();
+        fs::create_dir_all(root.join("deps-build/custom-deps/usr/local/include")).unwrap();
+        fs::create_dir_all(root.join("deps-build/custom-deps/usr/local/lib")).unwrap();
         let script = format!(
             "{}\nG2P_PREFIX_ROOT={}\ng2p_cmake_prefix_flag\n",
             cmake_prefix_flag_function(),
@@ -14680,12 +14693,18 @@ esac
             .iter()
             .position(|entry| *entry == deps)
             .unwrap_or_else(|| panic!("deps prefix missing: {entries:?}"));
+        let custom = root.join("deps-build/custom-deps/usr/local");
+        let custom = custom.to_string_lossy();
+        let custom_index = entries
+            .iter()
+            .position(|entry| *entry == custom)
+            .unwrap_or_else(|| panic!("custom named deps prefix missing: {entries:?}"));
         let system_index = entries
             .iter()
             .position(|entry| *entry == "/usr")
             .unwrap_or_else(|| panic!("system prefix missing: {entries:?}"));
         assert!(
-            deps_index < system_index,
+            deps_index < system_index && custom_index < system_index,
             "local deps must come first: {entries:?}"
         );
         let _ = fs::remove_dir_all(&root);
